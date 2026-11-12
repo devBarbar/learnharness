@@ -290,9 +290,9 @@ export async function companionAnswer(req: Request): Promise<Response> {
 		const pending = danglingQuestionOf(record.messages)!;
 		const qd = questionDataFromCall(toolQuestionKind(pending.tool), pending.toolCallId, pending.input as QuizToolInput);
 		const answer = { ...buildAnswer(qd, { text }, pending.tool), via: "ipad" as const };
-		res = await handleChatInput(target.chatId, { type: "answer", toolCallId: pending.toolCallId, answer }, undefined, "ipad");
+		res = await handleChatInput(target.chatId, { type: "answer", toolCallId: pending.toolCallId, answer }, undefined, undefined, "ipad");
 	} else if (prompt?.type === "problem" && prompt.problemCallId === body.target) {
-		res = await handleChatInput(target.chatId, { type: "thinking", problemCallId: prompt.problemCallId, text }, undefined, "ipad");
+		res = await handleChatInput(target.chatId, { type: "thinking", problemCallId: prompt.problemCallId, text }, undefined, undefined, "ipad");
 	} else {
 		return error("That question was already answered.", 409);
 	}

@@ -121,7 +121,7 @@ describe("the model-facing image window", () => {
 	});
 
 	it("practice thinking carries its pages on the flattened user message", () => {
-		const marker = newThinkingMessage("call_p1", "my working", { attachments: [attachment("pg_aaaaaaaa", 1)], noVision: false, via: "ipad" });
+		const marker = newThinkingMessage("call_p1", "my working", undefined, { attachments: [attachment("pg_aaaaaaaa", 1)], noVision: false, via: "ipad" });
 		assert.deepEqual((marker.details as { via?: string }).via, "ipad");
 		const [out] = toLlmMessages([marker], wire);
 		const blocks = out!.content as Array<{ type: string; text?: string }>;

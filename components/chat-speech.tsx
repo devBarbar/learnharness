@@ -115,7 +115,7 @@ export function SpeechStrip({ chatId }: { chatId: string }) {
 			)}
 			{!mine && error && (
 				<>
-					<span className="max-w-[420px] truncate text-red-500/80" title={error}>
+					<span className="max-w-[420px] truncate text-error/80" title={error}>
 						Read aloud failed: {error}
 					</span>
 					<button

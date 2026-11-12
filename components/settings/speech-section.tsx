@@ -116,7 +116,7 @@ export function SpeechSection({
 			<SettingsRow
 				label="Voice"
 				testid="row-speech-voice"
-				hint={previewError ? <span className="text-red-500/80">{previewError}</span> : "Already spoken messages keep the voice they were recorded with."}
+				hint={previewError ? <span className="text-error/80">{previewError}</span> : "Already spoken messages keep the voice they were recorded with."}
 			>
 				<span className="flex items-center gap-2">
 					<Button

@@ -86,7 +86,7 @@ export function CompanionSection() {
 			</SettingsRow>
 
 			{error && (
-				<p role="alert" data-testid="companion-error" className="rounded-sm border border-red-500/40 px-3 py-2 text-xs text-red-500">
+				<p role="alert" data-testid="companion-error" className="rounded-sm border border-error/40 px-3 py-2 text-xs text-error">
 					{error}
 				</p>
 			)}

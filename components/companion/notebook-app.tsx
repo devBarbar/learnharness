@@ -347,7 +347,7 @@ export function NotebookApp() {
 			{/* Header: session + current prompt */}
 			<header className="shrink-0 border-b border-border px-4 py-2">
 				<div className="flex items-center gap-2 font-ui text-xs">
-					<span className={`size-2 rounded-full ${connection === "ok" ? "bg-green-500" : connection === "offline" ? "bg-red-500" : "bg-yellow-500"}`} />
+					<span className={`size-2 rounded-full ${connection === "ok" ? "bg-success" : connection === "offline" ? "bg-error" : "bg-warning"}`} />
 					<span className="min-w-0 flex-1 truncate text-muted-foreground">
 						{connection === "offline" ? "Can't reach your computer" : state?.title ?? "No session open on the desktop"}
 					</span>
@@ -470,7 +470,7 @@ export function NotebookApp() {
 							placeholder={answer.busy === "transcribing" ? "Reading your handwriting…" : "Your answer"}
 							className="mt-3 h-56 w-full resize-none rounded-md border border-border bg-background p-3 font-prose text-[15px] select-text"
 						/>
-						{answer.error && <p role="alert" className="mt-2 text-xs text-red-400">{answer.error}</p>}
+						{answer.error && <p role="alert" className="mt-2 text-xs text-error">{answer.error}</p>}
 						<div className="mt-3 flex items-center gap-2">
 							<button type="button" onClick={() => void transcribe()} disabled={answer.busy !== null} className="rounded-md border border-border px-3 py-1.5 text-sm disabled:opacity-50">
 								{answer.busy === "transcribing" ? "Transcribing…" : "Transcribe again"}
