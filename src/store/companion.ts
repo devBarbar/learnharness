@@ -22,7 +22,7 @@ export interface CompanionConfig {
 const DISABLED: CompanionConfig = { enabled: false };
 
 function file(): string {
-	return path.join(PATHS.data, "companion.json");
+	return path.join(/* turbopackIgnore: true */ PATHS.data, "companion.json");
 }
 
 let cache: { mtimeMs: number; config: CompanionConfig } | null = null;
@@ -53,7 +53,7 @@ function readConfig(): CompanionConfig {
 }
 
 function writeConfig(config: CompanionConfig): void {
-	fs.mkdirSync(PATHS.data, { recursive: true });
+	fs.mkdirSync(/* turbopackIgnore: true */ PATHS.data, { recursive: true });
 	const tmp = `${file()}.${process.pid}.tmp`;
 	fs.writeFileSync(tmp, JSON.stringify(config, null, "\t"), { mode: 0o600 });
 	fs.renameSync(tmp, file());

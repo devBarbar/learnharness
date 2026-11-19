@@ -46,22 +46,22 @@ export function speechPieceFile(index: number): string {
 }
 
 function root(): string {
-	return path.join(PATHS.data, "speech");
+	return path.join(/* turbopackIgnore: true */ PATHS.data, "speech");
 }
 
 function chatDir(chatId: string): string {
 	if (!CHAT_ID.test(chatId)) throw new SpeechStoreError(`Invalid chat id: ${chatId}`);
-	return path.join(root(), chatId);
+	return path.join(/* turbopackIgnore: true */ root(), chatId);
 }
 
 function entryDir(chatId: string, key: string): string {
 	if (!isSpeechKey(key)) throw new SpeechStoreError(`Invalid speech key: ${key}`);
-	return path.join(chatDir(chatId), key);
+	return path.join(/* turbopackIgnore: true */ chatDir(chatId), key);
 }
 
 function readManifest(chatId: string, key: string): SpeechManifest | null {
 	try {
-		const raw = JSON.parse(fs.readFileSync(path.join(entryDir(chatId, key), "manifest.json"), "utf8")) as SpeechManifest;
+		const raw = JSON.parse(fs.readFileSync(path.join(/* turbopackIgnore: true */ entryDir(chatId, key), "manifest.json"), "utf8")) as SpeechManifest;
 		return raw && raw.key === key && Array.isArray(raw.files) ? raw : null;
 	} catch {
 		return null;
@@ -94,15 +94,15 @@ function begin(chatId: string, key: string): void {
 
 function writePiece(chatId: string, key: string, index: number, audio: Buffer): string {
 	const file = speechPieceFile(index);
-	fs.writeFileSync(path.join(entryDir(chatId, key), file), audio);
+	fs.writeFileSync(path.join(/* turbopackIgnore: true */ entryDir(chatId, key), file), audio);
 	return file;
 }
 
 function commit(chatId: string, manifest: SpeechManifest): void {
 	const dir = entryDir(chatId, manifest.key);
-	const tmp = path.join(dir, "manifest.json.tmp");
+	const tmp = path.join(/* turbopackIgnore: true */ dir, "manifest.json.tmp");
 	fs.writeFileSync(tmp, `${JSON.stringify(manifest, null, "\t")}\n`);
-	fs.renameSync(tmp, path.join(dir, "manifest.json"));
+	fs.renameSync(tmp, path.join(/* turbopackIgnore: true */ dir, "manifest.json"));
 }
 
 /** Drop an interrupted entry (aborted or failed generation). */
@@ -113,7 +113,7 @@ function discard(chatId: string, key: string): void {
 function readPiece(chatId: string, key: string, file: string): Buffer | null {
 	if (!isSpeechPieceFile(file)) throw new SpeechStoreError(`Invalid speech file: ${file}`);
 	try {
-		return fs.readFileSync(path.join(entryDir(chatId, key), file));
+		return fs.readFileSync(path.join(/* turbopackIgnore: true */ entryDir(chatId, key), file));
 	} catch {
 		return null;
 	}

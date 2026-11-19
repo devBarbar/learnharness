@@ -37,26 +37,26 @@ const CHAT_ID = /^[A-Za-z0-9_-]+$/;
 export class NotebookStoreError extends Error {}
 
 function root(): string {
-	return path.join(PATHS.data, "notebooks");
+	return path.join(/* turbopackIgnore: true */ PATHS.data, "notebooks");
 }
 
 function chatDir(chatId: string): string {
 	if (!CHAT_ID.test(chatId)) throw new NotebookStoreError(`Invalid chat id: ${chatId}`);
-	return path.join(root(), chatId);
+	return path.join(/* turbopackIgnore: true */ root(), chatId);
 }
 
 function recordFile(chatId: string): string {
-	return path.join(chatDir(chatId), "notebook.json");
+	return path.join(/* turbopackIgnore: true */ chatDir(chatId), "notebook.json");
 }
 
 function strokesFile(chatId: string, pageId: string): string {
 	if (!isNotebookPageId(pageId)) throw new NotebookStoreError(`Invalid page id: ${pageId}`);
-	return path.join(chatDir(chatId), `${pageId}.strokes.json`);
+	return path.join(/* turbopackIgnore: true */ chatDir(chatId), `${pageId}.strokes.json`);
 }
 
 function imageFile(chatId: string, file: string): string {
 	if (!isNotebookFileName(file)) throw new NotebookStoreError(`Invalid notebook file: ${file}`);
-	return path.join(chatDir(chatId), file);
+	return path.join(/* turbopackIgnore: true */ chatDir(chatId), file);
 }
 
 function writeAtomic(file: string, data: string | Buffer): void {

@@ -2,7 +2,7 @@
 
 The iPad companion is a notebook on your iPad for the session open on the desktop. You write and sketch with the Apple Pencil (notes, mind maps, diagrams) or photograph paper notes. **Every answer you send — multiple choice, free-form, dictated, or practice thinking — carries the notebook pages that changed since your previous answer.** The teacher reads them as images. Plain chat messages never carry pages.
 
-Free-form questions and practice problems can also be answered on the iPad: **Answer from notebook** transcribes your pages with the vision model, you correct the text, and **Send answer** submits it with the changed pages attached. Multiple-choice questions stay on the desktop.
+Free-form questions and practice problems can also be answered on the iPad: **Answer** transcribes your pages with the vision model, you correct the text, and **Send answer** submits it with the changed pages attached. Multiple-choice questions stay on the desktop.
 
 ## Setup
 
@@ -16,9 +16,10 @@ While switched on, the app re-points the serve entry at its current port on ever
 
 ## Using it
 
-- **Pencil draws, fingers scroll.** A resting palm never leaves marks. Turn on **Finger** to draw with a finger.
-- Tools: four pen colours, highlighter, stroke eraser, three widths, undo/redo, photos, pages.
-- Pages autosave about a second after you stop writing. A blue dot on a page tab means it changed since your last answer. The header says how many pages your next answer will carry.
+- **The paper owns the screen.** One slim bar on top holds the session title, the pager and **Answer**. The drawing tools float in a pill at the bottom and step aside when a stroke comes close. The question itself is read on the desktop.
+- **Pencil draws, fingers scroll.** A resting palm never leaves marks. **⋯ → Finger drawing** lets a finger draw. While it is on, a hand button sits beside the tools. Tap it to switch back.
+- Tools: four pen colours, highlighter, stroke eraser, three widths (tap the dot), undo/redo. **⋯** holds Add photo and Delete page. `‹ n / m ›` steps through pages, **+** adds one, and tapping `n / m` lists them all.
+- Pages autosave about a second after you stop writing. A blue dot beside the page number, and on each page in the page list, means that page changed since your last answer and goes out with the next one.
 - The notebook follows the session shown on the desktop. Each session has its own notebook.
 - On the desktop, answered cards show previews of the pages that answer carried. Click a preview to open it full size.
 
