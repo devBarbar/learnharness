@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "re-entry",
+  "name": "Re-entry",
+  "version": "0.1.0",
+  "minAppVersion": "0.4.1",
+  "description": "Prompts learners to rebuild earlier reasoning chains from memory after a break or when starting a new session.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}
