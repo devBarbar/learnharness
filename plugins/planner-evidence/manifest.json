@@ -1,0 +1,9 @@
+{
+  "apiVersion": 1,
+  "id": "planner-evidence",
+  "name": "Planner Evidence",
+  "version": "0.1.0",
+  "minAppVersion": "0.4.1",
+  "description": "Tells a personal planner when you answered, concluded a problem or wrote a message, so it can prove a study task. Only the kind and time of each event leave this computer.",
+  "backend": "backend.cjs"
+}
