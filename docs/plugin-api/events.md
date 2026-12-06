@@ -62,6 +62,9 @@ export interface ServerEvents {
     "side-chats-changed": {
         chatId: string;
     };
+    "notebook-changed": {
+        chatId: string;
+    };
     "plugins-changed": Record<string, never>;
     "plugin-message": {
         pluginId: string;
@@ -90,6 +93,8 @@ export interface ServerEvents {
 - ["compaction-changed".running](#serverevents-compaction-changedrunning)
 - ["side-chats-changed"](#serverevents-side-chats-changed)
 - ["side-chats-changed".chatId](#serverevents-side-chats-changedchatid)
+- ["notebook-changed"](#serverevents-notebook-changed)
+- ["notebook-changed".chatId](#serverevents-notebook-changedchatid)
 - ["plugins-changed"](#serverevents-plugins-changed)
 - ["plugin-message"](#serverevents-plugin-message)
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
@@ -234,6 +239,22 @@ GET /api/chats/:id/side-chats. Closing never deletes it.
 ```
 
 ### ServerEvents "side-chats-changed".chatId
+
+```ts
+chatId: string;
+```
+
+### ServerEvents "notebook-changed"
+
+An iPad companion notebook page was saved (ink stroke update or photo).
+
+```ts
+"notebook-changed": {
+    chatId: string;
+};
+```
+
+### ServerEvents "notebook-changed".chatId
 
 ```ts
 chatId: string;

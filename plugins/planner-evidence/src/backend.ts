@@ -45,9 +45,15 @@ export function start(ctx: PluginBackendContext, dependencies: BackendDependenci
   if (problem) dependencies.log(problem);
 
   const unsubscribe = ctx.events.on(event => {
-    if (event.type !== "turn-settled") return;
-    const { chatId } = event;
-    schedule(() => pusher.settle(chatId));
+    if (event.type === "turn-settled") {
+      const { chatId } = event;
+      schedule(() => pusher.settle(chatId));
+      return;
+    }
+    if (event.type === "notebook-changed") {
+      const { chatId } = event;
+      schedule(() => pusher.activity(chatId));
+    }
   });
   // Events a previous run could not send are retried at startup.
   schedule(() => pusher.flush());

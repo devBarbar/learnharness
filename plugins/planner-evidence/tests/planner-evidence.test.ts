@@ -578,6 +578,60 @@ describe("Sending and bookkeeping", () => {
     } finally { h.cleanup(); }
   });
 
+  it("records throttled activity events at most once per minute, including across restarts", async () => {
+    const h = createHarness([], BASE_TIME + 10 * MINUTE);
+    try {
+      const { calls, fetch } = fakeFetch(acceptedResponse);
+      const pusher = h.pusher(fetch);
+
+      await pusher.activity("chat_teach");
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0]!.body.events, [
+        { id: `lh:activity:chat_teach:${BASE_TIME + 10 * MINUTE}`, kind: "activity", at: iso(BASE_TIME + 10 * MINUTE) },
+      ]);
+
+      // Within 60 seconds: throttled, no request sent.
+      h.clock.now = BASE_TIME + 10 * MINUTE + 59_999;
+      await pusher.activity("chat_teach");
+      await h.pusher(fetch).activity("chat_teach");
+      assert.equal(calls.length, 1);
+
+      // At 60 seconds: accepted again.
+      h.clock.now = BASE_TIME + 11 * MINUTE;
+      await h.pusher(fetch).activity("chat_teach");
+      assert.equal(calls.length, 2);
+      assert.deepEqual(calls[1]!.body.events, [
+        { id: `lh:activity:chat_teach:${BASE_TIME + 11 * MINUTE}`, kind: "activity", at: iso(BASE_TIME + 11 * MINUTE) },
+      ]);
+    } finally { h.cleanup(); }
+  });
+
+  it("keeps activity events pending while unreachable and respects throttling across pending events", async () => {
+    const h = createHarness([], BASE_TIME + 10 * MINUTE);
+    try {
+      const down = fakeFetch(unreachable);
+      const pusher = h.pusher(down.fetch);
+      await pusher.activity("chat_teach");
+      assert.equal(h.state().pending.length, 1);
+      assert.equal(down.calls.length, 1);
+
+      // Throttled within 60 seconds: no extra pending event or request.
+      h.clock.now = BASE_TIME + 10 * MINUTE + 30_000;
+      await pusher.activity("chat_teach");
+      assert.equal(h.state().pending.length, 1);
+      assert.equal(down.calls.length, 1);
+
+      // After 60 seconds when planner comes back: both activity events are sent.
+      h.clock.now = BASE_TIME + 11 * MINUTE + 5_000;
+      const up = fakeFetch(acceptedResponse);
+      await h.pusher(up.fetch).activity("chat_teach");
+      assert.equal(up.calls.length, 1);
+      assert.equal(up.calls[0]!.body.events.length, 2);
+      assert.deepEqual(up.calls[0]!.body.events.map(e => e.kind), ["activity", "activity"]);
+      assert.deepEqual(h.state().pending, []);
+    } finally { h.cleanup(); }
+  });
+
   it("reads a damaged bookkeeping file as empty and refuses a newer format", () => {
     const h = createHarness([]);
     try {
@@ -673,6 +727,41 @@ describe("Backend activation", () => {
 
       backend.dispose();
       assert.equal(c.listeners.size, 0);
+    } finally { c.cleanup(); }
+  });
+
+  it("pushes throttled activity events on notebook-changed without holding up the emitter", async () => {
+    const c = createContext([]);
+    try {
+      const logs: string[] = [];
+      let clock = BASE_TIME + HOUR;
+      const { calls, fetch } = fakeFetch(acceptedResponse);
+      const backend = start(c.ctx, { env, fetch, log: line => { logs.push(line); }, now: () => clock });
+      await backend.idle();
+
+      c.emit({ type: "notebook-changed", chatId: "chat_teach" });
+      assert.equal(calls.length, 0);
+      await backend.idle();
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0]!.body.events, [
+        { id: `lh:activity:chat_teach:${BASE_TIME + HOUR}`, kind: "activity", at: iso(BASE_TIME + HOUR) },
+      ]);
+
+      // Rapid follow-up save within one minute is throttled.
+      clock += 20_000;
+      c.emit({ type: "notebook-changed", chatId: "chat_teach" });
+      await backend.idle();
+      assert.equal(calls.length, 1);
+
+      // After one minute, the next save sends another activity event.
+      clock += 45_000;
+      c.emit({ type: "notebook-changed", chatId: "chat_teach" });
+      await backend.idle();
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1]!.body.events[0]?.kind, "activity");
+      assert.deepEqual(logs, []);
+
+      backend.dispose();
     } finally { c.cleanup(); }
   });
 

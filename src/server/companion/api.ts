@@ -12,6 +12,7 @@ import {
 	type NotebookAttachment,
 	type NotebookPage,
 } from "../../core/contracts/notebook.ts";
+import { emit } from "../../core/events.ts";
 import { activeProblemOf, danglingQuestionOf } from "../../core/native-messages.ts";
 import { toolQuestionKind } from "../../core/pending.ts";
 import { buildAnswer, parseOptionsIfString, questionDataFromCall, type QuizToolInput } from "../../core/question-core.ts";
@@ -199,6 +200,7 @@ export async function companionSavePage(req: Request): Promise<Response> {
 			ext,
 			...(typeof body.strokes === "string" ? { strokes: body.strokes } : {}),
 		});
+		emit("notebook-changed", { chatId: target.chatId });
 		return json({ page });
 	} catch (err) {
 		if (err instanceof NotebookStoreError) return error(err.message, 400);

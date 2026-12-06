@@ -4,13 +4,14 @@ Planner Evidence tells a personal planner when you studied. The planner counts y
 
 ## What it sends
 
-After each saved turn, the plugin reads that session and reports three kinds of events:
+After each saved turn, the plugin reads that session and reports three kinds of transcript events; while you write or add photos in the iPad companion notebook, it also reports throttled activity events:
 
 | Kind | Counted for | Time |
 | --- | --- | --- |
 | `answer` | Each question you answered: quiz, probe, recall, explain, open questions, and questions from plugins such as Coding Questions. Right, wrong and "I don't know" all count the same. A skipped question does not count. | When you answered. |
 | `conclusion` | Each practice problem that was concluded. A problem you dismissed does not count. | When it was concluded. |
 | `message` | Each message you sent, including your thinking on a practice problem, a problem submission and *Next problem*. | When you sent it. |
+| `activity` | iPad companion notebook page saves (ink strokes or uploaded photos), throttled to at most one event per minute. Counts toward active minutes only, not answers. | When the notebook page was saved. |
 
 Each event is exactly three fields: an id, the kind and the time.
 

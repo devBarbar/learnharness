@@ -12,8 +12,10 @@ export const MAX_EVENT_ID_LENGTH = 128;
 /** The planner counts an event only on the day it happened; older ones are not worth sending. */
 export const MAX_EVENT_AGE_MS = 48 * 3_600_000;
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** Minimum spacing between notebook activity events (at most one per minute). */
+export const ACTIVITY_THROTTLE_MS = 60_000;
 
-export const EVIDENCE_KINDS = ["answer", "conclusion", "message"] as const;
+export const EVIDENCE_KINDS = ["answer", "conclusion", "message", "activity"] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
 /** Everything that ever leaves this computer about one event: no text, no verdict. */

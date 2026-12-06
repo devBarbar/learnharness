@@ -23,7 +23,8 @@ import { newAnswerResult, newThinkingMessage, toLlmMessages, type LhMessage } fr
 import { buildAnswer, questionDataFromCall, type QuestionAnswerData } from "../src/core/question-core.ts";
 import { companionAuthorized, hashCompanionToken, isRemoteRequest, remotePathAllowed } from "../src/server/companion/access.ts";
 import { parseTailscaleStatus, TailscaleError } from "../src/server/companion/tailscale.ts";
-import { companionAnswer, companionStateFor } from "../src/server/companion/api.ts";
+import { companionAnswer, companionSavePage, companionStateFor } from "../src/server/companion/api.ts";
+import { subscribe, type ServerEvent } from "../src/core/events.ts";
 import {
 	companionStatus,
 	disableCompanion,
@@ -400,5 +401,34 @@ describe("companion Tailscale serve sync", () => {
 
 		await disableCompanion(env.deps);
 		resetCompanionRuntimeForTests();
+	});
+
+	it("companionSavePage emits notebook-changed for the saved chat", async () => {
+		const chat = chatStore.createChat("Notebook event test");
+		createdChats.push(chat.id);
+		const seen: ServerEvent[] = [];
+		const off = subscribe((event) => { seen.push(event); });
+		try {
+			const req = new Request("http://localhost:3000/api/companion/page", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					chatId: chat.id,
+					pageId: "pg_evt00001",
+					kind: "ink",
+					hasContent: true,
+					image: `data:image/png;base64,${PNG.toString("base64")}`,
+					strokes: "[]",
+				}),
+			});
+			const res = await companionSavePage(req);
+			assert.equal(res.status, 200);
+			assert.deepEqual(
+				seen.filter((e) => e.type === "notebook-changed"),
+				[{ type: "notebook-changed", chatId: chat.id }],
+			);
+		} finally {
+			off();
+		}
 	});
 });

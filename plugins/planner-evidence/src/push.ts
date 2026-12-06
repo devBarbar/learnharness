@@ -1,5 +1,6 @@
 import type { ChatRecord } from "learnharness-plugin-api";
 import {
+  ACTIVITY_THROTTLE_MS,
   EVIDENCE_PATH,
   MAX_EVENTS_PER_REQUEST,
   MAX_EVENT_AGE_MS,
@@ -11,7 +12,7 @@ import {
   type PlannerConfig,
   type StateFile,
 } from "./contract.ts";
-import { deriveEvents } from "./events.ts";
+import { deriveEvents, eventId } from "./events.ts";
 import { readState, writeState } from "./storage.ts";
 
 export interface PlannerConfigRead {
@@ -54,8 +55,34 @@ export interface EvidencePusherOptions {
 export interface EvidencePusher {
   /** A session's turn was saved: note its new events, then send what is pending. */
   settle(chatId: string): Promise<void>;
+  /** Live study activity (such as a notebook save): record at most once per minute and send. */
+  activity(chatId: string): Promise<void>;
   /** Send what is pending (startup retry). */
   flush(): Promise<void>;
+}
+
+type PushTask =
+  | { kind: "settle"; chatId: string }
+  | { kind: "activity"; chatId: string }
+  | { kind: "flush" };
+
+const ACTIVITY_ID_PREFIX = "lh:activity:";
+
+function latestActivityMs(state: StateFile): number | null {
+  let latest: number | null = null;
+  const note = (at: string) => {
+    const ms = Date.parse(at);
+    if (Number.isFinite(ms) && (latest === null || ms > latest)) latest = ms;
+  };
+  for (const event of state.pending) {
+    if (event.kind === "activity") note(event.at);
+  }
+  for (const settled of [state.accepted, state.rejected]) {
+    for (const [id, at] of Object.entries(settled)) {
+      if (id.startsWith(ACTIVITY_ID_PREFIX)) note(at);
+    }
+  }
+  return latest;
 }
 
 type BatchOutcome = "accepted" | "rejected" | "kept";
@@ -107,6 +134,22 @@ export function createEvidencePusher(options: EvidencePusherOptions): EvidencePu
     return changed;
   }
 
+  function recordActivity(state: StateFile, chatId: string, atMs: number, cutoff: number): boolean {
+    if (!chatId || !Number.isFinite(atMs) || atMs < cutoff) return false;
+    const latest = latestActivityMs(state);
+    if (latest !== null && atMs - latest < ACTIVITY_THROTTLE_MS) return false;
+    const id = eventId("activity", chatId, String(atMs));
+    if (
+      state.pending.some(event => event.id === id)
+      || Object.hasOwn(state.accepted, id)
+      || Object.hasOwn(state.rejected, id)
+    ) {
+      return false;
+    }
+    state.pending.push({ id, kind: "activity", at: new Date(atMs).toISOString() });
+    return true;
+  }
+
   async function post(config: PlannerConfig, batch: readonly EvidenceEvent[]): Promise<BatchOutcome> {
     const count = `${batch.length} event${batch.length === 1 ? "" : "s"}`;
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
@@ -151,11 +194,19 @@ export function createEvidencePusher(options: EvidencePusherOptions): EvidencePu
     return "kept";
   }
 
-  async function run(config: PlannerConfig, chatId: string | null): Promise<void> {
+  async function run(config: PlannerConfig, task: PushTask): Promise<void> {
     const state = readState(options.dataDirectory);
-    const cutoff = now() - MAX_EVENT_AGE_MS;
+    const currentMs = now();
+    const cutoff = currentMs - MAX_EVENT_AGE_MS;
     let changed = prune(state, cutoff);
-    if (chatId !== null && collect(state, chatId, cutoff)) changed = true;
+    if (task.kind === "settle" && collect(state, task.chatId, cutoff)) changed = true;
+    if (task.kind === "activity") {
+      if (!recordActivity(state, task.chatId, currentMs, cutoff)) {
+        if (changed) writeState(options.dataDirectory, state);
+        return;
+      }
+      changed = true;
+    }
     if (changed) {
       state.pending.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
       // Saved before sending, so what cannot be sent now is retried after a restart.
@@ -172,7 +223,7 @@ export function createEvidencePusher(options: EvidencePusherOptions): EvidencePu
     }
   }
 
-  function enqueue(chatId: string | null): Promise<void> {
+  function enqueue(task: PushTask): Promise<void> {
     const next = tail.then(async () => {
       let token = "";
       try {
@@ -180,7 +231,7 @@ export function createEvidencePusher(options: EvidencePusherOptions): EvidencePu
         const config = options.config();
         if (!config) return;
         token = config.token;
-        await run(config, chatId);
+        await run(config, task);
       } catch (error) {
         const message = error instanceof Error ? error.message : "unknown error";
         // No error here is expected to carry the token; it is removed regardless.
@@ -192,7 +243,8 @@ export function createEvidencePusher(options: EvidencePusherOptions): EvidencePu
   }
 
   return {
-    settle: chatId => enqueue(chatId),
-    flush: () => enqueue(null),
+    settle: chatId => enqueue({ kind: "settle", chatId }),
+    activity: chatId => enqueue({ kind: "activity", chatId }),
+    flush: () => enqueue({ kind: "flush" }),
   };
 }
