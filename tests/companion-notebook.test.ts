@@ -22,9 +22,18 @@ import { parseChatInput, inputAppends } from "../src/core/input-events.ts";
 import { newAnswerResult, newThinkingMessage, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 import { buildAnswer, questionDataFromCall, type QuestionAnswerData } from "../src/core/question-core.ts";
 import { companionAuthorized, hashCompanionToken, isRemoteRequest, remotePathAllowed } from "../src/server/companion/access.ts";
-import { parseTailscaleStatus } from "../src/server/companion/tailscale.ts";
+import { parseTailscaleStatus, TailscaleError } from "../src/server/companion/tailscale.ts";
 import { companionAnswer, companionStateFor } from "../src/server/companion/api.ts";
-import { setCompanionFocus } from "../src/server/companion/service.ts";
+import {
+	companionStatus,
+	disableCompanion,
+	repairCompanion,
+	resetCompanionRuntimeForTests,
+	resumeCompanion,
+	setCompanionFocus,
+	type CompanionServiceDeps,
+} from "../src/server/companion/service.ts";
+import type { CompanionConfig } from "../src/store/companion.ts";
 import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
 import { jobStore } from "../src/store/jobs.ts";
@@ -303,5 +312,93 @@ describe("answers carry the changed notebook pages", () => {
 		assert.equal(stale.status, 409);
 		assert.match((await stale.json() as { error: string }).error, /already answered/);
 		setCompanionFocus(null, Date.now() + 1);
+	});
+});
+
+describe("companion Tailscale serve sync", () => {
+	function makeDeps(initial: CompanionConfig, port: number) {
+		let config: CompanionConfig = { ...initial };
+		let connected = false;
+		const servedPorts: number[] = [];
+		const deps: CompanionServiceDeps = {
+			readConfig: () => ({ ...config }),
+			writeConfig: (next) => { config = { ...next }; },
+			localPort: () => port,
+			tailscaleBinary: () => "/usr/bin/tailscale",
+			tailscaleIdentity: async () => {
+				if (!connected) throw new TailscaleError("Tailscale is not connected. Open Tailscale and sign in, then try again.");
+				return { dnsName: "desktop-1.tail945cf5.ts.net", ownerLogin: "owner@github" };
+			},
+			startTailscaleServe: async (p) => { servedPorts.push(p); },
+			stopTailscaleServe: async () => {},
+			retryDelaysMs: [15],
+		};
+		return {
+			deps,
+			servedPorts,
+			getConfig: () => config,
+			setConnected: (v: boolean) => { connected = v; },
+		};
+	}
+
+	const enabledConfig: CompanionConfig = {
+		enabled: true,
+		tokenHash: hashCompanionToken("a".repeat(43)),
+		ownerLogin: "owner@github",
+		url: "https://desktop-1.tail945cf5.ts.net:8443/companion",
+		pairedAt: "2026-12-05T00:00:00.000Z",
+	};
+
+	it("repairCompanion re-points tailscale serve to the current port and refuses to mint a QR when Tailscale is down", async () => {
+		resetCompanionRuntimeForTests();
+		const env = makeDeps(enabledConfig, 56912);
+		const originalHash = env.getConfig().tokenHash;
+
+		await assert.rejects(() => repairCompanion(env.deps), /Tailscale is not connected/);
+		assert.equal(env.getConfig().tokenHash, originalHash, "failed repair keeps existing token");
+		assert.deepEqual(env.servedPorts, []);
+
+		env.setConnected(true);
+		const status = await repairCompanion(env.deps);
+		assert.deepEqual(env.servedPorts, [56912]);
+		assert.equal(status.serveError, null);
+		assert.ok(status.pairing?.link.startsWith("https://desktop-1.tail945cf5.ts.net:8443/companion#k="));
+		assert.notEqual(env.getConfig().tokenHash, originalHash);
+		resetCompanionRuntimeForTests();
+	});
+
+	it("companionStatus reports serveError when Tailscale is down and self-heals once it reconnects", async () => {
+		resetCompanionRuntimeForTests();
+		const env = makeDeps(enabledConfig, 56912);
+
+		const offline = await companionStatus(env.deps);
+		assert.match(offline.serveError ?? "", /Tailscale is not connected/);
+		assert.deepEqual(env.servedPorts, []);
+
+		env.setConnected(true);
+		const recovered = await companionStatus(env.deps);
+		assert.equal(recovered.serveError, null);
+		assert.deepEqual(env.servedPorts, [56912]);
+
+		// Already synced to 56912: subsequent status polls do not shell out again.
+		const steady = await companionStatus(env.deps);
+		assert.equal(steady.serveError, null);
+		assert.deepEqual(env.servedPorts, [56912]);
+		resetCompanionRuntimeForTests();
+	});
+
+	it("resumeCompanion retries after a boot failure until Tailscale comes up", async () => {
+		resetCompanionRuntimeForTests();
+		const env = makeDeps(enabledConfig, 56912);
+
+		await resumeCompanion(env.deps);
+		assert.deepEqual(env.servedPorts, []);
+
+		env.setConnected(true);
+		await new Promise((r) => setTimeout(r, 60));
+		assert.deepEqual(env.servedPorts, [56912]);
+
+		await disableCompanion(env.deps);
+		resetCompanionRuntimeForTests();
 	});
 });

@@ -18,6 +18,7 @@ interface CompanionStatus {
 	paired: boolean;
 	lastSeenAt: string | null;
 	focusChatId: string | null;
+	serveError?: string | null;
 }
 
 function seenText(lastSeenAt: string | null): string {
@@ -85,9 +86,9 @@ export function CompanionSection() {
 				</span>
 			</SettingsRow>
 
-			{error && (
+			{(error ?? status.serveError) && (
 				<p role="alert" data-testid="companion-error" className="rounded-sm border border-error/40 px-3 py-2 text-xs text-error">
-					{error}
+					{error ?? status.serveError}
 				</p>
 			)}
 

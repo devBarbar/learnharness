@@ -81,7 +81,12 @@ export async function companionAdminDisable(): Promise<Response> {
 }
 
 export async function companionAdminRepair(): Promise<Response> {
-	return json(await repairCompanion());
+	try {
+		return json(await repairCompanion());
+	} catch (err) {
+		if (err instanceof TailscaleError) return error(err.message, 503);
+		throw err;
+	}
 }
 
 export async function companionAdminFocus(req: Request): Promise<Response> {
