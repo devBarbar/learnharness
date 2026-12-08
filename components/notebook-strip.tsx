@@ -1,12 +1,17 @@
 "use client";
 /**
- * The notebook pages an answer carried (iPad companion): a row of small
- * previews under the answered card; a click opens the page full size.
+ * The notebook pages (or sheet parts) an answer carried (iPad companion):
+ * a row of small previews under the answered card; a click opens one full size.
  */
 
 import { useState } from "react";
-import { validNotebookAttachments, type NotebookAttachment } from "@/src/core";
+import { notebookAttachmentName, validNotebookAttachments, type NotebookAttachment } from "@/src/core";
 import { useBackdropDismiss } from "@/components/backdrop-dismiss";
+
+/** "Notebook page 2", or "Notebook page 2 · part 1/0" for one part of a sheet. */
+function title(a: NotebookAttachment): string {
+	return `Notebook ${notebookAttachmentName(a)}`;
+}
 
 function fileUrl(chatId: string, a: NotebookAttachment): string {
 	return `/api/companion/file?chatId=${encodeURIComponent(chatId)}&file=${encodeURIComponent(a.file)}`;
@@ -32,18 +37,18 @@ export function NotebookStrip({
 						key={a.file}
 						type="button"
 						onClick={() => setOpen(a)}
-						title={`Notebook page ${a.pageNumber}${a.kind === "photo" ? " (photo)" : ""}`}
+						title={`${title(a)}${a.kind === "photo" ? " (photo)" : ""}`}
 						className="overflow-hidden rounded-md border border-border bg-white transition-colors hover:border-muted-foreground/50"
 					>
 						{/* eslint-disable-next-line @next/next/no-img-element -- local API image, no optimizer */}
-						<img src={fileUrl(chatId, a)} alt={`Notebook page ${a.pageNumber}`} className="h-20 w-auto max-w-40 object-contain" />
+						<img src={fileUrl(chatId, a)} alt={title(a)} className="h-20 w-auto max-w-40 object-contain" />
 					</button>
 				))}
 			</div>
 			<p className="text-xs text-muted-foreground/70">
 				{noVision
 					? "Notebook pages attached, but the current model can't read images, so they weren't sent."
-					: `${attachments.length} notebook page${attachments.length === 1 ? "" : "s"} sent with this answer`}
+					: `${attachments.length} notebook ${attachments.some((a) => a.part) ? "part" : "page"}${attachments.length === 1 ? "" : "s"} sent with this answer`}
 			</p>
 			{open && <PageViewer chatId={chatId} page={open} onClose={() => setOpen(null)} />}
 		</div>
@@ -56,7 +61,7 @@ function PageViewer({ chatId, page, onClose }: { chatId: string; page: NotebookA
 		<div
 			{...dismiss}
 			role="dialog"
-			aria-label={`Notebook page ${page.pageNumber}`}
+			aria-label={title(page)}
 			tabIndex={-1}
 			onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}
 			className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
@@ -64,7 +69,7 @@ function PageViewer({ chatId, page, onClose }: { chatId: string; page: NotebookA
 			{/* eslint-disable-next-line @next/next/no-img-element -- local API image, no optimizer */}
 			<img
 				src={fileUrl(chatId, page)}
-				alt={`Notebook page ${page.pageNumber}`}
+				alt={title(page)}
 				className="max-h-[90vh] max-w-[90vw] rounded-md bg-white object-contain shadow-xl"
 			/>
 		</div>

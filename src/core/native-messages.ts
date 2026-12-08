@@ -49,6 +49,7 @@ import {
 import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.ts";
 import {
 	NOTEBOOK_IMAGE_WINDOW,
+	notebookAttachmentName,
 	notebookNoVisionNote,
 	notebookPageLabel,
 	notebookPlaceholder,
@@ -705,7 +706,7 @@ function notebookBlocks(
 		let image: NotebookImage | null = null;
 		try { image = wire.image(a); } catch { image = null; } // never throw (convertToLlm contract)
 		if (!image) {
-			blocks.push({ type: "text", text: `[The learner's notebook page ${a.pageNumber} was attached here, but its image is no longer available.]` });
+			blocks.push({ type: "text", text: `[The learner's notebook ${notebookAttachmentName(a)} was attached here, but its image is no longer available.]` });
 			continue;
 		}
 		blocks.push({ type: "text", text: notebookPageLabel(a) });

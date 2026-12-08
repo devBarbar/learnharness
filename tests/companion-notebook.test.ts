@@ -14,6 +14,8 @@ import { PATHS } from "../config.ts";
 import {
 	changedPageAttachments,
 	isNotebookFileName,
+	notebookPageLabel,
+	notebookPlaceholder,
 	validNotebookAttachments,
 	type NotebookAttachment,
 	type NotebookRecord,
@@ -23,7 +25,7 @@ import { newAnswerResult, newThinkingMessage, toLlmMessages, type LhMessage } fr
 import { buildAnswer, questionDataFromCall, type QuestionAnswerData } from "../src/core/question-core.ts";
 import { companionAuthorized, hashCompanionToken, isRemoteRequest, remotePathAllowed } from "../src/server/companion/access.ts";
 import { parseTailscaleStatus, TailscaleError } from "../src/server/companion/tailscale.ts";
-import { companionAnswer, companionSavePage, companionStateFor } from "../src/server/companion/api.ts";
+import { companionAnswer, companionReadPage, companionSavePage, companionStateFor } from "../src/server/companion/api.ts";
 import { subscribe, type ServerEvent } from "../src/core/events.ts";
 import {
 	companionStatus,
@@ -42,7 +44,21 @@ import { handleChatRequest } from "../src/server/chat-handler.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { notebookStore } from "../src/store/notebooks.ts";
-import { eraseAt, parseStrokes, serializeStrokes, snapshotHeight, PAGE_HEIGHT, type Stroke } from "../components/companion/ink.ts";
+import {
+	diffStrokes,
+	eraseAt,
+	homePart,
+	parseStrokes,
+	partCrop,
+	partStrokes,
+	partsTouching,
+	serializeStrokes,
+	PAGE_HEIGHT,
+	PAGE_WIDTH,
+	PART_OVERLAP,
+	type Stroke,
+} from "../components/companion/ink.ts";
+import { fitView, homeView, panBy, tileRange, zoomAt, MIN_ZOOM, TILE } from "../components/companion/sheet.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 
 process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
@@ -80,12 +96,36 @@ describe("notebook contract", () => {
 		assert.deepEqual(changedPageAttachments(null), []);
 	});
 
+	it("a sheet attaches only its changed parts, in reading order", () => {
+		const record: NotebookRecord = {
+			chatId: "c",
+			pages: [{
+				id: "pg_sheet001", kind: "ink", version: 9, sentVersion: 4, hasContent: true, ext: "png", updatedAt: "",
+				parts: [
+					{ col: 1, row: 1, version: 9, sentVersion: 0 },
+					{ col: 0, row: 0, version: 4, sentVersion: 4 },
+					{ col: -1, row: 0, version: 7, sentVersion: 4 },
+				],
+			}],
+		};
+		assert.deepEqual(changedPageAttachments(record), [
+			{ pageId: "pg_sheet001", pageNumber: 1, kind: "ink", version: 7, file: "pg_sheet001-p-1_0-v7.png", mimeType: "image/png", part: { col: -1, row: 0 } },
+			{ pageId: "pg_sheet001", pageNumber: 1, kind: "ink", version: 9, file: "pg_sheet001-p1_1-v9.png", mimeType: "image/png", part: { col: 1, row: 1 } },
+		]);
+		const [first] = changedPageAttachments(record);
+		assert.match(notebookPageLabel(first!), /page 1, part column -1 \/ row 0 of an endless sheet .* overlap a little/);
+		assert.match(notebookPlaceholder(changedPageAttachments(record)), /notebook page 1 was attached to this answer; the images are omitted/);
+	});
+
 	it("file names admit no traversal; foreign attachments degrade to omission", () => {
-		for (const bad of ["../x.png", "pg_aaaaaaaa-v1.png/..", "pg_aaaaaaaa-v0.png", "pg_aaaaaaaa-v1.gif", "notebook.json", "pg_a-v1.png"]) {
+		for (const bad of ["../x.png", "pg_aaaaaaaa-v1.png/..", "pg_aaaaaaaa-v0.png", "pg_aaaaaaaa-v1.gif", "notebook.json", "pg_a-v1.png", "pg_aaaaaaaa-p1-v1.png", "pg_aaaaaaaa-p1_/-v1.png", "pg_aaaaaaaa-p12345_0-v1.png"]) {
 			assert.equal(isNotebookFileName(bad), false, bad);
 		}
 		assert.equal(isNotebookFileName("pg_aaaaaaaa-v12.jpg"), true);
+		assert.equal(isNotebookFileName("pg_aaaaaaaa-p-3_12-v4.png"), true);
 		assert.deepEqual(validNotebookAttachments([{ ...attachment("pg_aaaaaaaa", 1), file: "../../auth.json" }, "junk", null]), []);
+		assert.deepEqual(validNotebookAttachments([{ ...attachment("pg_aaaaaaaa", 1), part: { col: 0.5, row: 0 } }]), []);
+		assert.equal(validNotebookAttachments([{ ...attachment("pg_aaaaaaaa", 1), part: { col: -2, row: 3 } }]).length, 1);
 	});
 
 	it("clients cannot smuggle notebook references into an answer", () => {
@@ -166,6 +206,80 @@ describe("notebook store", () => {
 		assert.equal(notebookStore.deletePage(chat.id, "pg_storepage"), true);
 		assert.ok(fs.existsSync(path.join(dir, "pg_storepage-v2.png")), "deleting a page keeps what answers referenced");
 	});
+
+	it("stores a sheet part by part and resends only the parts whose picture changed", () => {
+		const chat = chatStore.createChat("Test: notebook sheet");
+		createdChats.push(chat.id);
+		const dir = path.join(PATHS.data, "notebooks", chat.id);
+		const id = "pg_sheetpage";
+		const other = Buffer.concat([PNG, Buffer.from([0])]);
+		const files = () => fs.readdirSync(dir).filter((f) => f !== "notebook.json").sort();
+		const changed = () => changedPageAttachments(notebookStore.read(chat.id)).map((a) => a.file);
+
+		notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, full: true, parts: [
+			{ col: 0, row: 0, image: PNG, strokes: "A" },
+			{ col: 1, row: 0, image: PNG, strokes: null },
+		] });
+		assert.deepEqual(files(), [`${id}-p0_0-v1.png`, `${id}-p0_0.strokes.json`, `${id}-p1_0-v1.png`]);
+		assert.deepEqual(changed(), [`${id}-p0_0-v1.png`, `${id}-p1_0-v1.png`]);
+		assert.deepEqual(notebookStore.readSheetStrokes(chat.id, id), ["A"]);
+
+		notebookStore.markSent(chat.id, changedPageAttachments(notebookStore.read(chat.id)));
+		let page = notebookStore.read(chat.id)!.pages[0]!;
+		assert.equal(page.sentVersion, page.version, "nothing waits: the page reads as sent");
+
+		// The same picture again: new strokes are stored, nothing is resent.
+		page = notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, parts: [{ col: 0, row: 0, image: PNG, strokes: "B" }] });
+		assert.deepEqual(changed(), []);
+		assert.equal(page.sentVersion, page.version);
+		assert.deepEqual(notebookStore.readSheetStrokes(chat.id, id), ["B"]);
+
+		// One part changes: only it is resent, and its sent picture stays on disk.
+		notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, parts: [{ col: 0, row: 0, image: other, strokes: "C" }] });
+		assert.deepEqual(changed(), [`${id}-p0_0-v3.png`]);
+		notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, parts: [{ col: 0, row: 0, image: PNG, strokes: "D" }] });
+		assert.deepEqual(changed(), [`${id}-p0_0-v4.png`]);
+		assert.ok(!fs.existsSync(path.join(dir, `${id}-p0_0-v3.png`)), "the unsent superseded picture is pruned");
+		assert.ok(fs.existsSync(path.join(dir, `${id}-p0_0-v1.png`)), "the sent picture survives");
+
+		// A part erased blank leaves the sheet; nothing waits any more.
+		page = notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, parts: [{ col: 0, row: 0, image: null }] });
+		assert.deepEqual(page.parts, [{ col: 1, row: 0, version: 1, sentVersion: 1 }]);
+		assert.equal(page.sentVersion, page.version);
+		assert.deepEqual(files(), [`${id}-p0_0-v1.png`, `${id}-p1_0-v1.png`]);
+
+		// A full save drops every part it does not name. A re-inked part never reuses a sent file name.
+		page = notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, full: true, parts: [{ col: 0, row: 0, image: other, strokes: "E" }] });
+		assert.deepEqual(page.parts, [{ col: 0, row: 0, version: 6, sentVersion: 0 }]);
+		assert.ok(fs.existsSync(path.join(dir, `${id}-p0_0-v1.png`)));
+
+		assert.throws(() => notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, parts: [{ col: 10000, row: 0, image: PNG }] }), /Invalid sheet part/);
+		assert.throws(() => notebookStore.savePage(chat.id, { pageId: id, kind: "ink", hasContent: true, image: PNG, ext: "png" }), /was updated/);
+		assert.equal(notebookStore.deletePage(chat.id, id), true);
+		assert.deepEqual(files(), [`${id}-p0_0-v1.png`, `${id}-p1_0-v1.png`], "deleting keeps only what answers referenced");
+	});
+
+	it("turns a pre-sheet page into a sheet only on a full save", () => {
+		const chat = chatStore.createChat("Test: notebook sheet conversion");
+		createdChats.push(chat.id);
+		const dir = path.join(PATHS.data, "notebooks", chat.id);
+		const id = "pg_oldpage01";
+		notebookStore.savePage(chat.id, { pageId: id, kind: "ink", hasContent: true, image: PNG, ext: "png", strokes: "old" });
+		notebookStore.markSent(chat.id, changedPageAttachments(notebookStore.read(chat.id)));
+		notebookStore.savePage(chat.id, { pageId: id, kind: "ink", hasContent: true, image: PNG, ext: "png", strokes: "old" });
+		assert.equal(notebookStore.readStrokes(chat.id, id), "old");
+
+		assert.throws(() => notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, parts: [{ col: 0, row: 0, image: PNG, strokes: "new" }] }), /was updated/);
+		assert.equal(notebookStore.readStrokes(chat.id, id), "old", "a refused save touches nothing");
+
+		const page = notebookStore.saveSheet(chat.id, { pageId: id, hasContent: true, full: true, parts: [{ col: 0, row: 0, image: PNG, strokes: "new" }] });
+		assert.deepEqual(page.parts, [{ col: 0, row: 0, version: 3, sentVersion: 0 }]);
+		assert.equal(notebookStore.readStrokes(chat.id, id), null);
+		assert.deepEqual(notebookStore.readSheetStrokes(chat.id, id), ["new"]);
+		assert.ok(fs.existsSync(path.join(dir, `${id}-v1.png`)), "the picture an answer carried stays");
+		assert.ok(!fs.existsSync(path.join(dir, `${id}-v2.png`)), "the unsent whole-page picture goes");
+		assert.deepEqual(changedPageAttachments(notebookStore.read(chat.id)).map((a) => a.file), [`${id}-p0_0-v3.png`]);
+	});
 });
 
 describe("companion access gate", () => {
@@ -221,10 +335,89 @@ describe("ink model", () => {
 		assert.equal(eraseAt(strokes, 900, 900, 10), strokes, "untouched → same array (no spurious save)");
 	});
 
-	it("crops snapshots to the inked part of the page", () => {
-		assert.equal(snapshotHeight([]), Math.round(PAGE_HEIGHT / 3));
-		assert.equal(snapshotHeight([stroke(1500)]), 1590);
-		assert.equal(snapshotHeight([stroke(5000)]), PAGE_HEIGHT);
+	it("drops strokes it cannot draw", () => {
+		const good = stroke(100);
+		assert.deepEqual(parseStrokes(JSON.stringify({ strokes: [good, { ...good, points: [] }, { ...good, points: [[1, null, 0]] }, { ...good, tool: "brush" }] })), [good]);
+	});
+
+	it("tells what changed between two stroke lists", () => {
+		const [a, b, c, d] = [stroke(1), stroke(2), stroke(3), stroke(4)];
+		assert.deepEqual(diffStrokes([a, b], [a, b, c]), { added: [c], removed: [] });
+		assert.deepEqual(diffStrokes([a, b, c], [a, c]), { added: [], removed: [b] });
+		assert.deepEqual(diffStrokes([a, b], [a, c, d]), { added: [c, d], removed: [b] });
+		assert.deepEqual(diffStrokes([a], [a]), { added: [], removed: [] });
+	});
+
+	it("cuts the sheet into overlapping parts", () => {
+		const at = (x: number, y: number): Stroke => ({ tool: "pen", color: "#000", width: 5, points: [[x, y, 0.5], [x + 100, y + 50, 0.5]] });
+		const keys = (s: Stroke) => partsTouching({ x0: s.points[0]![0], y0: s.points[0]![1], x1: s.points[1]![0], y1: s.points[1]![1] }).map((p) => `${p.col}/${p.row}`);
+
+		// Well inside one part: only that part. Negative coordinates are fine.
+		assert.deepEqual(keys(at(600, 800)), ["0/0"]);
+		assert.deepEqual(keys(at(-900, -1200)), ["-1/-1"]);
+		assert.deepEqual(homePart(at(-900, -1200)), { col: -1, row: -1 });
+		// Within the overlap of the right-hand border: both neighbours show it.
+		assert.deepEqual(keys(at(PAGE_WIDTH - PART_OVERLAP - 50, 800)), ["0/0", "1/0"]);
+		// At a corner: all four.
+		assert.deepEqual(keys(at(PAGE_WIDTH - 50, PAGE_HEIGHT - 25)), ["0/0", "1/0", "0/1", "1/1"]);
+
+		// A stroke is stored with the part its first point lies in.
+		const edge = at(PAGE_WIDTH - 50, 800);
+		assert.deepEqual(partStrokes([edge], 0, 0), [edge]);
+		assert.deepEqual(partStrokes([edge], 1, 0), []);
+	});
+
+	it("crops a part's picture to its own ink, never beyond the overlap", () => {
+		const line = (x0: number, x1: number, y: number): Stroke => ({ tool: "pen", color: "#000", width: 5, points: [[x0, y, 0.5], [x1, y, 0.5]] });
+		assert.equal(partCrop([], 0, 0), null);
+		assert.deepEqual(partCrop([line(200, 900, 1000)], 0, 0), { x0: 155, y0: 880, x1: 945, y1: 1120 }, "padded, and at least 240 tall");
+		// Ink that only reaches into the overlap does not make a part of its own.
+		assert.equal(partCrop([line(200, 900, 1000)], 1, 0), null);
+		assert.equal(partCrop([line(1500, 1590, 1000)], 1, 0), null);
+		// A line across the border: each part shows it as far as its overlap reaches.
+		const across = line(1400, 1900, 1000);
+		assert.equal(partCrop([across], 0, 0)!.x1, PAGE_WIDTH + PART_OVERLAP);
+		assert.equal(partCrop([across], 1, 0)!.x0, PAGE_WIDTH - PART_OVERLAP);
+		// A neighbour's ink never widens the picture.
+		assert.deepEqual(partCrop([line(200, 900, 1000), line(1700, 1800, 2100)], 0, 0), { x0: 155, y0: 880, x1: 945, y1: 1120 });
+	});
+});
+
+describe("the sheet's view", () => {
+	it("opens on part 0/0 and drags by screen pixels", () => {
+		const home = homeView(1024, 0.64);
+		assert.deepEqual(home, { k: 0.64, x: 0, y: 0 });
+		assert.equal(homeView(2000, 0.875).x, -(2000 / 0.875 - PAGE_WIDTH) / 2, "centred on a wide screen");
+		assert.deepEqual(panBy(home, -64, 32), { k: 0.64, x: 100, y: -50 });
+	});
+
+	it("zooms about the fingers and stops at the limits", () => {
+		const view = { k: 1, x: 100, y: 200 };
+		const zoomed = zoomAt(view, 300, 400, 2, 0.25, 3);
+		assert.equal(zoomed.k, 2);
+		// The sheet point under (300, 400) is still under it.
+		assert.equal(zoomed.x + 300 / zoomed.k, view.x + 300 / view.k);
+		assert.equal(zoomed.y + 400 / zoomed.k, view.y + 400 / view.k);
+		assert.equal(zoomAt(view, 0, 0, 100, 0.25, 3).k, 3);
+		assert.equal(zoomAt(view, 0, 0, 0.001, 0.25, 3).k, 0.25);
+	});
+
+	it("fits all the ink on screen, never closer than 100%", () => {
+		const small = fitView({ x0: 0, y0: 0, x1: 100, y1: 100 }, 1000, 800, 0.5);
+		assert.equal(small.k, 0.5);
+		assert.equal(small.x + 1000 / small.k / 2, 50, "centred");
+		const wide = fitView({ x0: -4000, y0: 0, x1: 4000, y1: 1000 }, 1000, 800, 0.5);
+		assert.ok(wide.k < 0.5 && wide.k >= 0.5 * MIN_ZOOM);
+		assert.ok(wide.x <= -4000 && wide.x + 1000 / wide.k >= 4000, "the whole width is visible");
+		assert.equal(fitView({ x0: -90000, y0: 0, x1: 90000, y1: 10 }, 1000, 800, 0.5).k, 0.5 * MIN_ZOOM);
+	});
+
+	it("covers the screen with tiles", () => {
+		const range = tileRange({ k: 1, x: 0, y: 0 }, 1, 1024, 768);
+		assert.deepEqual(range, { i0: -1, i1: 2, j0: -1, j1: 1 });
+		// Mid-pinch at half size, the same tiles reach twice as far.
+		const out = tileRange({ k: 0.5, x: 0, y: 0 }, 1, 1024, 768);
+		assert.equal(out.i1, Math.floor((2048 + 128) / TILE));
 	});
 });
 
@@ -401,6 +594,27 @@ describe("companion Tailscale serve sync", () => {
 
 		await disableCompanion(env.deps);
 		resetCompanionRuntimeForTests();
+	});
+
+	it("companionSavePage stores sheet parts and reads their strokes back", async () => {
+		const chat = chatStore.createChat("Notebook sheet route test");
+		createdChats.push(chat.id);
+		const image = `data:image/png;base64,${PNG.toString("base64")}`;
+		const put = (body: unknown) => companionSavePage(new Request("http://localhost:3000/api/companion/page", { method: "PUT", body: JSON.stringify({ chatId: chat.id, pageId: "pg_route001", kind: "ink", hasContent: true, ...body as object }) }));
+
+		const saved = await put({ full: true, parts: [{ col: 0, row: 0, image, strokes: "{\"v\":1}" }, { col: 0, row: 1, image, strokes: null }] });
+		assert.equal(saved.status, 200, await saved.clone().text());
+		const { page } = await saved.json() as { page: { version: number; parts: unknown[] } };
+		assert.equal(page.parts.length, 2);
+		assert.equal(companionStateFor(chat.id).pages[0]!.sheet, true);
+
+		const read = await companionReadPage(new Request(`http://localhost:3000/api/companion/page?chatId=${chat.id}&pageId=pg_route001`));
+		assert.deepEqual(await read.json(), { strokes: null, parts: ["{\"v\":1}"] });
+
+		for (const parts of [[{ col: 0.5, row: 0, image }], [{ col: 0, row: 0 }], [{ col: 0, row: 0, image: "data:image/jpeg;base64,/9j/4AAQ" }], [null]]) {
+			assert.equal((await put({ parts })).status, 400, JSON.stringify(parts));
+		}
+		assert.equal((await put({ image })).status, 400, "the pre-sheet whole-page save is refused on a sheet");
 	});
 
 	it("companionSavePage emits notebook-changed for the saved chat", async () => {

@@ -1,32 +1,36 @@
 "use client";
 /**
  * The iPad companion notebook (/companion). Always-on scratch pages for the
- * session the desktop shows: Apple Pencil ink (fingers scroll, so a resting
- * palm never draws), camera photos of paper notes, autosave to the desktop.
- * Pages that changed since the last answer ride along with the next answer
- * sent from either device; free-form questions and practice problems can
- * also be answered right here (transcribe → check → send).
+ * session the desktop shows: Apple Pencil ink (fingers move the sheet, so a
+ * resting palm never draws), camera photos of paper notes, autosave to the
+ * desktop. Every ink page is an endless sheet, saved and sent as a grid of
+ * page-sized parts. What changed since the last answer rides along with
+ * the next answer sent from either device; free-form questions and
+ * practice problems can also be answered right here (transcribe → check →
+ * send).
  *
  * The paper owns the screen: one slim bar on top, the drawing tools in a
  * floating pill. The question itself is read on the desktop.
  */
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
+import { Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
 import {
-	PAGE_HEIGHT,
-	PAGE_WIDTH,
-	drawPage,
-	drawStroke,
-	eraseAt,
-	exportPagePng,
+	diffStrokes,
+	exportPartPng,
 	newPageId,
+	parsePartKey,
 	parseStrokes,
+	partKey,
+	partStrokes,
+	partsTouching,
 	photoToJpeg,
 	serializeStrokes,
+	strokeBounds,
 	type InkTool,
 	type Stroke,
 } from "./ink.ts";
+import { Sheet, type SheetView } from "./sheet.ts";
 
 const TOKEN_KEY = "lh-companion-token";
 const TOKEN_HEADER = "x-learnharness-companion";
@@ -44,6 +48,8 @@ interface ServerPage {
 	sentVersion: number;
 	hasContent: boolean;
 	ext: "png" | "jpg";
+	/** Stored as an endless sheet, part by part (false: not saved that way yet). */
+	sheet?: boolean;
 }
 
 interface CompanionState {
@@ -104,6 +110,8 @@ export function NotebookApp() {
 	const [answer, setAnswer] = useState<{ text: string; busy: "transcribing" | "sending" | null; error: string | null } | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [answered, setAnswered] = useState<string | null>(null);
+	/** Bumped by "Show everything": the open sheet zooms out to all its ink. */
+	const [fitRequest, setFitRequest] = useState(0);
 
 	const tokenRef = useRef<string | null>(null);
 	const loadedChat = useRef<string | null>(null);
@@ -112,6 +120,10 @@ export function NotebookApp() {
 	const redo = useRef(new Map<string, Stroke[][]>());
 	const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saving = useRef(new Map<string, Promise<void>>());
+	/** Per ink page: the sheet parts whose picture changed since the last save. */
+	const dirtyParts = useRef(new Map<string, Set<string>>());
+	/** Per ink page: where the sheet was last looked at. */
+	const views = useRef(new Map<string, SheetView>());
 	const photoInput = useRef<HTMLInputElement>(null);
 	const pill = useRef<HTMLDivElement>(null);
 
@@ -142,12 +154,17 @@ export function NotebookApp() {
 		for (const p of pagesRef.current) if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
 		undo.current.clear();
 		redo.current.clear();
+		dirtyParts.current.clear();
+		views.current.clear();
 		setHistory({});
 		const loaded: Page[] = await Promise.all(s.pages.map(async (p): Promise<Page> => {
 			if (p.kind === "ink") {
 				const res = await api(`/api/companion/page?chatId=${encodeURIComponent(s.chatId!)}&pageId=${p.id}`);
-				const body = res.ok ? await res.json() as { strokes: string | null } : { strokes: null };
-				return { ...p, strokes: parseStrokes(body.strokes), dirty: false };
+				// Never open a page as blank because its ink failed to load: the
+				// next save would overwrite it. The poll tries again.
+				if (!res.ok) throw new Error("The page could not be loaded.");
+				const body = await res.json() as { strokes: string | null; parts?: string[] };
+				return { ...p, strokes: [...parseStrokes(body.strokes), ...(body.parts ?? []).flatMap((part) => parseStrokes(part))], dirty: false };
 			}
 			const res = await api(`/api/companion/file?chatId=${encodeURIComponent(s.chatId!)}&file=${p.id}-v${p.version}.${p.ext}`);
 			return { ...p, strokes: [], dirty: false, ...(res.ok ? { photoUrl: URL.createObjectURL(await res.blob()) } : {}) };
@@ -198,35 +215,60 @@ export function NotebookApp() {
 	}, [api, loadNotebook]);
 
 	// ─── saving ────────────────────────────────────────────────────────────
-	const savePage = useCallback(async (pageId: string): Promise<void> => {
+	/** Upload the sheet parts that changed. Resolves when the attempt is over;
+	 *  a failed one leaves the page dirty for the next stroke to retry. */
+	const uploadPage = useCallback(async (pageId: string): Promise<void> => {
 		const chatId = loadedChat.current;
 		const page = pagesRef.current.find((p) => p.id === pageId);
 		if (!chatId || !page || page.kind !== "ink" || !page.dirty) return;
 		const strokes = page.strokes;
-		const body = JSON.stringify({
-			chatId,
-			pageId,
-			kind: "ink",
-			hasContent: strokes.length > 0,
-			image: exportPagePng(strokes),
-			strokes: serializeStrokes(strokes),
-		});
-		const run = (async () => {
-			const res = await api("/api/companion/page", { method: "PUT", body });
+		// A page not stored as a sheet yet is sent whole, so none of its ink is lost.
+		const full = !page.sheet;
+		const touched = dirtyParts.current.get(pageId) ?? new Set<string>();
+		dirtyParts.current.set(pageId, new Set());
+		const keys = new Set(touched);
+		if (full) for (const s of strokes) for (const part of partsTouching(strokeBounds(s))) keys.add(partKey(part.col, part.row));
+		const settle = (saved: ServerPage | null) => setPages((prev) => prev.map((p) => p.id === pageId
+			? { ...p, ...(saved ? { version: saved.version, sentVersion: saved.sentVersion, hasContent: saved.hasContent, sheet: true } : {}), dirty: p.strokes !== strokes }
+			: p));
+		if (keys.size === 0 && !full) { settle(null); return; }
+		const fail = (message: string) => {
+			const waiting = dirtyParts.current.get(pageId) ?? new Set<string>();
+			for (const key of touched) waiting.add(key);
+			dirtyParts.current.set(pageId, waiting);
+			setNotice(message);
+		};
+		try {
+			const parts = [...keys].map((key) => {
+				const { col, row } = parsePartKey(key);
+				const image = exportPartPng(strokes, col, row);
+				const stored = image ? partStrokes(strokes, col, row) : [];
+				return { col, row, image, strokes: stored.length > 0 ? serializeStrokes(stored) : null };
+			});
+			const res = await api("/api/companion/page", {
+				method: "PUT",
+				body: JSON.stringify({ chatId, pageId, kind: "ink", hasContent: strokes.length > 0, full, parts }),
+			});
 			if (!res.ok) {
 				const detail = await res.json().catch(() => null) as { error?: string } | null;
-				setNotice(detail?.error ?? "Saving failed. It will retry on your next stroke.");
+				fail(detail?.error ?? "Saving failed. It will retry on your next stroke.");
 				return;
 			}
 			const { page: saved } = await res.json() as { page: ServerPage };
-			setPages((prev) => prev.map((p) => p.id === pageId
-				? { ...p, version: saved.version, sentVersion: saved.sentVersion, hasContent: saved.hasContent, dirty: p.strokes !== strokes }
-				: p));
+			settle(saved);
 			setNotice(null);
-		})();
-		saving.current.set(pageId, run);
-		try { await run; } finally { if (saving.current.get(pageId) === run) saving.current.delete(pageId); }
+		} catch {
+			fail("Saving failed. It will retry on your next stroke.");
+		}
 	}, [api]);
+
+	/** Saves of one page run one after another, so an older upload can never land on top of a newer one. */
+	const savePage = useCallback((pageId: string): Promise<void> => {
+		const run = (saving.current.get(pageId) ?? Promise.resolve()).then(() => uploadPage(pageId));
+		saving.current.set(pageId, run);
+		void run.finally(() => { if (saving.current.get(pageId) === run) saving.current.delete(pageId); });
+		return run;
+	}, [uploadPage]);
 
 	const scheduleSave = useCallback((pageId: string) => {
 		const timers = saveTimers.current;
@@ -248,8 +290,12 @@ export function NotebookApp() {
 	const page = pages[current];
 
 	const setStrokes = useCallback((pageId: string, strokes: Stroke[], recordUndo: boolean) => {
+		const before = pagesRef.current.find((p) => p.id === pageId)?.strokes ?? [];
+		const { added, removed } = diffStrokes(before, strokes);
+		const touched = dirtyParts.current.get(pageId) ?? new Set<string>();
+		for (const s of [...added, ...removed]) for (const part of partsTouching(strokeBounds(s))) touched.add(partKey(part.col, part.row));
+		dirtyParts.current.set(pageId, touched);
 		if (recordUndo) {
-			const before = pagesRef.current.find((p) => p.id === pageId)?.strokes ?? [];
 			const stack = undo.current.get(pageId) ?? [];
 			stack.push(before);
 			if (stack.length > 200) stack.shift();
@@ -284,6 +330,9 @@ export function NotebookApp() {
 		if (!confirm(`Delete page ${current + 1}? Pages already sent with an answer stay in that answer.`)) return;
 		clearTimeout(saveTimers.current.get(page.id));
 		saveTimers.current.delete(page.id);
+		await saving.current.get(page.id);
+		dirtyParts.current.delete(page.id);
+		views.current.delete(page.id);
 		if (page.version > 0) await api(`/api/companion/page?chatId=${encodeURIComponent(loadedChat.current)}&pageId=${page.id}`, { method: "DELETE" });
 		if (page.photoUrl) URL.revokeObjectURL(page.photoUrl);
 		setPages((prev) => {
@@ -379,6 +428,8 @@ export function NotebookApp() {
 	const inkColor = tool === "highlighter" ? HIGHLIGHT : color;
 	// Width dots are drawn in the pen colour; near-black ink would vanish on the dark pill.
 	const glyphColor = color === COLORS[0]!.value ? "var(--foreground)" : color;
+
+	const sheetOpen = hasSession && page?.kind === "ink";
 
 	return (
 		<div className="flex h-dvh flex-col select-none [-webkit-touch-callout:none]" style={{ paddingTop: "env(safe-area-inset-top)" }}>
@@ -476,6 +527,7 @@ export function NotebookApp() {
 									<span className="flex-1">Finger drawing</span>
 									{fingerDraws && <Check className="size-[18px]" />}
 								</MenuItem>
+								<MenuItem icon={<Maximize className="size-[18px]" />} disabled={!sheetOpen || page.strokes.length === 0} onClick={() => { close(); setFitRequest((n) => n + 1); }}>Show everything</MenuItem>
 								<MenuItem icon={<Camera className="size-[18px]" />} onClick={() => { close(); photoInput.current?.click(); }}>Add photo</MenuItem>
 								<MenuItem icon={<Trash2 className="size-[18px]" />} destructive disabled={!page} onClick={() => { close(); void deletePage(); }}>Delete page</MenuItem>
 							</div>
@@ -486,8 +538,8 @@ export function NotebookApp() {
 			</header>
 
 			<div className="relative min-h-0 flex-1">
-				{/* The page */}
-				<main className="absolute inset-0 overflow-y-auto bg-neutral-800 px-2 pt-2 pb-24">
+				{/* The page: an ink sheet fills the screen and moves itself; a photo scrolls. */}
+				<main className={`absolute inset-0 ${sheetOpen ? "overflow-hidden bg-white" : "overflow-y-auto bg-neutral-800 px-2 pt-2 pb-24"}`}>
 					{!hasSession ? (
 						<Centered>
 							<p className="text-sm text-muted-foreground">Open a session on the desktop. Its notebook will appear here.</p>
@@ -498,6 +550,9 @@ export function NotebookApp() {
 					) : page ? (
 						<InkSurface
 							key={page.id}
+							pageId={page.id}
+							views={views}
+							fitRequest={fitRequest}
 							strokes={page.strokes}
 							tool={tool}
 							color={inkColor}
@@ -696,12 +751,16 @@ function MenuItem({
 	);
 }
 
-/** The writing surface: committed strokes on one canvas, the live stroke on
- *  an overlay. Pencil (and mouse) draw; fingers scroll unless finger drawing
- *  is on. */
+/** The writing surface: an endless sheet (see sheet.ts for how it draws and
+ *  what each pointer does). This component only carries props to the engine. */
 function InkSurface({
-	strokes, tool, color, width, fingerDraws, onChange, avoid, onCrowded,
+	pageId, views, fitRequest, strokes, tool, color, width, fingerDraws, onChange, avoid, onCrowded,
 }: {
+	pageId: string;
+	/** Where each sheet was last looked at; kept by the caller across page switches. */
+	views: React.RefObject<Map<string, SheetView>>;
+	/** Changes when the sheet should zoom out to all its ink. */
+	fitRequest: number;
 	strokes: Stroke[];
 	tool: InkTool | "eraser";
 	color: string;
@@ -713,158 +772,54 @@ function InkSurface({
 	onCrowded: (crowded: boolean) => void;
 }) {
 	const wrap = useRef<HTMLDivElement>(null);
-	const base = useRef<HTMLCanvasElement>(null);
+	const tiles = useRef<HTMLDivElement>(null);
 	const live = useRef<HTMLCanvasElement>(null);
-	const active = useRef<{ pointerId: number; stroke: Stroke | null } | null>(null);
-	const strokesRef = useRef(strokes);
-	const frame = useRef(0);
-	const [size, setSize] = useState({ css: 0, dpr: 1 });
-
-	useEffect(() => { strokesRef.current = strokes; }, [strokes]);
-	// A page switched away mid-stroke must not leave the tool pill faded.
-	useEffect(() => () => onCrowded(false), [onCrowded]);
-
+	const sheet = useRef<Sheet | null>(null);
+	const fitted = useRef(fitRequest);
 	const crowded = useRef(false);
-	const crowd = (e: { clientX: number; clientY: number } | null) => {
-		const r = e && avoid.current?.getBoundingClientRect();
-		const near = !!r && !!e && e.clientX > r.left - CROWD_MARGIN && e.clientX < r.right + CROWD_MARGIN && e.clientY > r.top - CROWD_MARGIN && e.clientY < r.bottom + CROWD_MARGIN;
-		if (near === crowded.current) return;
-		crowded.current = near;
-		onCrowded(near);
-	};
+	const latest = useRef({ onChange, onCrowded });
 
-	// Backing-store size follows the CSS width × devicePixelRatio.
+	useEffect(() => { latest.current = { onChange, onCrowded }; }, [onChange, onCrowded]);
+
 	useEffect(() => {
-		const el = wrap.current;
-		if (!el) return;
-		const ro = new ResizeObserver(() => setSize({ css: el.clientWidth, dpr: Math.min(window.devicePixelRatio || 1, 2) }));
-		ro.observe(el);
-		return () => ro.disconnect();
-	}, []);
-
-	const scale = size.css > 0 ? (size.css * size.dpr) / PAGE_WIDTH : 0;
-
-	const prepare = useCallback((canvas: HTMLCanvasElement | null) => {
-		if (!canvas || scale === 0) return null;
-		const w = Math.round(PAGE_WIDTH * scale);
-		const h = Math.round(PAGE_HEIGHT * scale);
-		if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-		const ctx = canvas.getContext("2d")!;
-		ctx.setTransform(scale, 0, 0, scale, 0, 0);
-		return ctx;
-	}, [scale]);
-
-	// Redraw committed strokes whenever they (or the size) change.
-	useEffect(() => {
-		const ctx = prepare(base.current);
-		if (ctx) drawPage(ctx, strokes, "#ffffff");
-		prepare(live.current);
-	}, [strokes, prepare]);
-
-	// Stop the Pencil from scrolling the page; fingers keep scrolling.
-	useEffect(() => {
-		const el = wrap.current;
-		if (!el) return;
-		const block = (e: TouchEvent) => {
-			const t = e.touches[0] as (Touch & { touchType?: string }) | undefined;
-			if ((t && t.touchType === "stylus") || (fingerDraws && t)) e.preventDefault();
+		const crowd = (at: { clientX: number; clientY: number } | null) => {
+			const r = at && avoid.current?.getBoundingClientRect();
+			const near = !!r && !!at && at.clientX > r.left - CROWD_MARGIN && at.clientX < r.right + CROWD_MARGIN && at.clientY > r.top - CROWD_MARGIN && at.clientY < r.bottom + CROWD_MARGIN;
+			if (near === crowded.current) return;
+			crowded.current = near;
+			latest.current.onCrowded(near);
 		};
-		el.addEventListener("touchstart", block, { passive: false });
-		el.addEventListener("touchmove", block, { passive: false });
-		return () => { el.removeEventListener("touchstart", block); el.removeEventListener("touchmove", block); };
-	}, [fingerDraws]);
+		const remembered = views.current;
+		const engine = new Sheet({
+			wrap: wrap.current!,
+			tiles: tiles.current!,
+			live: live.current!,
+			view: remembered.get(pageId) ?? null,
+			onStrokes: (next, recordUndo) => latest.current.onChange(next, recordUndo),
+			onView: (view) => { remembered.set(pageId, view); },
+			onPointer: crowd,
+		});
+		sheet.current = engine;
+		return () => {
+			engine.destroy();
+			sheet.current = null;
+			// A page switched away mid-stroke must not leave the tool pill faded.
+			crowd(null);
+		};
+	}, [pageId, views, avoid]);
 
-	const toPage = (e: { clientX: number; clientY: number; pressure: number }): [number, number, number] => {
-		const rect = live.current!.getBoundingClientRect();
-		return [((e.clientX - rect.left) / rect.width) * PAGE_WIDTH, ((e.clientY - rect.top) / rect.height) * PAGE_HEIGHT, e.pressure];
-	};
-
-	const paintLive = () => {
-		frame.current = 0;
-		const ctx = prepare(live.current);
-		if (!ctx) return;
-		ctx.save();
-		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-		ctx.restore();
-		const s = active.current?.stroke;
-		if (s) drawStroke(ctx, s);
-	};
-
-	// Finger scrolling is done by hand: touch-action stays "none" so the
-	// browser can never claim a Pencil stroke as a pan gesture.
-	const pan = useRef<{ pointerId: number; x: number; y: number } | null>(null);
-
-	const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-		if (e.pointerType === "touch" && !fingerDraws) {
-			if (!pan.current && !active.current) pan.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
-			return;
-		}
-		if (active.current) return; // one pointer at a time (palm rejection)
-		e.preventDefault();
-		e.currentTarget.setPointerCapture(e.pointerId);
-		crowd(e);
-		const pt = toPage(e);
-		if (tool === "eraser") {
-			active.current = { pointerId: e.pointerId, stroke: null };
-			const kept = eraseAt(strokesRef.current, pt[0], pt[1], 18);
-			onChange(kept, true);
-			return;
-		}
-		active.current = { pointerId: e.pointerId, stroke: { tool, color, width, points: [pt] } };
-		paintLive();
-	};
-
-	const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-		const p = pan.current;
-		if (p && p.pointerId === e.pointerId) {
-			const scroller = wrap.current?.closest("main");
-			if (scroller) scroller.scrollBy(p.x - e.clientX, p.y - e.clientY);
-			pan.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
-			return;
-		}
-		const a = active.current;
-		if (!a || a.pointerId !== e.pointerId) return;
-		crowd(e);
-		const events = typeof e.nativeEvent.getCoalescedEvents === "function" ? e.nativeEvent.getCoalescedEvents() : [e.nativeEvent];
-		if (!a.stroke) {
-			let kept = strokesRef.current;
-			for (const ev of events) { const pt = toPage(ev); kept = eraseAt(kept, pt[0], pt[1], 18); }
-			if (kept !== strokesRef.current) { strokesRef.current = kept; onChange(kept, false); }
-			return;
-		}
-		for (const ev of events) a.stroke.points.push(toPage(ev));
-		if (!frame.current) frame.current = requestAnimationFrame(paintLive);
-	};
-
-	const finish = (e: React.PointerEvent<HTMLCanvasElement>) => {
-		if (pan.current?.pointerId === e.pointerId) { pan.current = null; return; }
-		const a = active.current;
-		if (!a || a.pointerId !== e.pointerId) return;
-		active.current = null;
-		crowd(null);
-		if (a.stroke && a.stroke.points.length > 0) {
-			// Paint it onto the committed layer now: no flash before React re-renders.
-			const ctx = prepare(base.current);
-			if (ctx) drawStroke(ctx, a.stroke);
-			onChange([...strokesRef.current, a.stroke], true);
-		}
-		if (frame.current) cancelAnimationFrame(frame.current);
-		paintLive();
-	};
+	useEffect(() => { sheet.current?.setStrokes(strokes); }, [strokes]);
+	useEffect(() => { sheet.current?.setBrush({ tool, color, width, fingerDraws }); }, [tool, color, width, fingerDraws]);
+	useEffect(() => {
+		if (fitRequest === fitted.current) return;
+		fitted.current = fitRequest;
+		sheet.current?.fit();
+	}, [fitRequest]);
 
 	return (
-		<div ref={wrap} className="relative mx-auto w-full max-w-[1400px] shadow-lg" style={{ aspectRatio: `${PAGE_WIDTH} / ${PAGE_HEIGHT}` }}>
-			<canvas ref={base} className="absolute inset-0 size-full rounded-sm" />
-			<canvas
-				ref={live}
-				className="absolute inset-0 size-full"
-				style={{ touchAction: "none" }}
-				onPointerDown={onPointerDown}
-				onPointerMove={onPointerMove}
-				onPointerUp={finish}
-				onPointerCancel={finish}
-			/>
+		<div ref={wrap} className="absolute inset-0 overflow-hidden bg-white" style={{ touchAction: "none" }}>
+			<div ref={tiles} className="pointer-events-none absolute inset-0" />
+			<canvas ref={live} className="pointer-events-none absolute inset-0 size-full" />
 		</div>
 	);
 }

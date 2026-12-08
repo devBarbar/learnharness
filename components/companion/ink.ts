@@ -1,26 +1,43 @@
 /**
- * The companion notebook's ink model: vector strokes on a fixed logical
- * page, rendered with pressure-varying width. Pure geometry + canvas
+ * The companion notebook's ink model: vector strokes on an endless sheet,
+ * rendered with pressure-varying width. The sheet reaches the model as a
+ * grid of page-sized PARTS, each cropped to its ink. Pure geometry + canvas
  * drawing (no React), so the logic is unit-tested directly.
  */
 
-/** Logical page size (portrait, roughly iPad proportions). */
+/** One part of the sheet's grid, in logical units. A page written before
+ *  the sheet existed fills exactly part 0/0. */
 export const PAGE_WIDTH = 1600;
 export const PAGE_HEIGHT = 2200;
+/** How far a part's picture reaches into its neighbours: a line written
+ *  across a border is whole in at least one of the two pictures. */
+export const PART_OVERLAP = 100;
+/** Blank paper kept around the ink in a part's picture. */
+const PART_PADDING = 40;
+/** A part's picture is never smaller than this on either side. */
+const PART_MIN_SIDE = 240;
 
 export type InkTool = "pen" | "highlighter";
 
 export interface Stroke {
 	tool: InkTool;
 	color: string;
-	/** Base width in logical px. */
+	/** Base width in logical units. */
 	width: number;
-	/** [x, y, pressure 0..1] in logical page coordinates. */
+	/** [x, y, pressure 0..1] in logical sheet coordinates (any sign). */
 	points: Array<[number, number, number]>;
 }
 
-export interface InkPage {
-	strokes: Stroke[];
+export interface Rect {
+	x0: number;
+	y0: number;
+	x1: number;
+	y1: number;
+}
+
+export interface PartRef {
+	col: number;
+	row: number;
 }
 
 export function serializeStrokes(strokes: readonly Stroke[]): string {
@@ -44,7 +61,9 @@ export function parseStrokes(json: string | null | undefined): Stroke[] {
 			((s as Stroke).tool === "pen" || (s as Stroke).tool === "highlighter") &&
 			typeof (s as Stroke).color === "string" &&
 			typeof (s as Stroke).width === "number" &&
-			Array.isArray((s as Stroke).points),
+			Array.isArray((s as Stroke).points) &&
+			(s as Stroke).points.length > 0 &&
+			(s as Stroke).points.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])),
 		);
 	} catch {
 		return [];
@@ -56,6 +75,57 @@ export function widthAt(stroke: Stroke, pressure: number): number {
 	if (stroke.tool === "highlighter") return stroke.width;
 	const p = pressure > 0 ? pressure : 0.5; // mice/fingers report 0 or 0.5
 	return stroke.width * (0.35 + p * 1.1);
+}
+
+// ─── geometry ──────────────────────────────────────────────────────────────
+
+export function intersects(a: Rect, b: Rect): boolean {
+	return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+const bounds = new WeakMap<Stroke, Rect>();
+
+/** The ink's box, its width included. Cached per stroke, so ask only about
+ *  finished strokes (a stroke still being drawn keeps growing). */
+export function strokeBounds(stroke: Stroke): Rect {
+	const cached = bounds.get(stroke);
+	if (cached) return cached;
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (const [x, y] of stroke.points) {
+		if (x < x0) x0 = x;
+		if (x > x1) x1 = x;
+		if (y < y0) y0 = y;
+		if (y > y1) y1 = y;
+	}
+	const rect = { x0: x0 - stroke.width, y0: y0 - stroke.width, x1: x1 + stroke.width, y1: y1 + stroke.width };
+	bounds.set(stroke, rect);
+	return rect;
+}
+
+export function unionBounds(strokes: readonly Stroke[]): Rect | null {
+	if (strokes.length === 0) return null;
+	const out = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+	for (const s of strokes) {
+		const b = strokeBounds(s);
+		if (b.x0 < out.x0) out.x0 = b.x0;
+		if (b.y0 < out.y0) out.y0 = b.y0;
+		if (b.x1 > out.x1) out.x1 = b.x1;
+		if (b.y1 > out.y1) out.y1 = b.y1;
+	}
+	return out;
+}
+
+/** What changed between two stroke lists (strokes are compared by identity). */
+export function diffStrokes(before: readonly Stroke[], after: readonly Stroke[]): { added: Stroke[]; removed: Stroke[] } {
+	let same = 0;
+	const shared = Math.min(before.length, after.length);
+	while (same < shared && before[same] === after[same]) same++;
+	const gone = before.slice(same);
+	const fresh = after.slice(same);
+	if (gone.length === 0 || fresh.length === 0) return { added: fresh, removed: gone };
+	const was = new Set(gone);
+	const is = new Set(fresh);
+	return { added: fresh.filter((s) => !was.has(s)), removed: gone.filter((s) => !is.has(s)) };
 }
 
 function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -70,6 +140,8 @@ function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: n
 export function strokeHit(stroke: Stroke, x: number, y: number, radius: number): boolean {
 	const pts = stroke.points;
 	const reach = radius + stroke.width;
+	const box = strokeBounds(stroke);
+	if (x < box.x0 - radius || x > box.x1 + radius || y < box.y0 - radius || y > box.y1 + radius) return false;
 	if (pts.length === 1) return Math.hypot(pts[0]![0] - x, pts[0]![1] - y) <= reach;
 	for (let i = 1; i < pts.length; i++) {
 		if (distanceToSegment(x, y, pts[i - 1]![0], pts[i - 1]![1], pts[i]![0], pts[i]![1]) <= reach) return true;
@@ -83,21 +155,94 @@ export function eraseAt(strokes: readonly Stroke[], x: number, y: number, radius
 	return kept.length === strokes.length ? (strokes as Stroke[]) : kept;
 }
 
-/** The lowest inked y — snapshots crop the blank page bottom away. */
-export function contentBottom(strokes: readonly Stroke[]): number {
-	let bottom = 0;
-	for (const s of strokes) for (const [, y] of s.points) bottom = Math.max(bottom, y + s.width * 2);
-	return bottom;
+// ─── the grid of parts ─────────────────────────────────────────────────────
+
+export function partKey(col: number, row: number): string {
+	return `${col}_${row}`;
 }
 
-/** Snapshot height: content plus a margin, at least a third of a page. */
-export function snapshotHeight(strokes: readonly Stroke[]): number {
-	return Math.min(PAGE_HEIGHT, Math.max(Math.round(PAGE_HEIGHT / 3), Math.ceil(contentBottom(strokes) + 80)));
+export function parsePartKey(key: string): PartRef {
+	const [col, row] = key.split("_").map(Number);
+	return { col: col!, row: row! };
 }
 
-/** Draw one stroke (logical coordinates; the caller scales the context). */
-export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
-	const pts = stroke.points;
+/** The part's own cell of the grid. */
+export function partRect(col: number, row: number): Rect {
+	return { x0: col * PAGE_WIDTH, y0: row * PAGE_HEIGHT, x1: (col + 1) * PAGE_WIDTH, y1: (row + 1) * PAGE_HEIGHT };
+}
+
+/** The most a part's picture can show: its cell plus the overlap. */
+export function partFrame(col: number, row: number): Rect {
+	const cell = partRect(col, row);
+	return { x0: cell.x0 - PART_OVERLAP, y0: cell.y0 - PART_OVERLAP, x1: cell.x1 + PART_OVERLAP, y1: cell.y1 + PART_OVERLAP };
+}
+
+/** Every part whose picture a change inside `rect` can alter. */
+export function partsTouching(rect: Rect): PartRef[] {
+	const out: PartRef[] = [];
+	const col0 = Math.floor((rect.x0 - PART_OVERLAP) / PAGE_WIDTH);
+	const col1 = Math.ceil((rect.x1 + PART_OVERLAP) / PAGE_WIDTH) - 1;
+	const row0 = Math.floor((rect.y0 - PART_OVERLAP) / PAGE_HEIGHT);
+	const row1 = Math.ceil((rect.y1 + PART_OVERLAP) / PAGE_HEIGHT) - 1;
+	for (let row = row0; row <= row1; row++) for (let col = col0; col <= col1; col++) out.push({ col, row });
+	return out;
+}
+
+/** The part a stroke is stored with: the one its first point lies in. */
+export function homePart(stroke: Stroke): PartRef {
+	const [x, y] = stroke.points[0]!;
+	return { col: Math.floor(x / PAGE_WIDTH), row: Math.floor(y / PAGE_HEIGHT) };
+}
+
+export function partStrokes(strokes: readonly Stroke[], col: number, row: number): Stroke[] {
+	return strokes.filter((s) => {
+		const home = homePart(s);
+		return home.col === col && home.row === row;
+	});
+}
+
+/** What a part's picture shows: the ink of its own cell, padded, never
+ *  beyond the overlap. Null = the part is blank and has no picture. */
+export function partCrop(strokes: readonly Stroke[], col: number, row: number): Rect | null {
+	const cell = partRect(col, row);
+	const ink = unionBounds(strokes.filter((s) => intersects(strokeBounds(s), cell)));
+	if (!ink) return null;
+	const frame = partFrame(col, row);
+	const span = (lo: number, hi: number, min: number, max: number): [number, number] => {
+		let a = Math.max(min, Math.floor(lo - PART_PADDING));
+		let b = Math.min(max, Math.ceil(hi + PART_PADDING));
+		if (b - a < PART_MIN_SIDE) {
+			a = Math.max(min, Math.min(max - PART_MIN_SIDE, Math.floor((a + b - PART_MIN_SIDE) / 2)));
+			b = a + PART_MIN_SIDE;
+		}
+		return [a, b];
+	};
+	const [x0, x1] = span(ink.x0, ink.x1, frame.x0, frame.x1);
+	const [y0, y1] = span(ink.y0, ink.y1, frame.y0, frame.y1);
+	return { x0, y0, x1, y1 };
+}
+
+// ─── drawing ───────────────────────────────────────────────────────────────
+
+/** Points closer together than `detail` add nothing at the current zoom. */
+function thinned(pts: Stroke["points"], detail: number): Stroke["points"] {
+	if (detail <= 0 || pts.length < 3) return pts;
+	const out = [pts[0]!];
+	let last = pts[0]!;
+	for (let i = 1; i < pts.length - 1; i++) {
+		const p = pts[i]!;
+		if (Math.abs(p[0] - last[0]) < detail && Math.abs(p[1] - last[1]) < detail) continue;
+		out.push(p);
+		last = p;
+	}
+	out.push(pts[pts.length - 1]!);
+	return out;
+}
+
+/** Draw one stroke (logical coordinates; the caller scales the context).
+ *  `detail` (logical units) drops points too close to matter when zoomed out. */
+export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, detail = 0): void {
+	const pts = thinned(stroke.points, detail);
 	if (pts.length === 0) return;
 	ctx.save();
 	ctx.lineCap = "round";
@@ -135,30 +280,19 @@ export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void 
 	ctx.restore();
 }
 
-export function drawPage(ctx: CanvasRenderingContext2D, strokes: readonly Stroke[], background: string | null): void {
-	ctx.save();
-	ctx.setTransform(1, 0, 0, 1, 0, 0);
-	ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-	ctx.restore();
-	if (background) {
-		ctx.save();
-		ctx.fillStyle = background;
-		ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
-		ctx.restore();
-	}
-	for (const s of strokes) drawStroke(ctx, s);
-}
-
-/** The page as a white-background PNG data URL (what the model sees). */
-export function exportPagePng(strokes: readonly Stroke[], doc: Document = document): string {
-	const height = snapshotHeight(strokes);
+/** One part as a white-background PNG data URL (what the model sees), or
+ *  null when the part is blank. */
+export function exportPartPng(strokes: readonly Stroke[], col: number, row: number, doc: Document = document): string | null {
+	const crop = partCrop(strokes, col, row);
+	if (!crop) return null;
 	const canvas = doc.createElement("canvas");
-	canvas.width = PAGE_WIDTH;
-	canvas.height = height;
+	canvas.width = crop.x1 - crop.x0;
+	canvas.height = crop.y1 - crop.y0;
 	const ctx = canvas.getContext("2d")!;
 	ctx.fillStyle = "#ffffff";
-	ctx.fillRect(0, 0, PAGE_WIDTH, height);
-	for (const s of strokes) drawStroke(ctx, s);
+	ctx.fillRect(0, 0, canvas.width, canvas.height);
+	ctx.translate(-crop.x0, -crop.y0);
+	for (const s of strokes) if (intersects(strokeBounds(s), crop)) drawStroke(ctx, s);
 	return canvas.toDataURL("image/png");
 }
 

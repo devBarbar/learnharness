@@ -9,6 +9,7 @@ import {
 	changedPageAttachments,
 	isNotebookFileName,
 	isNotebookPageId,
+	isNotebookPartIndex,
 	type NotebookAttachment,
 	type NotebookPage,
 } from "../../core/contracts/notebook.ts";
@@ -16,7 +17,7 @@ import { emit } from "../../core/events.ts";
 import { activeProblemOf, danglingQuestionOf } from "../../core/native-messages.ts";
 import { toolQuestionKind } from "../../core/pending.ts";
 import { buildAnswer, parseOptionsIfString, questionDataFromCall, type QuizToolInput } from "../../core/question-core.ts";
-import { NotebookStoreError } from "../../store/notebooks.ts";
+import { NotebookStoreError, type SaveSheetPart } from "../../store/notebooks.ts";
 import { handleChatInput } from "../chat-handler.ts";
 import { stores } from "../stores.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
@@ -118,7 +119,8 @@ export interface CompanionState {
 	kind: "teach" | "practice" | null;
 	busy: boolean;
 	prompt: CompanionPrompt | null;
-	pages: Array<Pick<NotebookPage, "id" | "kind" | "version" | "sentVersion" | "hasContent" | "ext">>;
+	/** `sheet`: the page is stored as an endless sheet (part by part). */
+	pages: Array<Pick<NotebookPage, "id" | "kind" | "version" | "sentVersion" | "hasContent" | "ext"> & { sheet: boolean }>;
 }
 
 function promptOf(messages: Parameters<typeof danglingQuestionOf>[0]): CompanionPrompt | null {
@@ -155,7 +157,7 @@ export function companionStateFor(chatId: string | null): CompanionState {
 		kind: record.kind === "practice" ? "practice" : "teach",
 		busy: isTurnRunning(chatId),
 		prompt: promptOf(record.messages),
-		pages: (notebook?.pages ?? []).map(({ id, kind, version, sentVersion, hasContent, ext }) => ({ id, kind, version, sentVersion, hasContent, ext })),
+		pages: (notebook?.pages ?? []).map(({ id, kind, version, sentVersion, hasContent, ext, parts }) => ({ id, kind, version, sentVersion, hasContent, ext, sheet: parts !== undefined })),
 	};
 }
 
@@ -175,10 +177,32 @@ function imageExt(bytes: Buffer): "png" | "jpg" | null {
 	return null;
 }
 
-/** PUT: save a page (ink snapshot + strokes, or a photo). */
+function decodeImage(dataUrl: string): Buffer {
+	return Buffer.from(dataUrl.replace(/^data:image\/[a-z]+;base64,/, ""), "base64");
+}
+
+/** The touched parts of a sheet save, or what is wrong with them. */
+function sheetParts(value: unknown[]): SaveSheetPart[] | string {
+	const parts: SaveSheetPart[] = [];
+	for (const raw of value) {
+		const part = raw as { col?: unknown; row?: unknown; image?: unknown; strokes?: unknown } | null;
+		if (typeof part !== "object" || part === null) return "Invalid sheet part.";
+		if (!isNotebookPartIndex(part.col) || !isNotebookPartIndex(part.row)) return "Invalid sheet part.";
+		if (part.image !== null && typeof part.image !== "string") return "The part image is missing.";
+		if (part.strokes !== undefined && part.strokes !== null && typeof part.strokes !== "string") return "Invalid strokes.";
+		const image = part.image === null ? null : decodeImage(part.image);
+		if (image && imageExt(image) !== "png") return "A part image must be PNG.";
+		parts.push({ col: part.col, row: part.row, image, strokes: part.strokes ?? null });
+	}
+	return parts;
+}
+
+/** PUT: save a page — the touched parts of an ink sheet (`parts`), or a
+ *  photo (`image`). `image` with kind "ink" is the pre-sheet whole-page save. */
 export async function companionSavePage(req: Request): Promise<Response> {
 	const body = (await req.json().catch(() => null)) as {
 		chatId?: unknown; pageId?: unknown; kind?: unknown; hasContent?: unknown; image?: unknown; strokes?: unknown;
+		parts?: unknown; full?: unknown;
 	} | null;
 	if (!body) return error("Invalid JSON body.", 400);
 	const target = targetChat(req, body.chatId);
@@ -186,8 +210,26 @@ export async function companionSavePage(req: Request): Promise<Response> {
 	if (!stores.chatStore.getChat(target.chatId)) return error("Unknown chat", 404);
 	if (!isNotebookPageId(body.pageId)) return error("Invalid page id.", 400);
 	if (body.kind !== "ink" && body.kind !== "photo") return error("Invalid page kind.", 400);
+	if (Array.isArray(body.parts)) {
+		if (body.kind !== "ink") return error("Only ink pages have parts.", 400);
+		const parts = sheetParts(body.parts);
+		if (typeof parts === "string") return error(parts, 400);
+		try {
+			const page = stores.notebookStore.saveSheet(target.chatId, {
+				pageId: body.pageId,
+				hasContent: body.hasContent !== false,
+				parts,
+				full: body.full === true,
+			});
+			emit("notebook-changed", { chatId: target.chatId });
+			return json({ page });
+		} catch (err) {
+			if (err instanceof NotebookStoreError) return error(err.message, 400);
+			throw err;
+		}
+	}
 	if (typeof body.image !== "string") return error("The page image is missing.", 400);
-	const image = Buffer.from(body.image.replace(/^data:image\/[a-z]+;base64,/, ""), "base64");
+	const image = decodeImage(body.image);
 	const ext = imageExt(image);
 	if (!ext) return error("The page image must be PNG or JPEG.", 400);
 	if (body.strokes !== undefined && typeof body.strokes !== "string") return error("Invalid strokes.", 400);
@@ -208,7 +250,9 @@ export async function companionSavePage(req: Request): Promise<Response> {
 	}
 }
 
-/** GET ?pageId: an ink page's strokes (the iPad reloads its notebook). */
+/** GET ?pageId: an ink page's strokes (the iPad reloads its notebook):
+ *  `parts` holds one stroke document per stored sheet part, `strokes` the
+ *  single document of a pre-sheet page. */
 export async function companionReadPage(req: Request): Promise<Response> {
 	const params = new URL(req.url).searchParams;
 	const target = targetChat(req, params.get("chatId") ?? undefined);
@@ -216,7 +260,7 @@ export async function companionReadPage(req: Request): Promise<Response> {
 	const pageId = params.get("pageId");
 	if (!isNotebookPageId(pageId)) return error("Invalid page id.", 400);
 	const strokes = stores.notebookStore.readStrokes(target.chatId, pageId);
-	return json({ strokes });
+	return json({ strokes, parts: stores.notebookStore.readSheetStrokes(target.chatId, pageId) });
 }
 
 export async function companionDeletePage(req: Request): Promise<Response> {
@@ -250,12 +294,18 @@ function attachmentsFor(chatId: string, pageIds: unknown): NotebookAttachment[] 
 	const notebook = stores.notebookStore.read(chatId);
 	if (!notebook) return [];
 	const wanted = Array.isArray(pageIds) ? new Set(pageIds.filter(isNotebookPageId)) : null;
-	// Transcription reads the CURRENT version of the chosen pages, sent or not.
+	// Transcription reads the CURRENT version of the chosen pages, sent or
+	// not. Of a sheet it reads the changed parts, or every part when none changed.
 	return changedPageAttachments({
 		chatId,
 		pages: notebook.pages
 			.filter((p) => p.hasContent && p.version > 0 && (!wanted || wanted.has(p.id)))
-			.map((p) => ({ ...p, sentVersion: 0 })),
+			.map((p) => {
+				if (!p.parts) return { ...p, sentVersion: 0 };
+				return p.parts.some((part) => part.version > part.sentVersion)
+					? p
+					: { ...p, parts: p.parts.map((part) => ({ ...part, sentVersion: 0 })) };
+			}),
 	}).map((a) => ({ ...a, pageNumber: notebook.pages.findIndex((p) => p.id === a.pageId) + 1 }));
 }
 
