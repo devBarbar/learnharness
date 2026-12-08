@@ -4,13 +4,17 @@
  *
  *   notebook.json                         page list + versions (NotebookRecord)
  *   <pageId>-p<col>_<row>.strokes.json    a sheet part's CURRENT ink (iPad reload)
- *   <pageId>-p<col>_<row>-v<version>.png  a sheet part's immutable picture per version
+ *   <pageId>-v<version>-<n>.png           one immutable picture of a sheet
  *   <pageId>-v<version>.<ext>             a photo's (or a pre-sheet ink page's) picture
  *   <pageId>.strokes.json                 a pre-sheet ink page's ink
+ *   <pageId>-p<col>_<row>-v<version>.png  a grid part's picture (sheets of 2026-12-08)
  *
- * An ink page is an endless sheet stored part by part: a save names only
- * the parts it touched. A stroke is stored with the part its first point
- * lies in. A pre-sheet ink page becomes a sheet on its next save.
+ * An ink page is an endless sheet. Its strokes are stored part by part (a
+ * stroke with the part its first point lies in), and a save names only the
+ * parts it touched. Its pictures follow the ink instead: a save lists them
+ * all and carries the bytes of those that changed. A pre-sheet ink page,
+ * and a sheet whose grid parts were its pictures, take this shape on their
+ * next save.
  *
  * A snapshot that was attached to an answer is never rewritten or deleted
  * by a later edit (the answer's record names it). Superseded snapshots
@@ -22,16 +26,20 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
 import {
+	isGridPicture,
 	isNotebookFileName,
 	isNotebookPageId,
 	isNotebookPart,
 	isNotebookPartIndex,
+	isNotebookPicture,
+	NOTEBOOK_PICTURE_LIMIT,
 	notebookFileName,
 	notebookPartFileName,
+	notebookPictureFileName,
 	type NotebookAttachment,
 	type NotebookPage,
 	type NotebookPageKind,
-	type NotebookPart,
+	type NotebookPicture,
 	type NotebookRecord,
 } from "../core/contracts/notebook.ts";
 
@@ -41,7 +49,7 @@ export const MAX_NOTEBOOK_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_NOTEBOOK_STROKES_BYTES = 4 * 1024 * 1024;
 /** Pages per notebook. */
 export const MAX_NOTEBOOK_PAGES = 100;
-/** Inked parts per sheet. */
+/** Parts holding strokes, per sheet. */
 export const MAX_NOTEBOOK_PARTS = 400;
 
 const CHAT_ID = /^[A-Za-z0-9_-]+$/;
@@ -88,8 +96,8 @@ function unlinkQuietly(file: string): void {
 	catch { /* already gone */ }
 }
 
-function partChanged(part: NotebookPart): boolean {
-	return part.version > part.sentVersion;
+function changed(picture: { version: number; sentVersion: number }): boolean {
+	return picture.version > picture.sentVersion;
 }
 
 function read(chatId: string): NotebookRecord | null {
@@ -104,7 +112,11 @@ function read(chatId: string): NotebookRecord | null {
 	const pages = Array.isArray(parsed.pages) ? parsed.pages.filter((p) => isNotebookPageId(p?.id)) : [];
 	return {
 		chatId,
-		pages: pages.map((p) => Array.isArray(p.parts) ? { ...p, parts: p.parts.filter(isNotebookPart) } : p),
+		pages: pages.map((p) => ({
+			...p,
+			...(Array.isArray(p.parts) ? { parts: p.parts.filter(isNotebookPart) } : {}),
+			...(Array.isArray(p.pictures) ? { pictures: p.pictures.filter(isNotebookPicture) } : {}),
+		})),
 	};
 }
 
@@ -168,107 +180,131 @@ function savePage(chatId: string, input: SavePageInput): NotebookPage {
 export interface SaveSheetPart {
 	col: number;
 	row: number;
-	/** The part's picture (PNG), or null when the part is now blank. */
+	/** The strokes now stored with this part, or null when it holds none. */
+	strokes: string | null;
+}
+
+export interface SaveSheetPicture {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	/** The picture (PNG), or null when it is the one already stored for this rectangle. */
 	image: Buffer | null;
-	/** The strokes stored with this part (absent or null: none). */
-	strokes?: string | null;
 }
 
 export interface SaveSheetInput {
 	pageId: string;
 	hasContent: boolean;
-	/** The parts this save touched. */
+	/** The parts of the storage grid this save touched. */
 	parts: SaveSheetPart[];
+	/** Every picture of the sheet, in reading order. */
+	pictures: SaveSheetPicture[];
 	/** True when `parts` is the whole sheet: every other part is dropped. A
 	 *  pre-sheet page can only be converted by such a save, so none of its
 	 *  ink is lost. */
 	full?: boolean;
 }
 
-/** Save the touched parts of a sheet. The page version always moves; a
- *  part's version moves only when its picture really changed, so unchanged
- *  parts are never sent again. A page that does not exist yet is appended;
- *  a pre-sheet ink page becomes a sheet. Returns the updated page. */
+/** Save a sheet: the strokes of the touched parts, and its pictures. The
+ *  page version always moves; a picture's version moves only when its
+ *  rectangle or its bytes changed, so an unchanged picture is never sent
+ *  again. A page that does not exist yet is appended; a pre-sheet ink page
+ *  becomes a sheet. Returns the updated page. */
 function saveSheet(chatId: string, input: SaveSheetInput): NotebookPage {
 	if (!isNotebookPageId(input.pageId)) throw new NotebookStoreError(`Invalid page id: ${input.pageId}`);
-	const seen = new Set<string>();
+	const named = new Set<string>();
 	for (const part of input.parts) {
 		if (!isNotebookPartIndex(part.col) || !isNotebookPartIndex(part.row)) throw new NotebookStoreError("Invalid sheet part.");
 		const key = `${part.col}_${part.row}`;
-		if (seen.has(key)) throw new NotebookStoreError("A sheet part was sent twice.");
-		seen.add(key);
-		if (part.image && (part.image.length === 0 || part.image.length > MAX_NOTEBOOK_IMAGE_BYTES)) {
-			throw new NotebookStoreError("Notebook image is empty or too large.");
-		}
+		if (named.has(key)) throw new NotebookStoreError("A sheet part was sent twice.");
+		named.add(key);
 		if (part.strokes && Buffer.byteLength(part.strokes) > MAX_NOTEBOOK_STROKES_BYTES) {
 			throw new NotebookStoreError("Notebook page is too large.");
+		}
+	}
+	if (input.pictures.length > NOTEBOOK_PICTURE_LIMIT) throw new NotebookStoreError("This sheet is full. Continue on a new page.");
+	for (const picture of input.pictures) {
+		const whole = [picture.x, picture.y, picture.width, picture.height].every(Number.isSafeInteger);
+		if (!whole || picture.width <= 0 || picture.height <= 0) throw new NotebookStoreError("Invalid sheet picture.");
+		if (picture.image && (picture.image.length === 0 || picture.image.length > MAX_NOTEBOOK_IMAGE_BYTES)) {
+			throw new NotebookStoreError("Notebook image is empty or too large.");
 		}
 	}
 	const record = read(chatId) ?? { chatId, pages: [] };
 	let page = record.pages.find((p) => p.id === input.pageId);
 	if (!page) {
 		if (record.pages.length >= MAX_NOTEBOOK_PAGES) throw new NotebookStoreError("This notebook has too many pages.");
-		page = { id: input.pageId, kind: "ink", version: 0, sentVersion: 0, hasContent: false, ext: "png", updatedAt: "", parts: [] };
+		page = { id: input.pageId, kind: "ink", version: 0, sentVersion: 0, hasContent: false, ext: "png", updatedAt: "", parts: [], pictures: [] };
 		record.pages.push(page);
 	} else if (page.kind !== "ink") {
 		throw new NotebookStoreError("A page cannot change kind.");
 	}
+	const { id } = page;
 	const presheet = page.parts ? null : { version: page.version, sentVersion: page.sentVersion, ext: page.ext };
 	if (presheet && presheet.version > 0 && !input.full) {
 		throw new NotebookStoreError("The notebook was updated. Close it on the iPad and open it again.");
 	}
-	const before = page.parts ?? [];
-	const touched = input.full
-		? [...input.parts, ...before.filter((p) => !seen.has(`${p.col}_${p.row}`)).map((p) => ({ col: p.col, row: p.row, image: null }))]
-		: input.parts;
-	const inked = new Set(before.map((p) => `${p.col}_${p.row}`));
-	for (const part of touched) {
-		if (part.image) inked.add(`${part.col}_${part.row}`);
-		else inked.delete(`${part.col}_${part.row}`);
-	}
-	if (inked.size > MAX_NOTEBOOK_PARTS) throw new NotebookStoreError("This sheet is full. Continue on a new page.");
 
-	page.version += 1;
-	fs.mkdirSync(chatDir(chatId), { recursive: true });
-	const parts = [...before];
+	// Decide everything before the first write, so a refused save changes nothing.
 	const stale: string[] = [];
-	for (const next of touched as SaveSheetPart[]) {
-		const at = parts.findIndex((p) => p.col === next.col && p.row === next.row);
-		const part = at >= 0 ? parts[at] : undefined;
-		const current = part ? imageFile(chatId, notebookPartFileName(page.id, part.col, part.row, part.version)) : null;
-		const strokes = partStrokesFile(chatId, page.id, next.col, next.row);
-		if (!next.image) {
-			if (part) {
-				parts.splice(at, 1);
-				if (partChanged(part)) stale.push(current!);
-			}
-			stale.push(strokes);
-			continue;
-		}
-		if (next.strokes) writeAtomic(strokes, next.strokes);
-		else stale.push(strokes);
-		if (part) {
-			let same = false;
-			try { same = fs.readFileSync(current!).equals(next.image); }
-			catch { /* the picture is gone: write it again */ }
-			if (same) continue;
-			if (partChanged(part)) stale.push(current!);
-			part.version = page.version;
-		} else {
-			parts.push({ col: next.col, row: next.row, version: page.version, sentVersion: 0 });
-		}
-		writeAtomic(imageFile(chatId, notebookPartFileName(page.id, next.col, next.row, page.version)), next.image);
+	const before = page.parts ?? [];
+	const cells = new Map<string, { col: number; row: number }>();
+	if (!input.full) for (const p of before) cells.set(`${p.col}_${p.row}`, { col: p.col, row: p.row });
+	for (const part of input.parts) {
+		if (part.strokes) cells.set(`${part.col}_${part.row}`, { col: part.col, row: part.row });
+		else cells.delete(`${part.col}_${part.row}`);
 	}
-	page.parts = parts;
+	if (cells.size > MAX_NOTEBOOK_PARTS) throw new NotebookStoreError("This sheet is full. Continue on a new page.");
+	for (const p of before) {
+		if (!cells.has(`${p.col}_${p.row}`)) stale.push(partStrokesFile(chatId, id, p.col, p.row));
+		// A grid part that was a picture: its place is taken by the sheet's pictures.
+		if (!page.pictures && isGridPicture(p) && changed(p)) stale.push(imageFile(chatId, notebookPartFileName(id, p.col, p.row, p.version)));
+	}
+	for (const part of input.parts) if (!part.strokes) stale.push(partStrokesFile(chatId, id, part.col, part.row));
+
+	const version = page.version + 1;
+	const held = [...(page.pictures ?? [])];
+	const fresh: Array<{ file: string; image: Buffer }> = [];
+	const pictures = input.pictures.map((next, k): NotebookPicture => {
+		const at = held.findIndex((p) => p.x === next.x && p.y === next.y && p.width === next.width && p.height === next.height);
+		const old = at >= 0 ? held[at]! : null;
+		if (!next.image) {
+			if (!old) throw new NotebookStoreError("A picture of this sheet is missing. It is sent again with your next stroke.");
+			held.splice(at, 1);
+			return old;
+		}
+		if (old) {
+			let same = false;
+			try { same = fs.readFileSync(imageFile(chatId, old.file)).equals(next.image); }
+			catch { /* the picture is gone: write it again */ }
+			if (same) {
+				held.splice(at, 1);
+				return old;
+			}
+		}
+		const file = notebookPictureFileName(id, version, k + 1);
+		fresh.push({ file, image: next.image });
+		return { x: next.x, y: next.y, width: next.width, height: next.height, file, version, sentVersion: 0 };
+	});
+	// What is left was replaced or erased; it stays only if an answer showed it.
+	for (const picture of held) if (changed(picture)) stale.push(imageFile(chatId, picture.file));
+
+	fs.mkdirSync(chatDir(chatId), { recursive: true });
+	for (const part of input.parts) if (part.strokes) writeAtomic(partStrokesFile(chatId, id, part.col, part.row), part.strokes);
+	for (const { file, image } of fresh) writeAtomic(imageFile(chatId, file), image);
+	page.version = version;
+	page.parts = [...cells.values()];
+	page.pictures = pictures;
 	page.ext = "png";
 	page.hasContent = input.hasContent;
 	page.updatedAt = new Date().toISOString();
-	if (!parts.some(partChanged)) page.sentVersion = page.version;
+	if (!pictures.some(changed)) page.sentVersion = version;
 	write(record);
 	// Only now, with the record written, do superseded files go.
 	if (presheet) {
-		stale.push(strokesFile(chatId, page.id));
-		if (presheet.version > presheet.sentVersion) stale.push(imageFile(chatId, notebookFileName(page.id, presheet.version, presheet.ext)));
+		stale.push(strokesFile(chatId, id));
+		if (presheet.version > presheet.sentVersion) stale.push(imageFile(chatId, notebookFileName(id, presheet.version, presheet.ext)));
 	}
 	for (const file of stale) unlinkQuietly(file);
 	return { ...page };
@@ -283,9 +319,10 @@ function deletePage(chatId: string, pageId: string): boolean {
 	write(record);
 	if (page.parts) {
 		for (const part of page.parts) {
-			if (partChanged(part)) unlinkQuietly(imageFile(chatId, notebookPartFileName(page.id, part.col, part.row, part.version)));
+			if (isGridPicture(part) && changed(part)) unlinkQuietly(imageFile(chatId, notebookPartFileName(page.id, part.col, part.row, part.version)));
 			unlinkQuietly(partStrokesFile(chatId, page.id, part.col, part.row));
 		}
+		for (const picture of page.pictures ?? []) if (changed(picture)) unlinkQuietly(imageFile(chatId, picture.file));
 		return true;
 	}
 	if (page.version > page.sentVersion) unlinkQuietly(imageFile(chatId, notebookFileName(page.id, page.version, page.ext)));
@@ -337,13 +374,21 @@ function markSent(chatId: string, attachments: readonly NotebookAttachment[]): v
 		const page = record.pages.find((p) => p.id === a.pageId);
 		if (!page) continue;
 		if (!page.parts) {
-			if (!a.part && a.version > page.sentVersion) page.sentVersion = a.version;
+			if (!a.part && !a.picture && a.version > page.sentVersion) page.sentVersion = a.version;
 			continue;
 		}
-		const part = a.part && page.parts.find((p) => p.col === a.part!.col && p.row === a.part!.row);
+		if (page.pictures) {
+			// A picture drawn again since this answer was stamped has another file, and stays changed.
+			const picture = page.pictures.find((p) => p.file === a.file);
+			if (picture) picture.sentVersion = picture.version;
+			if (!page.pictures.some(changed)) page.sentVersion = page.version;
+			continue;
+		}
+		const grid = page.parts.filter(isGridPicture);
+		const part = a.part && grid.find((p) => p.col === a.part!.col && p.row === a.part!.row);
 		if (part && a.version > part.sentVersion) part.sentVersion = Math.min(a.version, part.version);
 		// A part saved again since this answer was stamped keeps the page changed.
-		if (!page.parts.some(partChanged)) page.sentVersion = page.version;
+		if (!grid.some(changed)) page.sentVersion = page.version;
 	}
 	write(record);
 }

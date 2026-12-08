@@ -1,21 +1,27 @@
 /**
  * The companion notebook's ink model: vector strokes on an endless sheet,
- * rendered with pressure-varying width. The sheet reaches the model as a
- * grid of page-sized PARTS, each cropped to its ink. Pure geometry + canvas
- * drawing (no React), so the logic is unit-tested directly.
+ * rendered with pressure-varying width. The sheet reaches the model as
+ * PICTURES that follow the ink: one of the whole sheet, or several cut
+ * through blank paper once the sheet is very large. Strokes are STORED in a
+ * grid of page-sized parts, which has nothing to do with the pictures. Pure
+ * geometry + canvas drawing (no React), so the logic is unit-tested directly.
  */
 
-/** One part of the sheet's grid, in logical units. A page written before
- *  the sheet existed fills exactly part 0/0. */
+/** One part of the storage grid, in logical units: the size of a page
+ *  before the sheet existed. */
 export const PAGE_WIDTH = 1600;
 export const PAGE_HEIGHT = 2200;
-/** How far a part's picture reaches into its neighbours: a line written
- *  across a border is whole in at least one of the two pictures. */
-export const PART_OVERLAP = 100;
-/** Blank paper kept around the ink in a part's picture. */
-const PART_PADDING = 40;
-/** A part's picture is never smaller than this on either side. */
-const PART_MIN_SIDE = 240;
+/** The most ink one picture shows. A larger sheet is sent as several pictures. */
+export const PICTURE_MAX_WIDTH = 2 * PAGE_WIDTH;
+export const PICTURE_MAX_HEIGHT = 2 * PAGE_HEIGHT;
+/** When a cut has to pass through ink, the next picture repeats this much. */
+export const PICTURE_OVERLAP = 400;
+/** A picture's long side in pixels, at most (larger ones are scaled down). */
+export const PICTURE_MAX_PIXELS = 2000;
+/** Blank paper kept around the ink in a picture. */
+const PICTURE_PADDING = 40;
+/** A picture is never smaller than this on either side. */
+const PICTURE_MIN_SIDE = 240;
 
 export type InkTool = "pen" | "highlighter";
 
@@ -155,7 +161,7 @@ export function eraseAt(strokes: readonly Stroke[], x: number, y: number, radius
 	return kept.length === strokes.length ? (strokes as Stroke[]) : kept;
 }
 
-// ─── the grid of parts ─────────────────────────────────────────────────────
+// ─── the storage grid ──────────────────────────────────────────────────────
 
 export function partKey(col: number, row: number): string {
 	return `${col}_${row}`;
@@ -164,28 +170,6 @@ export function partKey(col: number, row: number): string {
 export function parsePartKey(key: string): PartRef {
 	const [col, row] = key.split("_").map(Number);
 	return { col: col!, row: row! };
-}
-
-/** The part's own cell of the grid. */
-export function partRect(col: number, row: number): Rect {
-	return { x0: col * PAGE_WIDTH, y0: row * PAGE_HEIGHT, x1: (col + 1) * PAGE_WIDTH, y1: (row + 1) * PAGE_HEIGHT };
-}
-
-/** The most a part's picture can show: its cell plus the overlap. */
-export function partFrame(col: number, row: number): Rect {
-	const cell = partRect(col, row);
-	return { x0: cell.x0 - PART_OVERLAP, y0: cell.y0 - PART_OVERLAP, x1: cell.x1 + PART_OVERLAP, y1: cell.y1 + PART_OVERLAP };
-}
-
-/** Every part whose picture a change inside `rect` can alter. */
-export function partsTouching(rect: Rect): PartRef[] {
-	const out: PartRef[] = [];
-	const col0 = Math.floor((rect.x0 - PART_OVERLAP) / PAGE_WIDTH);
-	const col1 = Math.ceil((rect.x1 + PART_OVERLAP) / PAGE_WIDTH) - 1;
-	const row0 = Math.floor((rect.y0 - PART_OVERLAP) / PAGE_HEIGHT);
-	const row1 = Math.ceil((rect.y1 + PART_OVERLAP) / PAGE_HEIGHT) - 1;
-	for (let row = row0; row <= row1; row++) for (let col = col0; col <= col1; col++) out.push({ col, row });
-	return out;
 }
 
 /** The part a stroke is stored with: the one its first point lies in. */
@@ -201,25 +185,95 @@ export function partStrokes(strokes: readonly Stroke[], col: number, row: number
 	});
 }
 
-/** What a part's picture shows: the ink of its own cell, padded, never
- *  beyond the overlap. Null = the part is blank and has no picture. */
-export function partCrop(strokes: readonly Stroke[], col: number, row: number): Rect | null {
-	const cell = partRect(col, row);
-	const ink = unionBounds(strokes.filter((s) => intersects(strokeBounds(s), cell)));
-	if (!ink) return null;
-	const frame = partFrame(col, row);
-	const span = (lo: number, hi: number, min: number, max: number): [number, number] => {
-		let a = Math.max(min, Math.floor(lo - PART_PADDING));
-		let b = Math.min(max, Math.ceil(hi + PART_PADDING));
-		if (b - a < PART_MIN_SIDE) {
-			a = Math.max(min, Math.min(max - PART_MIN_SIDE, Math.floor((a + b - PART_MIN_SIDE) / 2)));
-			b = a + PART_MIN_SIDE;
+// ─── the pictures ──────────────────────────────────────────────────────────
+
+/** Cut one axis into stretches of at most `max`, given where ink lies on it.
+ *  A cut falls in a blank gap that keeps the stretch at least half full:
+ *  the last such gap, or the widest (`widest`). With no such gap the cut is
+ *  forced through ink at `max`, and the next stretch starts PICTURE_OVERLAP
+ *  earlier. Stretches come back as [from, to] borders; the outer two are
+ *  open (±Infinity). */
+function cutAxis(ink: Array<[number, number]>, max: number, widest: boolean): Array<[number, number]> {
+	const runs: Array<[number, number]> = [];
+	for (const [a, b] of [...ink].sort((p, q) => p[0] - q[0])) {
+		const last = runs[runs.length - 1];
+		if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+		else runs.push([a, b]);
+	}
+	const out: Array<[number, number]> = [];
+	if (runs.length === 0) return out;
+	const end = runs[runs.length - 1]![1];
+	let start = runs[0]![0];
+	let from = -Infinity;
+	for (;;) {
+		if (end - start <= max) {
+			out.push([from, Infinity]);
+			return out;
 		}
-		return [a, b];
-	};
-	const [x0, x1] = span(ink.x0, ink.x1, frame.x0, frame.x1);
-	const [y0, y1] = span(ink.y0, ink.y1, frame.y0, frame.y1);
-	return { x0, y0, x1, y1 };
+		const limit = start + max;
+		let gap = -1;
+		for (let i = 0; i < runs.length - 1; i++) {
+			const edge = runs[i]![1];
+			if (edge > limit) break;
+			if (edge < start + max / 2) continue;
+			if (!widest || gap < 0 || runs[i + 1]![0] - edge > runs[gap + 1]![0] - runs[gap]![1]) gap = i;
+		}
+		if (gap >= 0) {
+			const cut = (runs[gap]![1] + runs[gap + 1]![0]) / 2;
+			out.push([from, cut]);
+			from = cut;
+			start = runs[gap + 1]![0];
+		} else {
+			out.push([from, limit]);
+			from = limit - PICTURE_OVERLAP;
+			start = from;
+		}
+	}
+}
+
+/** The pictures a sheet is sent as, in reading order (rows top to bottom,
+ *  each row left to right). Usually one: all the ink, padded. A sheet whose
+ *  ink is wider than PICTURE_MAX_WIDTH or taller than PICTURE_MAX_HEIGHT is
+ *  cut into rows from the top, and a row that is too wide into columns from
+ *  the left, so writing added below or to the right leaves the earlier
+ *  pictures as they were. */
+export function sheetPictures(strokes: readonly Stroke[]): Rect[] {
+	const boxes = strokes.map(strokeBounds);
+	const out: Rect[] = [];
+	// Between rows the last gap is a line break. Between columns it may be the
+	// space after one letter, so there the widest gap is taken.
+	for (const [top, bottom] of cutAxis(boxes.map((b) => [b.y0, b.y1]), PICTURE_MAX_HEIGHT, false)) {
+		const row = boxes.filter((b) => b.y0 < bottom && b.y1 > top);
+		for (const [left, right] of cutAxis(row.map((b) => [b.x0, b.x1]), PICTURE_MAX_WIDTH, true)) {
+			let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+			for (const b of row) {
+				if (b.x0 >= right || b.x1 <= left) continue;
+				x0 = Math.min(x0, Math.max(b.x0, left));
+				y0 = Math.min(y0, Math.max(b.y0, top));
+				x1 = Math.max(x1, Math.min(b.x1, right));
+				y1 = Math.max(y1, Math.min(b.y1, bottom));
+			}
+			if (x0 === Infinity) continue;
+			// Padding never reaches past a cut; a tiny picture grows around its ink.
+			const span = (lo: number, hi: number, min: number, max: number): [number, number] => {
+				let a = Math.floor(Math.max(min, lo - PICTURE_PADDING));
+				let b = Math.ceil(Math.min(max, hi + PICTURE_PADDING));
+				if (b - a < PICTURE_MIN_SIDE) {
+					a = Math.floor((a + b - PICTURE_MIN_SIDE) / 2);
+					b = a + PICTURE_MIN_SIDE;
+				}
+				return [a, b];
+			};
+			const [px0, px1] = span(x0, x1, left, right);
+			const [py0, py1] = span(y0, y1, top, bottom);
+			out.push({ x0: px0, y0: py0, x1: px1, y1: py1 });
+		}
+	}
+	return out;
+}
+
+export function sameRect(a: Rect, b: Rect): boolean {
+	return a.x0 === b.x0 && a.y0 === b.y0 && a.x1 === b.x1 && a.y1 === b.y1;
 }
 
 // ─── drawing ───────────────────────────────────────────────────────────────
@@ -280,19 +334,21 @@ export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, detail
 	ctx.restore();
 }
 
-/** One part as a white-background PNG data URL (what the model sees), or
- *  null when the part is blank. */
-export function exportPartPng(strokes: readonly Stroke[], col: number, row: number, doc: Document = document): string | null {
-	const crop = partCrop(strokes, col, row);
-	if (!crop) return null;
+/** One picture of the sheet as a white-background PNG data URL (what the
+ *  model sees), at most PICTURE_MAX_PIXELS on its long side. */
+export function exportPicturePng(strokes: readonly Stroke[], rect: Rect, doc: Document = document): string {
+	const width = rect.x1 - rect.x0;
+	const height = rect.y1 - rect.y0;
+	const scale = Math.min(1, PICTURE_MAX_PIXELS / Math.max(width, height));
 	const canvas = doc.createElement("canvas");
-	canvas.width = crop.x1 - crop.x0;
-	canvas.height = crop.y1 - crop.y0;
+	canvas.width = Math.max(1, Math.round(width * scale));
+	canvas.height = Math.max(1, Math.round(height * scale));
 	const ctx = canvas.getContext("2d")!;
 	ctx.fillStyle = "#ffffff";
 	ctx.fillRect(0, 0, canvas.width, canvas.height);
-	ctx.translate(-crop.x0, -crop.y0);
-	for (const s of strokes) if (intersects(strokeBounds(s), crop)) drawStroke(ctx, s);
+	ctx.scale(scale, scale);
+	ctx.translate(-rect.x0, -rect.y0);
+	for (const s of strokes) if (intersects(strokeBounds(s), rect)) drawStroke(ctx, s);
 	return canvas.toDataURL("image/png");
 }
 

@@ -3,8 +3,9 @@
  * The iPad companion notebook (/companion). Always-on scratch pages for the
  * session the desktop shows: Apple Pencil ink (fingers move the sheet, so a
  * resting palm never draws), camera photos of paper notes, autosave to the
- * desktop. Every ink page is an endless sheet, saved and sent as a grid of
- * page-sized parts. What changed since the last answer rides along with
+ * desktop. Every ink page is an endless sheet: its strokes are saved in a
+ * grid of page-sized parts, and it is sent as pictures that follow the ink
+ * (see ink.ts). What changed since the last answer rides along with
  * the next answer sent from either device; free-form questions and
  * practice problems can also be answered right here (transcribe → check →
  * send).
@@ -17,17 +18,21 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "reac
 import { Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
 import {
 	diffStrokes,
-	exportPartPng,
+	exportPicturePng,
+	homePart,
+	intersects,
 	newPageId,
 	parsePartKey,
 	parseStrokes,
 	partKey,
 	partStrokes,
-	partsTouching,
 	photoToJpeg,
+	sameRect,
 	serializeStrokes,
+	sheetPictures,
 	strokeBounds,
 	type InkTool,
+	type Rect,
 	type Stroke,
 } from "./ink.ts";
 import { Sheet, type SheetView } from "./sheet.ts";
@@ -120,8 +125,12 @@ export function NotebookApp() {
 	const redo = useRef(new Map<string, Stroke[][]>());
 	const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saving = useRef(new Map<string, Promise<void>>());
-	/** Per ink page: the sheet parts whose picture changed since the last save. */
+	/** Per ink page: the storage parts whose strokes changed since the last save. */
 	const dirtyParts = useRef(new Map<string, Set<string>>());
+	/** Per ink page: where ink changed since the last save (pictures there are drawn again). */
+	const dirtyInk = useRef(new Map<string, Rect[]>());
+	/** Per ink page: the pictures the desktop holds, as last saved from here. */
+	const savedPictures = useRef(new Map<string, Rect[]>());
 	/** Per ink page: where the sheet was last looked at. */
 	const views = useRef(new Map<string, SheetView>());
 	const photoInput = useRef<HTMLInputElement>(null);
@@ -155,6 +164,8 @@ export function NotebookApp() {
 		undo.current.clear();
 		redo.current.clear();
 		dirtyParts.current.clear();
+		dirtyInk.current.clear();
+		savedPictures.current.clear();
 		views.current.clear();
 		setHistory({});
 		const loaded: Page[] = await Promise.all(s.pages.map(async (p): Promise<Page> => {
@@ -215,8 +226,9 @@ export function NotebookApp() {
 	}, [api, loadNotebook]);
 
 	// ─── saving ────────────────────────────────────────────────────────────
-	/** Upload the sheet parts that changed. Resolves when the attempt is over;
-	 *  a failed one leaves the page dirty for the next stroke to retry. */
+	/** Upload what changed on a sheet: the strokes of the touched storage
+	 *  parts, and the pictures the change reached. Resolves when the attempt
+	 *  is over; a failed one leaves the page dirty for the next stroke to retry. */
 	const uploadPage = useCallback(async (pageId: string): Promise<void> => {
 		const chatId = loadedChat.current;
 		const page = pagesRef.current.find((p) => p.id === pageId);
@@ -225,29 +237,39 @@ export function NotebookApp() {
 		// A page not stored as a sheet yet is sent whole, so none of its ink is lost.
 		const full = !page.sheet;
 		const touched = dirtyParts.current.get(pageId) ?? new Set<string>();
+		const inked = dirtyInk.current.get(pageId) ?? [];
 		dirtyParts.current.set(pageId, new Set());
+		dirtyInk.current.set(pageId, []);
 		const keys = new Set(touched);
-		if (full) for (const s of strokes) for (const part of partsTouching(strokeBounds(s))) keys.add(partKey(part.col, part.row));
+		if (full) for (const s of strokes) keys.add(partKey(homePart(s).col, homePart(s).row));
 		const settle = (saved: ServerPage | null) => setPages((prev) => prev.map((p) => p.id === pageId
 			? { ...p, ...(saved ? { version: saved.version, sentVersion: saved.sentVersion, hasContent: saved.hasContent, sheet: true } : {}), dirty: p.strokes !== strokes }
 			: p));
-		if (keys.size === 0 && !full) { settle(null); return; }
+		if (keys.size === 0 && inked.length === 0 && !full) { settle(null); return; }
 		const fail = (message: string) => {
 			const waiting = dirtyParts.current.get(pageId) ?? new Set<string>();
 			for (const key of touched) waiting.add(key);
 			dirtyParts.current.set(pageId, waiting);
+			dirtyInk.current.set(pageId, [...inked, ...(dirtyInk.current.get(pageId) ?? [])]);
+			// What the desktop holds is no longer known: the next save sends every picture.
+			savedPictures.current.delete(pageId);
 			setNotice(message);
 		};
 		try {
 			const parts = [...keys].map((key) => {
 				const { col, row } = parsePartKey(key);
-				const image = exportPartPng(strokes, col, row);
-				const stored = image ? partStrokes(strokes, col, row) : [];
-				return { col, row, image, strokes: stored.length > 0 ? serializeStrokes(stored) : null };
+				const stored = partStrokes(strokes, col, row);
+				return { col, row, strokes: stored.length > 0 ? serializeStrokes(stored) : null };
+			});
+			const held = savedPictures.current.get(pageId) ?? [];
+			const layout = sheetPictures(strokes);
+			const pictures = layout.map((rect) => {
+				const kept = held.some((h) => sameRect(h, rect)) && !inked.some((box) => intersects(box, rect));
+				return { x: rect.x0, y: rect.y0, width: rect.x1 - rect.x0, height: rect.y1 - rect.y0, image: kept ? null : exportPicturePng(strokes, rect) };
 			});
 			const res = await api("/api/companion/page", {
 				method: "PUT",
-				body: JSON.stringify({ chatId, pageId, kind: "ink", hasContent: strokes.length > 0, full, parts }),
+				body: JSON.stringify({ chatId, pageId, kind: "ink", hasContent: strokes.length > 0, full, parts, pictures }),
 			});
 			if (!res.ok) {
 				const detail = await res.json().catch(() => null) as { error?: string } | null;
@@ -255,6 +277,7 @@ export function NotebookApp() {
 				return;
 			}
 			const { page: saved } = await res.json() as { page: ServerPage };
+			savedPictures.current.set(pageId, layout);
 			settle(saved);
 			setNotice(null);
 		} catch {
@@ -293,8 +316,14 @@ export function NotebookApp() {
 		const before = pagesRef.current.find((p) => p.id === pageId)?.strokes ?? [];
 		const { added, removed } = diffStrokes(before, strokes);
 		const touched = dirtyParts.current.get(pageId) ?? new Set<string>();
-		for (const s of [...added, ...removed]) for (const part of partsTouching(strokeBounds(s))) touched.add(partKey(part.col, part.row));
+		const inked = dirtyInk.current.get(pageId) ?? [];
+		for (const s of [...added, ...removed]) {
+			const home = homePart(s);
+			touched.add(partKey(home.col, home.row));
+			inked.push(strokeBounds(s));
+		}
 		dirtyParts.current.set(pageId, touched);
+		dirtyInk.current.set(pageId, inked);
 		if (recordUndo) {
 			const stack = undo.current.get(pageId) ?? [];
 			stack.push(before);
@@ -332,6 +361,8 @@ export function NotebookApp() {
 		saveTimers.current.delete(page.id);
 		await saving.current.get(page.id);
 		dirtyParts.current.delete(page.id);
+		dirtyInk.current.delete(page.id);
+		savedPictures.current.delete(page.id);
 		views.current.delete(page.id);
 		if (page.version > 0) await api(`/api/companion/page?chatId=${encodeURIComponent(loadedChat.current)}&pageId=${page.id}`, { method: "DELETE" });
 		if (page.photoUrl) URL.revokeObjectURL(page.photoUrl);

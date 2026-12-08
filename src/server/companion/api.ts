@@ -7,6 +7,7 @@
 
 import {
 	changedPageAttachments,
+	isGridPicture,
 	isNotebookFileName,
 	isNotebookPageId,
 	isNotebookPartIndex,
@@ -17,7 +18,7 @@ import { emit } from "../../core/events.ts";
 import { activeProblemOf, danglingQuestionOf } from "../../core/native-messages.ts";
 import { toolQuestionKind } from "../../core/pending.ts";
 import { buildAnswer, parseOptionsIfString, questionDataFromCall, type QuizToolInput } from "../../core/question-core.ts";
-import { NotebookStoreError, type SaveSheetPart } from "../../store/notebooks.ts";
+import { NotebookStoreError, type SaveSheetPart, type SaveSheetPicture } from "../../store/notebooks.ts";
 import { handleChatInput } from "../chat-handler.ts";
 import { stores } from "../stores.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
@@ -185,24 +186,38 @@ function decodeImage(dataUrl: string): Buffer {
 function sheetParts(value: unknown[]): SaveSheetPart[] | string {
 	const parts: SaveSheetPart[] = [];
 	for (const raw of value) {
-		const part = raw as { col?: unknown; row?: unknown; image?: unknown; strokes?: unknown } | null;
+		const part = raw as { col?: unknown; row?: unknown; strokes?: unknown } | null;
 		if (typeof part !== "object" || part === null) return "Invalid sheet part.";
 		if (!isNotebookPartIndex(part.col) || !isNotebookPartIndex(part.row)) return "Invalid sheet part.";
-		if (part.image !== null && typeof part.image !== "string") return "The part image is missing.";
 		if (part.strokes !== undefined && part.strokes !== null && typeof part.strokes !== "string") return "Invalid strokes.";
-		const image = part.image === null ? null : decodeImage(part.image);
-		if (image && imageExt(image) !== "png") return "A part image must be PNG.";
-		parts.push({ col: part.col, row: part.row, image, strokes: part.strokes ?? null });
+		parts.push({ col: part.col, row: part.row, strokes: part.strokes ?? null });
 	}
 	return parts;
 }
 
-/** PUT: save a page — the touched parts of an ink sheet (`parts`), or a
- *  photo (`image`). `image` with kind "ink" is the pre-sheet whole-page save. */
+/** The pictures of a sheet save, or what is wrong with them. */
+function sheetPictures(value: unknown[]): SaveSheetPicture[] | string {
+	const pictures: SaveSheetPicture[] = [];
+	for (const raw of value) {
+		const picture = raw as { x?: unknown; y?: unknown; width?: unknown; height?: unknown; image?: unknown } | null;
+		if (typeof picture !== "object" || picture === null) return "Invalid sheet picture.";
+		const { x, y, width, height } = picture;
+		if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number") return "Invalid sheet picture.";
+		if (picture.image !== null && typeof picture.image !== "string") return "The picture is missing.";
+		const image = picture.image === null ? null : decodeImage(picture.image);
+		if (image && imageExt(image) !== "png") return "A sheet picture must be PNG.";
+		pictures.push({ x, y, width, height, image });
+	}
+	return pictures;
+}
+
+/** PUT: save a page — an ink sheet (`parts`: the touched parts' strokes,
+ *  `pictures`: all its pictures), or a photo (`image`). `image` with kind
+ *  "ink" is the pre-sheet whole-page save. */
 export async function companionSavePage(req: Request): Promise<Response> {
 	const body = (await req.json().catch(() => null)) as {
 		chatId?: unknown; pageId?: unknown; kind?: unknown; hasContent?: unknown; image?: unknown; strokes?: unknown;
-		parts?: unknown; full?: unknown;
+		parts?: unknown; pictures?: unknown; full?: unknown;
 	} | null;
 	if (!body) return error("Invalid JSON body.", 400);
 	const target = targetChat(req, body.chatId);
@@ -212,13 +227,18 @@ export async function companionSavePage(req: Request): Promise<Response> {
 	if (body.kind !== "ink" && body.kind !== "photo") return error("Invalid page kind.", 400);
 	if (Array.isArray(body.parts)) {
 		if (body.kind !== "ink") return error("Only ink pages have parts.", 400);
+		// An iPad still running the notebook that sent grid parts as pictures.
+		if (!Array.isArray(body.pictures)) return error("The notebook was updated. Close it on the iPad and open it again.", 400);
 		const parts = sheetParts(body.parts);
 		if (typeof parts === "string") return error(parts, 400);
+		const pictures = sheetPictures(body.pictures);
+		if (typeof pictures === "string") return error(pictures, 400);
 		try {
 			const page = stores.notebookStore.saveSheet(target.chatId, {
 				pageId: body.pageId,
 				hasContent: body.hasContent !== false,
 				parts,
+				pictures,
 				full: body.full === true,
 			});
 			emit("notebook-changed", { chatId: target.chatId });
@@ -295,16 +315,21 @@ function attachmentsFor(chatId: string, pageIds: unknown): NotebookAttachment[] 
 	if (!notebook) return [];
 	const wanted = Array.isArray(pageIds) ? new Set(pageIds.filter(isNotebookPageId)) : null;
 	// Transcription reads the CURRENT version of the chosen pages, sent or
-	// not. Of a sheet it reads the changed parts, or every part when none changed.
+	// not. Of a sheet it reads the changed pictures, or every picture when none changed.
 	return changedPageAttachments({
 		chatId,
 		pages: notebook.pages
 			.filter((p) => p.hasContent && p.version > 0 && (!wanted || wanted.has(p.id)))
 			.map((p) => {
+				if (p.pictures) {
+					return p.pictures.some((picture) => picture.version > picture.sentVersion)
+						? p
+						: { ...p, pictures: p.pictures.map((picture) => ({ ...picture, sentVersion: 0 })) };
+				}
 				if (!p.parts) return { ...p, sentVersion: 0 };
-				return p.parts.some((part) => part.version > part.sentVersion)
+				return p.parts.some((part) => isGridPicture(part) && part.version > part.sentVersion)
 					? p
-					: { ...p, parts: p.parts.map((part) => ({ ...part, sentVersion: 0 })) };
+					: { ...p, parts: p.parts.map((part) => isGridPicture(part) ? { ...part, sentVersion: 0 } : part) };
 			}),
 	}).map((a) => ({ ...a, pageNumber: notebook.pages.findIndex((p) => p.id === a.pageId) + 1 }));
 }

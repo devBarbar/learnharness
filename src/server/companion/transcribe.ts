@@ -19,7 +19,7 @@ export const TRANSCRIBE_SYSTEM_PROMPT = [
 	"Do not correct, complete, summarize or answer anything.",
 	"Write mathematics in LaTeX between $…$ (inline) or $$…$$ (display).",
 	"For a sketch, diagram or mind map, write one short bracketed description of its structure, e.g. [diagram: A → B → C].",
-	"Pages may arrive as several parts of one large sheet (a grid: columns run right, rows run down). Neighbouring parts overlap a little: write anything that appears in two parts only once.",
+	"A large page may arrive as several pictures of one sheet, in reading order (top to bottom, then left to right). Where a cut had to pass through writing, the next picture repeats that strip: write anything that appears in two pictures only once.",
 	"Mark illegible words as [illegible]. Output only the transcription — no preamble.",
 ].join("\n");
 
@@ -44,12 +44,12 @@ export async function transcribeNotebook(chatId: string, attachments: NotebookAt
 		throw new TranscribeError("The model in the vision slot cannot read images. Choose an image-capable model.", 503);
 	}
 	const content: Array<TextContent | ImageContent> = [
-		{ type: "text", text: `Transcribe ${attachments.length === 1 ? "this notebook page" : `these ${attachments.length} notebook ${attachments.some((a) => a.part) ? "pictures" : "pages"}, in order`}.` },
+		{ type: "text", text: `Transcribe ${attachments.length === 1 ? "this notebook page" : `these ${attachments.length} notebook ${attachments.some((a) => a.picture || a.part) ? "pictures" : "pages"}, in order`}.` },
 	];
 	for (const a of attachments) {
 		const bytes = stores.notebookStore.readImage(chatId, a.file);
 		if (!bytes) continue;
-		if (attachments.length > 1) content.push({ type: "text", text: a.part ? `Page ${a.pageNumber}, part column ${a.part.col} / row ${a.part.row}:` : `Page ${a.pageNumber}:` });
+		if (attachments.length > 1) content.push({ type: "text", text: a.picture ? `Page ${a.pageNumber}, picture ${a.picture.index} of ${a.picture.of}:` : a.part ? `Page ${a.pageNumber}, part column ${a.part.col} / row ${a.part.row}:` : `Page ${a.pageNumber}:` });
 		content.push({ type: "image", data: bytes.toString("base64"), mimeType: a.mimeType });
 	}
 	const { text } = await runSubagent([], {

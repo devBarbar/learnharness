@@ -1,6 +1,6 @@
 "use client";
 /**
- * The notebook pages (or sheet parts) an answer carried (iPad companion):
+ * The notebook pages (or pictures of a large sheet) an answer carried (iPad companion):
  * a row of small previews under the answered card; a click opens one full size.
  */
 
@@ -8,7 +8,7 @@ import { useState } from "react";
 import { notebookAttachmentName, validNotebookAttachments, type NotebookAttachment } from "@/src/core";
 import { useBackdropDismiss } from "@/components/backdrop-dismiss";
 
-/** "Notebook page 2", or "Notebook page 2 · part 1/0" for one part of a sheet. */
+/** "Notebook page 2", or "Notebook page 2 · picture 1 of 3" for one picture of a large sheet. */
 function title(a: NotebookAttachment): string {
 	return `Notebook ${notebookAttachmentName(a)}`;
 }
@@ -48,7 +48,7 @@ export function NotebookStrip({
 			<p className="text-xs text-muted-foreground/70">
 				{noVision
 					? "Notebook pages attached, but the current model can't read images, so they weren't sent."
-					: `${attachments.length} notebook ${attachments.some((a) => a.part) ? "part" : "page"}${attachments.length === 1 ? "" : "s"} sent with this answer`}
+					: `${attachments.length} notebook ${attachments.some((a) => a.picture || a.part) ? "picture" : "page"}${attachments.length === 1 ? "" : "s"} sent with this answer`}
 			</p>
 			{open && <PageViewer chatId={chatId} page={open} onClose={() => setOpen(null)} />}
 		</div>

@@ -27,15 +27,17 @@ While switched on, the app re-points the serve entry at its current port on ever
 
 ## How pages reach the model
 
-- A sheet is cut into a fixed grid of **parts**, each 1600 × 2200 units (the size of a page before sheets existed). Columns run right, rows run down, and both can be negative. Each part is a picture of its own, cropped to its ink.
-- A part's picture reaches 100 units into its neighbours. A line written across a border is therefore whole in at least one picture, and can appear in two. The model is told so.
-- An answer carries only the parts that changed since the last answer. Writing in one corner of a large sheet sends one picture, not the sheet.
-- Pages live in `data/notebooks/<chatId>/`: `notebook.json` (pages, their parts and versions), and per part `<pageId>-p<col>_<row>.strokes.json` (its current strokes) and `<pageId>-p<col>_<row>-v<version>.png` (one immutable picture per version). A stroke is stored with the part its first point lies in. Saving uploads only the parts a change touched.
-- A page written before sheets existed is kept as it was (`<pageId>.strokes.json`, `<pageId>-v<version>.png`) and becomes a sheet the next time you write on it. That save sends it once more, as part 0/0. A sheet holds at most 400 inked parts.
-- At answer time the server attaches the pages and parts whose version is newer than the last version sent. It stores **references** in the answer record and marks them sent after the answer is saved. A refused answer attaches nothing.
+- A sheet reaches the model as **pictures that follow the ink**. Normally that is one picture: everything on the sheet, cropped to the ink with a small margin.
+- A sheet is split only when its ink is wider than 3200 units or taller than 4400 units (twice the size of a page before sheets existed). It is cut into rows from the top, and a row that is too wide into columns from the left. A row cut goes through the last blank strip between two lines that still fits; a column cut goes through the widest blank strip. Writing added below or to the right therefore leaves the earlier pictures unchanged.
+- Where the ink leaves no blank strip (a large drawing), the cut is forced and the next picture repeats the last 400 units. The model is told so.
+- Pictures are at most 2000 px on their long side; larger ones are scaled down.
+- A changed sheet is sent again as its one picture. Of a split sheet, an answer carries only the pictures that changed, labelled "picture 2 of 3".
+- Pages live in `data/notebooks/<chatId>/`: `notebook.json` (pages, their pictures and versions), `<pageId>-v<version>-<n>.png` (one immutable picture) and `<pageId>-p<col>_<row>.strokes.json` (the current strokes). Strokes are stored in a grid of **parts**, each 1600 × 2200 units, a stroke with the part its first point lies in. This grid is for storage only and has nothing to do with the pictures. Saving uploads the strokes of the parts a change touched, and the pictures it reached.
+- Two older shapes are still read and take the current one the next time you write on the page: a page written before sheets existed (`<pageId>.strokes.json`, `<pageId>-v<version>.png`), and a sheet saved on 2026-12-08, when the grid parts were themselves the pictures (`<pageId>-p<col>_<row>-v<version>.png`) and cut lines of writing apart. A sheet holds at most 400 parts and 400 pictures.
+- At answer time the server attaches the pages and pictures whose version is newer than the last version sent. It stores **references** in the answer record and marks them sent after the answer is saved. A refused answer attaches nothing.
 - Image bytes are loaded only when the request is built (`toLlmMessages`). Only the **three most recent** answers that carried pages keep their images in the model context. Older ones become a one-line note, because every turn resends the history.
 - If the conversation model can't read images, the answer is sent with a note instead of the images, and the card shows a warning.
-- Transcription (iPad answers only) uses the **vision** model slot. It reads the changed parts, or every part of the open page when nothing changed. Its cost is not yet shown in the session's cost meter.
+- Transcription (iPad answers only) uses the **vision** model slot. It reads the changed pictures, or every picture of the open page when nothing changed. Its cost is not yet shown in the session's cost meter.
 
 ## Security model
 
@@ -48,4 +50,4 @@ While switched on, the app re-points the serve entry at its current port on ever
 
 `npm run dev` works too: `next.config.ts` allows `**.ts.net` as a dev origin so the page's scripts load through Tailscale. Tests: `tests/companion-notebook.test.ts`.
 
-The ink model and the grid of parts are in `components/companion/ink.ts`. The sheet's drawing and pointer handling are in `components/companion/sheet.ts`: finished ink is drawn once into 512 px canvas tiles that are only moved while the sheet is dragged, and redrawn when the zoom changes.
+The ink model, the storage grid and the picture layout (`sheetPictures`) are in `components/companion/ink.ts`. The sheet's drawing and pointer handling are in `components/companion/sheet.ts`: finished ink is drawn once into 512 px canvas tiles that are only moved while the sheet is dragged, and redrawn when the zoom changes.
