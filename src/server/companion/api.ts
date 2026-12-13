@@ -283,10 +283,17 @@ export async function companionReadPage(req: Request): Promise<Response> {
 	return json({ strokes, parts: stores.notebookStore.readSheetStrokes(target.chatId, pageId) });
 }
 
+/** DELETE ?pageId: one page; DELETE ?keep: every page but that one. */
 export async function companionDeletePage(req: Request): Promise<Response> {
 	const params = new URL(req.url).searchParams;
 	const target = targetChat(req, params.get("chatId") ?? undefined);
 	if (target instanceof Response) return target;
+	// ?keep: every page but that one goes ("Keep only last page").
+	const keep = params.get("keep");
+	if (keep !== null) {
+		if (!isNotebookPageId(keep)) return error("Invalid page id.", 400);
+		return json({ deleted: stores.notebookStore.deletePagesExcept(target.chatId, keep) });
+	}
 	const pageId = params.get("pageId");
 	if (!isNotebookPageId(pageId)) return error("Invalid page id.", 400);
 	return json({ deleted: stores.notebookStore.deletePage(target.chatId, pageId) });

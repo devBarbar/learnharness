@@ -317,17 +317,37 @@ function deletePage(chatId: string, pageId: string): boolean {
 	if (!record || !page) return false;
 	record.pages = record.pages.filter((p) => p.id !== pageId);
 	write(record);
+	unlinkPageFiles(chatId, page);
+	return true;
+}
+
+/** Remove every page but one (`keepPageId`, which need not be stored yet)
+ *  in one record write. Snapshots an answer referenced stay. Returns how
+ *  many pages went. */
+function deletePagesExcept(chatId: string, keepPageId: string): number {
+	if (!isNotebookPageId(keepPageId)) throw new NotebookStoreError(`Invalid page id: ${keepPageId}`);
+	const record = read(chatId);
+	if (!record) return 0;
+	const gone = record.pages.filter((p) => p.id !== keepPageId);
+	if (gone.length === 0) return 0;
+	record.pages = record.pages.filter((p) => p.id === keepPageId);
+	write(record);
+	for (const page of gone) unlinkPageFiles(chatId, page);
+	return gone.length;
+}
+
+/** A removed page's files, except snapshots an answer referenced. */
+function unlinkPageFiles(chatId: string, page: NotebookPage): void {
 	if (page.parts) {
 		for (const part of page.parts) {
 			if (isGridPicture(part) && changed(part)) unlinkQuietly(imageFile(chatId, notebookPartFileName(page.id, part.col, part.row, part.version)));
 			unlinkQuietly(partStrokesFile(chatId, page.id, part.col, part.row));
 		}
 		for (const picture of page.pictures ?? []) if (changed(picture)) unlinkQuietly(imageFile(chatId, picture.file));
-		return true;
+		return;
 	}
 	if (page.version > page.sentVersion) unlinkQuietly(imageFile(chatId, notebookFileName(page.id, page.version, page.ext)));
-	unlinkQuietly(strokesFile(chatId, pageId)); // photo pages have none
-	return true;
+	unlinkQuietly(strokesFile(chatId, page.id)); // photo pages have none
 }
 
 function readFile(file: string): string | null {
@@ -393,5 +413,5 @@ function markSent(chatId: string, attachments: readonly NotebookAttachment[]): v
 	write(record);
 }
 
-export const notebookStore = { read, savePage, saveSheet, deletePage, readStrokes, readSheetStrokes, readImage, markSent };
+export const notebookStore = { read, savePage, saveSheet, deletePage, deletePagesExcept, readStrokes, readSheetStrokes, readImage, markSent };
 export type NotebookStore = typeof notebookStore;

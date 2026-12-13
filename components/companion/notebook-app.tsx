@@ -15,7 +15,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
+import { Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Layers, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
 import {
 	diffStrokes,
 	exportPicturePng,
@@ -373,6 +373,38 @@ export function NotebookApp() {
 		setCurrent((c) => Math.max(0, Math.min(c, pages.length - 2)));
 	};
 
+	/** "Keep only last page": every page but the last goes, in one server call. */
+	const keepLastPage = async () => {
+		const chatId = loadedChat.current;
+		const last = pages[pages.length - 1];
+		if (!chatId || !last || pages.length < 2) return;
+		const through = pages.length - 1;
+		if (!confirm(`Delete ${through === 1 ? "page 1" : `pages 1–${through}`}? The last page stays. Pages already sent with an answer stay in that answer.`)) return;
+		const gone = pages.slice(0, -1);
+		for (const p of gone) {
+			clearTimeout(saveTimers.current.get(p.id));
+			saveTimers.current.delete(p.id);
+		}
+		await Promise.all(gone.map((p) => saving.current.get(p.id)));
+		const res = await api(`/api/companion/page?chatId=${encodeURIComponent(chatId)}&keep=${last.id}`, { method: "DELETE" });
+		if (!res.ok) {
+			const detail = await res.json().catch(() => null) as { error?: string } | null;
+			setNotice(detail?.error ?? "The pages could not be deleted.");
+			return;
+		}
+		for (const p of gone) {
+			dirtyParts.current.delete(p.id);
+			dirtyInk.current.delete(p.id);
+			savedPictures.current.delete(p.id);
+			views.current.delete(p.id);
+			undo.current.delete(p.id);
+			redo.current.delete(p.id);
+			if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
+		}
+		setPages((prev) => prev.filter((p) => p.id === last.id));
+		setCurrent(0);
+	};
+
 	const onPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
 		e.target.value = "";
@@ -560,6 +592,7 @@ export function NotebookApp() {
 								</MenuItem>
 								<MenuItem icon={<Maximize className="size-[18px]" />} disabled={!sheetOpen || page.strokes.length === 0} onClick={() => { close(); setFitRequest((n) => n + 1); }}>Show everything</MenuItem>
 								<MenuItem icon={<Camera className="size-[18px]" />} onClick={() => { close(); photoInput.current?.click(); }}>Add photo</MenuItem>
+								<MenuItem icon={<Layers className="size-[18px]" />} destructive disabled={pages.length < 2} onClick={() => { close(); void keepLastPage(); }}>Keep only last page</MenuItem>
 								<MenuItem icon={<Trash2 className="size-[18px]" />} destructive disabled={!page} onClick={() => { close(); void deletePage(); }}>Delete page</MenuItem>
 							</div>
 						)}

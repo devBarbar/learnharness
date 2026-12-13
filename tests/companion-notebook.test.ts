@@ -294,6 +294,27 @@ describe("notebook store", () => {
 		assert.deepEqual(files(), [`${id}-v1-1.png`, `${id}-v1-2.png`], "deleting keeps only what answers referenced");
 	});
 
+	it("keeps only one page, and what answers referenced", () => {
+		const chat = chatStore.createChat("Test: notebook keep last page");
+		createdChats.push(chat.id);
+		const dir = path.join(PATHS.data, "notebooks", chat.id);
+		const sheet = { x: 0, y: 0, width: 100, height: 100 };
+		notebookStore.savePage(chat.id, { pageId: "pg_photopage", kind: "photo", hasContent: true, image: PNG, ext: "jpg" });
+		notebookStore.saveSheet(chat.id, { pageId: "pg_sentsheet", hasContent: true, full: true, parts: [{ col: 0, row: 0, strokes: "A" }], pictures: [{ ...sheet, image: PNG }] });
+		notebookStore.markSent(chat.id, changedPageAttachments(notebookStore.read(chat.id)).filter((a) => a.pageId === "pg_sentsheet"));
+		notebookStore.saveSheet(chat.id, { pageId: "pg_lastsheet", hasContent: true, full: true, parts: [{ col: 0, row: 0, strokes: "B" }], pictures: [{ ...sheet, image: PNG }] });
+
+		assert.throws(() => notebookStore.deletePagesExcept(chat.id, "../x"), /Invalid page id/);
+		assert.equal(notebookStore.deletePagesExcept(chat.id, "pg_lastsheet"), 2);
+		assert.deepEqual(notebookStore.read(chat.id)!.pages.map((p) => p.id), ["pg_lastsheet"]);
+		assert.deepEqual(fs.readdirSync(dir).filter((f) => f !== "notebook.json").sort(),
+			["pg_lastsheet-p0_0.strokes.json", "pg_lastsheet-v1-1.png", "pg_sentsheet-v1-1.png"]);
+		assert.equal(notebookStore.deletePagesExcept(chat.id, "pg_lastsheet"), 0);
+		// A last page not saved yet: every stored page goes.
+		assert.equal(notebookStore.deletePagesExcept(chat.id, "pg_unsavedpg"), 1);
+		assert.deepEqual(notebookStore.read(chat.id)!.pages, []);
+	});
+
 	it("turns a pre-sheet page into a sheet only on a full save", () => {
 		const chat = chatStore.createChat("Test: notebook sheet conversion");
 		createdChats.push(chat.id);
