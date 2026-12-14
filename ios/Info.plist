@@ -8,5 +8,7 @@
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your Learning Harness desktop over Tailscale to sync lessons and practice.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Photograph handwritten work to add it to your lesson notebook.</string>
 </dict>
 </plist>

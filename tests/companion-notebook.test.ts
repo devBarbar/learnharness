@@ -25,7 +25,7 @@ import { newAnswerResult, newThinkingMessage, toLlmMessages, type LhMessage } fr
 import { buildAnswer, questionDataFromCall, type QuestionAnswerData } from "../src/core/question-core.ts";
 import { companionAuthorized, hashCompanionToken, isRemoteRequest, remotePathAllowed } from "../src/server/companion/access.ts";
 import { parseTailscaleStatus, TailscaleError } from "../src/server/companion/tailscale.ts";
-import { companionAnswer, companionReadPage, companionSavePage, companionStateFor } from "../src/server/companion/api.ts";
+import { companionAnswer, companionReadPage, companionSavePage, companionState, companionStateFor } from "../src/server/companion/api.ts";
 import { subscribe, type ServerEvent } from "../src/core/events.ts";
 import {
 	companionStatus,
@@ -36,7 +36,7 @@ import {
 	setCompanionFocus,
 	type CompanionServiceDeps,
 } from "../src/server/companion/service.ts";
-import type { CompanionConfig } from "../src/store/companion.ts";
+import { companionStore, type CompanionConfig } from "../src/store/companion.ts";
 import { mobileInput, mobileSession } from "../src/server/companion/mobile-session.ts";
 import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
@@ -728,6 +728,38 @@ describe("companion Tailscale serve sync", () => {
 
 		await disableCompanion(env.deps);
 		resetCompanionRuntimeForTests();
+	});
+
+	it("the app's notebook follows the open lesson, Safari follows focus, and stale ink cannot overwrite a newer page", async t => {
+		const app = chatStore.createChat("App notebook");
+		const desktop = chatStore.createChat("Desktop notebook");
+		createdChats.push(app.id, desktop.id);
+		const token = "m".repeat(43);
+		t.mock.method(companionStore, "readConfig", () => ({
+			enabled: true, ownerLogin: "owner", mobileHashes: [hashCompanionToken(token)],
+		}));
+		setCompanionFocus(desktop.id, Date.now());
+		t.after(() => resetCompanionRuntimeForTests());
+		const root = "https://desktop.ts.net/api/companion/";
+		const headers = { "tailscale-user-login": "owner", "x-learnharness-mobile": token, "x-learnharness-lesson": app.id };
+		const state = async (h: Record<string, string>) => companionState(new Request(root + "state", { headers: h }));
+		assert.equal((await (await state(headers)).json()).chatId, app.id);
+		assert.equal((await (await state({ "tailscale-user-login": "owner" })).json()).chatId, desktop.id);
+		assert.equal((await state({ ...headers, "tailscale-user-login": "other" })).status, 403);
+		assert.equal((await state({ ...headers, "x-learnharness-lesson": "../elsewhere" })).status, 403);
+		assert.equal((await companionAnswer(new Request(root + "answer", { method: "POST", headers, body: "{}" }))).status, 403);
+		const put = (chatId: string, baseVersion: number) => companionSavePage(new Request(root + "page", {
+			method: "PUT", headers, body: JSON.stringify({ chatId, baseVersion, pageId: "pg_write001", kind: "ink",
+				full: true, parts: [{ col: 0, row: 0, strokes: "ink" }], pictures: [
+					{ x: 0, y: 0, width: 800, height: 900, image: "data:image/png;base64," + PNG.toString("base64") },
+				] }),
+		}));
+		assert.equal((await put(desktop.id, 0)).status, 409);
+		assert.equal((await put(app.id, 0)).status, 200);
+		assert.equal((await put(app.id, 0)).status, 409);
+		assert.equal((await put(app.id, 1)).status, 200);
+		assert.equal(companionStateFor(app.id).pages[0]?.version, 2);
+		assert.deepEqual(companionStateFor(desktop.id).pages, []);
 	});
 
 	it("companionSavePage stores a sheet's parts and pictures and reads the strokes back", async () => {

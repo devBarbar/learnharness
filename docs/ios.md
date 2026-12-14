@@ -19,9 +19,19 @@ Tap **Plan** in a session with a plan to see the same live topic map as on the d
 
 Lessons, questions, practice and flashcards use bundled Markdown and KaTeX for tables, callouts and math. The app does not load embedded remote media. Use the desktop for files, rich artifacts, the broader knowledge graph, plugins with custom UI and settings. The existing Safari notebook still follows the desktop window.
 
+## Answer by hand
+
+Tap **Write** next to the message field. The notebook follows the lesson open in the app even if the desktop is showing a different one. Safari still follows the desktop. Both use the same saved pages. Finish saving before switching devices.
+
+On iPad, write with Apple Pencil and move the sheet with your fingers. Enable **Finger drawing** in the **…** menu to draw by touch. This is on by default on iPhone. The speech bubble shows or hides the current question or practice problem.
+
+- **Transcribe** saves your work and uses the desktop vision model to read changed pages, or the open page if nothing changed. This can incur model usage costs. The text is added to your draft. Correct it and tap the send arrow when ready.
+- **Done** saves the pages and returns to the lesson without transcription. You can type or select a quiz answer. Changed pages go with the next quiz answer or practice submission as images when the tutor supports them. For multiple choice, choose an option even when you’ve written your reasoning.
+- Plain chat messages send text only. Notebook pages stay in the shared notebook.
+
 ## Access and builds
 
-The desktop continues to bind to loopback. Tailscale Serve forwards HTTPS on port 8443. The two mobile endpoints check the owner's Tailscale login. A code is held in server memory for five minutes and at most five guesses. Each successful exchange mints a fresh random device token. The desktop stores its hash and the app stores the token in device-only Keychain. Mobile clients receive student-facing content and cannot invoke arbitrary plugin operations. Mobile tutor messages use the same provider account and enabled tools as desktop messages.
+The desktop continues to bind to loopback. Tailscale Serve forwards HTTPS on port 8443. Mobile endpoints check the owner's Tailscale login. A code is held in server memory for five minutes and at most five guesses. Each successful exchange mints a fresh random device token. The desktop stores its hash and the app stores the token in device-only Keychain. The embedded sheet requests page operations through the native app, which pins them to the selected lesson and keeps the mobile token out of JavaScript. Mobile clients receive student-facing content and cannot invoke arbitrary plugin operations. Mobile tutor messages use the same provider account and enabled tools as desktop messages.
 
 Run `node scripts/build-ios-renderer.mjs` from the repository with npm dependencies installed before opening Xcode or copying the project to the Mac. It builds the local web assets in `ios/Renderer`. The TestFlight script runs this step automatically in a full checkout.
 

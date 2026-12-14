@@ -6,6 +6,8 @@ struct Conversation: View {
     let practice: Bool
     @Environment(\.scenePhase) private var phase
     @State private var showingPlan = false
+    @State private var writing = false
+    @State private var changedPages = 0
     @State private var planFailed = false
     @State private var session: Session?
     @State private var text = ""
@@ -66,12 +68,23 @@ struct Conversation: View {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
                     if let s = session, !s.desktopOnly && !s.busy {
+                        if changedPages > 0 && (s.question != nil || s.problem != nil) {
+                            Label(changedPages == 1 ? "1 notebook page will go with your answer" :
+                                  "\(changedPages) notebook pages will go with your answer", systemImage: "paperclip")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         composer(s)
                     }
                 }.padding(.horizontal).padding(.vertical, 10).background(.bar)
             }
         }
         .navigationTitle(session?.title ?? "Session").navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(isPresented: $writing, onDismiss: { Task { await refresh() } }) {
+            Notebook(client: client, id: id, prompt: session?.question?.question ?? session?.problem?.statement) { draft, count in
+                changedPages = count
+                if let draft { text += (text.isEmpty ? "" : "\n") + draft }
+            }
+        }
         .toolbar {
             if session?.plan != nil {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -150,6 +163,9 @@ struct Conversation: View {
         let options = s.question.map { $0.mode != "text" } ?? false
         let label = options ? "Reasoning (optional)" : s.question != nil ? "Your answer" : s.problem != nil ? "Show your work" : "Message your tutor"
         return HStack(alignment: .bottom, spacing: 12) {
+            Button { typing = false; writing = true } label: {
+                Label("Write", systemImage: "pencil.tip").font(.body.weight(.medium))
+            }.frame(minHeight: 34)
             TextField(label, text: $text, axis: .vertical)
                 .lineLimit(1...6).focused($typing).textFieldStyle(.roundedBorder)
             Button {
@@ -169,6 +185,7 @@ struct Conversation: View {
             let next = try await client.session(id, previous: session)
             guard sequence == request, !Task.isCancelled else { return }
             if let previous = session, previous.revision != next.revision && !sending {
+                changedPages = 0
                 choices = []
                 confidence = 50
                 if !text.isEmpty { issue = "This lesson changed on another device. Check your draft before sending." }
@@ -195,6 +212,7 @@ struct Conversation: View {
         Task {
             do {
                 _ = try await client.send(Receipt.self, payload)
+                if action == "thinking" || action == "answer" { changedPages = 0 }
                 text = ""
                 choices = []
                 confidence = 50

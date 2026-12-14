@@ -5,6 +5,7 @@ import {
 	isCompanionApiPath,
 	isRemoteRequest,
 	mobileAuthorized,
+	mobileNotebookLesson,
 	remotePathAllowed,
 } from "./src/server/companion/access.ts";
 import { companionStore } from "./src/store/companion.ts";
@@ -33,6 +34,10 @@ export function proxy(request: NextRequest) {
 	}
 	if (isRemoteRequest(request.headers, request.nextUrl.host)) {
 		if (!remotePathAllowed(pathname)) return refuse(404, "Not found.");
+		if (isCompanionApiPath(pathname) && request.headers.has("x-learnharness-mobile")) {
+			return mobileNotebookLesson(request, companionStore.readConfig())
+				? NextResponse.next() : refuse(403, "This notebook request is not authorized.");
+		}
 		if (pathname.startsWith("/api/") && !companionAuthorized(request.headers, companionStore.readConfig(), true)) {
 			return refuse(403, "This iPad is not paired with LearnHarness. Scan the pairing code in Settings → iPad companion.");
 		}

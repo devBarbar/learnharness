@@ -36,6 +36,7 @@ import {
 	type Stroke,
 } from "./ink.ts";
 import { Sheet, type SheetView } from "./sheet.ts";
+import { nativeBridge, nativeRequest } from "./native-notebook.ts";
 
 const TOKEN_KEY = "lh-companion-token";
 const TOKEN_HEADER = "x-learnharness-companion";
@@ -98,6 +99,7 @@ function readToken(): string | null {
 }
 
 export function NotebookApp() {
+	const [embedded, setEmbedded] = useState(false);
 	const [token, setToken] = useState<string | null>(null);
 	const [connection, setConnection] = useState<Connection>("connecting");
 	const [state, setState] = useState<CompanionState | null>(null);
@@ -125,6 +127,8 @@ export function NotebookApp() {
 	const redo = useRef(new Map<string, Stroke[][]>());
 	const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saving = useRef(new Map<string, Promise<void>>());
+	const failedSaves = useRef(new Set<string>());
+	const photoPending = useRef(false);
 	/** Per ink page: the storage parts whose strokes changed since the last save. */
 	const dirtyParts = useRef(new Map<string, Set<string>>());
 	/** Per ink page: where ink changed since the last save (pictures there are drawn again). */
@@ -150,6 +154,12 @@ export function NotebookApp() {
 	}, [open]);
 
 	const api = useCallback(async (path: string, init: RequestInit = {}): Promise<Response> => {
+		const bridge = nativeBridge();
+		if (bridge) {
+			const response = await nativeRequest(bridge, path, init);
+			if (response.status === 403) setConnection("unpaired");
+			return response;
+		}
 		const headers = new Headers(init.headers);
 		if (tokenRef.current) headers.set(TOKEN_HEADER, tokenRef.current);
 		if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -160,14 +170,7 @@ export function NotebookApp() {
 
 	// ─── loading a session's notebook ──────────────────────────────────────
 	const loadNotebook = useCallback(async (s: CompanionState) => {
-		for (const p of pagesRef.current) if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
-		undo.current.clear();
-		redo.current.clear();
-		dirtyParts.current.clear();
-		dirtyInk.current.clear();
-		savedPictures.current.clear();
-		views.current.clear();
-		setHistory({});
+		const before = pagesRef.current;
 		const loaded: Page[] = await Promise.all(s.pages.map(async (p): Promise<Page> => {
 			if (p.kind === "ink") {
 				const res = await api(`/api/companion/page?chatId=${encodeURIComponent(s.chatId!)}&pageId=${p.id}`);
@@ -180,23 +183,43 @@ export function NotebookApp() {
 			const res = await api(`/api/companion/file?chatId=${encodeURIComponent(s.chatId!)}&file=${p.id}-v${p.version}.${p.ext}`);
 			return { ...p, strokes: [], dirty: false, ...(res.ok ? { photoUrl: URL.createObjectURL(await res.blob()) } : {}) };
 		}));
+		if (loadedChat.current === s.chatId && (before !== pagesRef.current || saving.current.size || saveTimers.current.size)) {
+			for (const p of loaded) if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
+			return;
+		}
+		for (const p of before) if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
+		undo.current.clear();
+		redo.current.clear();
+		dirtyParts.current.clear();
+		dirtyInk.current.clear();
+		savedPictures.current.clear();
+		failedSaves.current.clear();
+		views.current.clear();
+		setHistory({});
 		if (loaded.length === 0) loaded.push(blankPage());
+		pagesRef.current = loaded;
 		loadedChat.current = s.chatId;
 		setPages(loaded);
-		setCurrent(0);
+		setCurrent(index => Math.max(0, loaded.findIndex(p => p.id === before[index]?.id)));
 	}, [api]);
 
 	// ─── polling the desktop ───────────────────────────────────────────────
 	useEffect(() => {
-		tokenRef.current = readToken();
+		const native = !!nativeBridge();
+		setEmbedded(native);
+		if (native) setFingerDraws(location.hash === "#finger");
+		tokenRef.current = native ? null : readToken();
 		setToken(tokenRef.current);
-		if (!tokenRef.current) {
+		if (!native && !tokenRef.current) {
 			setConnection("unpaired");
 			return;
 		}
 		let live = true;
+		let polling = false;
 		const poll = async () => {
-			if (document.visibilityState !== "visible") return;
+			if (document.visibilityState !== "visible" || polling) return;
+			polling = true;
+			const before = pagesRef.current;
 			try {
 				const res = await api("/api/companion/state");
 				if (!live || res.status === 403) return;
@@ -207,16 +230,21 @@ export function NotebookApp() {
 				if (next.chatId !== loadedChat.current) {
 					if (next.chatId) await loadNotebook(next);
 					else { loadedChat.current = null; setPages([]); }
+				} else if (next.chatId && before === pagesRef.current && !saving.current.size && !saveTimers.current.size && !pagesRef.current.some(p => p.dirty) &&
+					(next.pages.some(sp => !pagesRef.current.some(p => p.id === sp.id && p.version === sp.version)) ||
+					pagesRef.current.some(p => p.version && !next.pages.some(sp => sp.id === p.id)))) {
+					// An edit on the other device changed ink, not just its sent flag.
+					await loadNotebook(next);
 				} else {
 					// Server truth for versions (answers mark pages sent).
 					setPages((prev) => prev.map((p) => {
 						const sp = next.pages.find((x) => x.id === p.id);
-						return sp && !p.dirty ? { ...p, version: sp.version, sentVersion: sp.sentVersion } : p;
+						return sp && sp.version === p.version ? { ...p, sentVersion: sp.sentVersion } : p;
 					}));
 				}
 			} catch {
 				if (live) setConnection("offline");
-			}
+			} finally { polling = false; }
 		};
 		void poll();
 		const timer = setInterval(() => void poll(), POLL_MS);
@@ -242,11 +270,16 @@ export function NotebookApp() {
 		dirtyInk.current.set(pageId, []);
 		const keys = new Set(touched);
 		if (full) for (const s of strokes) keys.add(partKey(homePart(s).col, homePart(s).row));
-		const settle = (saved: ServerPage | null) => setPages((prev) => prev.map((p) => p.id === pageId
-			? { ...p, ...(saved ? { version: saved.version, sentVersion: saved.sentVersion, hasContent: saved.hasContent, sheet: true } : {}), dirty: p.strokes !== strokes }
-			: p));
+		const settle = (saved: ServerPage | null) => {
+			// A queued upload or a transcription can run before React commits.
+			pagesRef.current = pagesRef.current.map((p) => p.id === pageId
+				? { ...p, ...(saved ? { version: saved.version, sentVersion: saved.sentVersion, hasContent: saved.hasContent, sheet: true } : {}), dirty: p.strokes !== strokes }
+				: p);
+			setPages(pagesRef.current);
+		};
 		if (keys.size === 0 && inked.length === 0 && !full) { settle(null); return; }
 		const fail = (message: string) => {
+			failedSaves.current.add(pageId);
 			const waiting = dirtyParts.current.get(pageId) ?? new Set<string>();
 			for (const key of touched) waiting.add(key);
 			dirtyParts.current.set(pageId, waiting);
@@ -269,7 +302,7 @@ export function NotebookApp() {
 			});
 			const res = await api("/api/companion/page", {
 				method: "PUT",
-				body: JSON.stringify({ chatId, pageId, kind: "ink", hasContent: strokes.length > 0, full, parts, pictures }),
+				body: JSON.stringify({ chatId, pageId, kind: "ink", baseVersion: page.version, hasContent: strokes.length > 0, full, parts, pictures }),
 			});
 			if (!res.ok) {
 				const detail = await res.json().catch(() => null) as { error?: string } | null;
@@ -277,6 +310,7 @@ export function NotebookApp() {
 				return;
 			}
 			const { page: saved } = await res.json() as { page: ServerPage };
+			failedSaves.current.delete(pageId);
 			savedPictures.current.set(pageId, layout);
 			settle(saved);
 			setNotice(null);
@@ -311,6 +345,24 @@ export function NotebookApp() {
 
 	// ─── editing ───────────────────────────────────────────────────────────
 	const page = pages[current];
+
+	// Done and Transcribe must await the last stroke, even inside the debounce
+	// interval. Never dismiss the sheet or read stale pictures after a failure.
+	useEffect(() => {
+		if (!embedded) return;
+		window.prepareNotebook = async () => {
+			if (photoPending.current) throw new Error("Please wait for the photo to finish saving.");
+			for (const id of failedSaves.current) {
+				if (!saveTimers.current.has(id) && !saving.current.has(id)) void savePage(id);
+			}
+			await flushSaves();
+			if (failedSaves.current.size || saveTimers.current.size) throw new Error("Your writing has not been saved. Check the connection and try again.");
+			const changed = pagesRef.current.filter(p => p.hasContent && p.version > p.sentVersion);
+			const selected = changed.length ? changed : pagesRef.current.filter(p => p.id === page?.id && p.hasContent);
+			return { pageIds: selected.map(p => p.id), changed: changed.length };
+		};
+		return () => { delete window.prepareNotebook; };
+	}, [embedded, page?.id, flushSaves, savePage]);
 
 	const setStrokes = useCallback((pageId: string, strokes: Stroke[], recordUndo: boolean) => {
 		const before = pagesRef.current.find((p) => p.id === pageId)?.strokes ?? [];
@@ -360,6 +412,7 @@ export function NotebookApp() {
 		clearTimeout(saveTimers.current.get(page.id));
 		saveTimers.current.delete(page.id);
 		await saving.current.get(page.id);
+		failedSaves.current.delete(page.id);
 		dirtyParts.current.delete(page.id);
 		dirtyInk.current.delete(page.id);
 		savedPictures.current.delete(page.id);
@@ -393,6 +446,7 @@ export function NotebookApp() {
 			return;
 		}
 		for (const p of gone) {
+			failedSaves.current.delete(p.id);
 			dirtyParts.current.delete(p.id);
 			dirtyInk.current.delete(p.id);
 			savedPictures.current.delete(p.id);
@@ -411,6 +465,7 @@ export function NotebookApp() {
 		const chatId = loadedChat.current;
 		if (!file || !chatId) return;
 		setNotice("Adding photo…");
+		photoPending.current = true;
 		try {
 			const image = await photoToJpeg(file);
 			const pageId = newPageId();
@@ -426,7 +481,7 @@ export function NotebookApp() {
 			setNotice(null);
 		} catch {
 			setNotice("The photo could not be read.");
-		}
+		} finally { photoPending.current = false; }
 	};
 
 	// ─── answering from the notebook ───────────────────────────────────────
@@ -467,7 +522,8 @@ export function NotebookApp() {
 	};
 
 	// ─── render ────────────────────────────────────────────────────────────
-	if (connection === "unpaired" || !token) {
+	if (embedded && connection === "unpaired") return <Centered>Reconnect this device in Learning Harness.</Centered>;
+	if (connection === "unpaired" || (!embedded && !token)) {
 		return (
 			<Centered>
 				<h1 className="text-lg">Not paired</h1>
@@ -487,7 +543,7 @@ export function NotebookApp() {
 	// The last known state says nothing once the computer is unreachable.
 	const busy = connection === "ok" && state?.busy === true;
 	// Hidden for the prompt just answered, until the desktop moves on.
-	const canAnswer = connection === "ok" && answerable && !busy && answerTarget !== answered;
+	const canAnswer = !embedded && connection === "ok" && answerable && !busy && answerTarget !== answered;
 	const inkColor = tool === "highlighter" ? HIGHLIGHT : color;
 	// Width dots are drawn in the pen colour; near-black ink would vanish on the dark pill.
 	const glyphColor = color === COLORS[0]!.value ? "var(--foreground)" : color;
@@ -501,7 +557,7 @@ export function NotebookApp() {
 				<div className="flex min-w-0 items-center gap-2">
 					<span className={`size-2 shrink-0 rounded-full ${connection === "ok" ? "bg-success" : connection === "offline" ? "bg-error" : "bg-warning"}`} />
 					<span className="min-w-0 truncate text-sm text-muted-foreground">
-						{connection === "offline" ? "Can't reach your computer" : state?.title ?? "No session open on the desktop"}
+						{connection === "offline" ? "Can't reach your computer" : state?.title ?? (embedded ? "Opening notebook…" : "No session open on the desktop")}
 					</span>
 					{/* The slot is always reserved, so the title never shifts when the teacher starts or stops. */}
 					<span
@@ -606,7 +662,7 @@ export function NotebookApp() {
 				<main className={`absolute inset-0 ${sheetOpen ? "overflow-hidden bg-white" : "overflow-y-auto bg-neutral-800 px-2 pt-2 pb-24"}`}>
 					{!hasSession ? (
 						<Centered>
-							<p className="text-sm text-muted-foreground">Open a session on the desktop. Its notebook will appear here.</p>
+							<p className="text-sm text-muted-foreground">{embedded ? (connection === "offline" ? "Check Tailscale and keep Learning Harness open on Windows." : "Opening notebook…") : "Open a session on the desktop. Its notebook will appear here."}</p>
 						</Centered>
 					) : page?.kind === "photo" ? (
 						// eslint-disable-next-line @next/next/no-img-element -- blob URL
@@ -651,7 +707,7 @@ export function NotebookApp() {
 								aria-pressed
 								title="Finger drawing is on. Tap to turn off"
 								onClick={() => { close(); setFingerDraws(false); }}
-								className="absolute right-full mr-2 flex size-12 items-center justify-center rounded-full bg-foreground text-background shadow-xl"
+								className="absolute right-full mr-2 flex size-12 items-center justify-center rounded-full bg-foreground text-background shadow-xl max-sm:bottom-full max-sm:right-auto max-sm:left-0 max-sm:mb-2"
 							>
 								<Hand className="size-5" />
 							</button>
@@ -768,7 +824,7 @@ function ToolButton({
 			disabled={disabled}
 			onClick={onClick}
 			{...(expanded === undefined ? { "aria-pressed": active ?? false } : { "aria-expanded": expanded })}
-			className={`relative flex size-11 items-center justify-center rounded-full disabled:opacity-30 ${
+			className={`relative flex size-11 max-sm:size-[8.5vw] items-center justify-center rounded-full disabled:opacity-30 ${
 				active ? "bg-accent ring-2 ring-foreground/70 ring-inset"
 					: expanded ? "bg-accent"
 						: "active:bg-accent"}`}

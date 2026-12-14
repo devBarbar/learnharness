@@ -2,7 +2,7 @@
  * The iPad companion's HTTP handlers (framework-free Request → Response;
  * the app/api/companion routes are one-line wrappers). Access is decided
  * by proxy.ts before any of these run; here a REMOTE caller is further
- * confined to the session the desktop currently shows.
+ * confined to desktop focus (Safari) or a paired app's explicit lesson.
  */
 
 import {
@@ -22,7 +22,8 @@ import { NotebookStoreError, type SaveSheetPart, type SaveSheetPicture } from ".
 import { handleChatInput } from "../chat-handler.ts";
 import { stores } from "../stores.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
-import { isRemoteRequest } from "./access.ts";
+import { isRemoteRequest, mobileNotebookLesson } from "./access.ts";
+import { companionStore } from "../../store/companion.ts";
 import {
 	companionFocus,
 	companionStatus,
@@ -49,9 +50,15 @@ function remote(req: Request): boolean {
 	return isRemoteRequest(req.headers, new URL(req.url).host);
 }
 
-/** The chat a companion request may touch: remote callers only the focused
- *  session (the iPad follows the desktop); local callers any named chat. */
+/** Never fall back to desktop focus for an in-app notebook. */
 function targetChat(req: Request, requested: unknown): { chatId: string } | Response {
+	if (req.headers.has("x-learnharness-mobile")) {
+		const chatId = mobileNotebookLesson(req, companionStore.readConfig());
+		if (!chatId) return error("Pair this device again.", 403);
+		if (requested !== undefined && requested !== chatId) return error("The notebook belongs to another lesson.", 409);
+		if (!stores.chatStore.getChat(chatId)) return error("Lesson not found.", 404);
+		return { chatId };
+	}
 	const focus = companionFocus();
 	if (remote(req)) {
 		noteCompanionSeen();
@@ -167,7 +174,7 @@ export async function companionState(req: Request): Promise<Response> {
 	const target = targetChat(req, requested ?? undefined);
 	if (target instanceof Response) {
 		// No focused session is a normal state for the iPad, not an error.
-		return target.status === 409 && !companionFocus() ? json(companionStateFor(null)) : target;
+		return target.status === 409 && !req.headers.has("x-learnharness-mobile") && !companionFocus() ? json(companionStateFor(null)) : target;
 	}
 	return json(companionStateFor(target.chatId));
 }
@@ -217,13 +224,17 @@ function sheetPictures(value: unknown[]): SaveSheetPicture[] | string {
 export async function companionSavePage(req: Request): Promise<Response> {
 	const body = (await req.json().catch(() => null)) as {
 		chatId?: unknown; pageId?: unknown; kind?: unknown; hasContent?: unknown; image?: unknown; strokes?: unknown;
-		parts?: unknown; pictures?: unknown; full?: unknown;
+		parts?: unknown; pictures?: unknown; full?: unknown; baseVersion?: unknown;
 	} | null;
 	if (!body) return error("Invalid JSON body.", 400);
 	const target = targetChat(req, body.chatId);
 	if (target instanceof Response) return target;
 	if (!stores.chatStore.getChat(target.chatId)) return error("Unknown chat", 404);
 	if (!isNotebookPageId(body.pageId)) return error("Invalid page id.", 400);
+	if (body.baseVersion !== undefined) {
+		const saved = stores.notebookStore.read(target.chatId)?.pages.find(p => p.id === body.pageId);
+		if ((saved?.version ?? 0) !== body.baseVersion) return error("This page changed on another device. Save your writing on a new page.", 409);
+	}
 	if (body.kind !== "ink" && body.kind !== "photo") return error("Invalid page kind.", 400);
 	if (Array.isArray(body.parts)) {
 		if (body.kind !== "ink") return error("Only ink pages have parts.", 400);

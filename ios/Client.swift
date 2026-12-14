@@ -88,16 +88,22 @@ struct Client {
     private static let transport = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
     let token: String
 
-    func send<T: Decodable>(_ type: T.Type, _ body: [String: Any]? = nil, query: [String: String] = [:]) async throws -> T {
+    static func url(_ path: String, query: [String: String] = [:], fragment: String? = nil) throws -> URL {
         var components = URLComponents()
         components.scheme = "https"
         components.host = Self.host
         components.port = 8443
-        components.path = token == "pair" ? "/api/mobile/pair" : "/api/mobile"
+        components.path = path
+        components.fragment = fragment
         if !query.isEmpty { components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
         guard Self.host.hasSuffix(".ts.net"), let url = components.url else {
             throw Failure(error: "This build needs the desktop Tailscale host configured.")
         }
+        return url
+    }
+
+    func send<T: Decodable>(_ type: T.Type, _ body: [String: Any]? = nil, query: [String: String] = [:]) async throws -> T {
+        let url = try Self.url(token == "pair" ? "/api/mobile/pair" : "/api/mobile", query: query)
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.setValue(token, forHTTPHeaderField: "X-LearnHarness-Mobile")
         if let body {
@@ -105,6 +111,12 @@ struct Client {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
+        let (data, response) = try await perform(request)
+        try check(data, response)
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let data: Data
         let response: URLResponse
         do { (data, response) = try await Self.transport.data(for: request) }
@@ -112,12 +124,56 @@ struct Client {
             try Task.checkCancellation()
             throw Failure(error: "Can’t reach Windows. Check Tailscale and keep Learning Harness open on the PC.")
         }
+        return (data, response)
+    }
+
+    private func check(_ data: Data, _ response: URLResponse) throws {
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 204 { throw Unchanged() }
         guard status == 200 else {
             throw (try? JSONDecoder().decode(Failure.self, from: data)) ?? Failure(error: "Check that the desktop app is up to date.")
         }
-        return try JSONDecoder().decode(type, from: data)
+    }
+
+    private func notebookRequest(_ id: String, _ resource: String, _ method: String,
+                                 query: [String: String] = [:], body: Data? = nil) async throws -> (Data, URLResponse) {
+        let url = try Self.url("/api/companion/" + resource, query: query)
+        var request = URLRequest(url: url, timeoutInterval: resource == "transcribe" ? 150 : 45)
+        request.httpMethod = method
+        request.setValue(token, forHTTPHeaderField: "X-LearnHarness-Mobile")
+        request.setValue(id, forHTTPHeaderField: "X-LearnHarness-Lesson")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return try await perform(request)
+    }
+
+    // The web sheet can only manage pages. The token stays in URLSession and
+    // only a native tap can request transcription or submit an answer.
+    func notebook(_ id: String, message: [String: Any]) async throws -> [String: Any] {
+        guard let resource = message["resource"] as? String, let method = message["method"] as? String,
+              ["GET state", "GET page", "GET file", "PUT page", "DELETE page"].contains(method + " " + resource),
+              let query = message["query"] as? [String: String], let body = message["body"] as? String else {
+            throw Failure(error: "Unsupported notebook request.")
+        }
+        let (data, response) = try await notebookRequest(id, resource, method, query: query,
+                                                         body: body.isEmpty ? nil : Data(body.utf8))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 500
+        if resource == "file", status == 200 {
+            return ["status": status, "image": response.mimeType ?? "image/jpeg", "body": data.base64EncodedString()]
+        }
+        return ["status": status, "body": String(decoding: data, as: UTF8.self)]
+    }
+
+    func transcribe(_ id: String, pages: [String]) async throws -> String {
+        struct Transcript: Decodable { let text: String }
+        let body = try JSONSerialization.data(withJSONObject: ["chatId": id, "pageIds": pages] as [String: Any])
+        let (data, response) = try await notebookRequest(id, "transcribe", "POST", body: body)
+        try check(data, response)
+        let text = try JSONDecoder().decode(Transcript.self, from: data).text
+        guard !text.isEmpty else { throw Failure(error: "No writing was recognized. Try again or type your answer.") }
+        return text
     }
 
     struct Unchanged: Error {}

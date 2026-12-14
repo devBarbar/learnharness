@@ -32,6 +32,23 @@ export function mobileAuthorized(headers: Headers, config: CompanionConfig, pair
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
+// Native notebooks are pinned to an explicit lesson. The Safari grant remains
+// focus-only. Answers still go through the native API's revision checks.
+export function mobileNotebookLesson(req: Request, config: CompanionConfig): string | null {
+	const id = req.headers.get("x-learnharness-lesson");
+	if (!id || !/^[\w-]{1,128}$/.test(id) || !mobileAuthorized(req.headers, config)) return null;
+	switch (req.method + " " + new URL(req.url).pathname) {
+		case "GET /api/companion/state":
+		case "GET /api/companion/file":
+		case "GET /api/companion/page":
+		case "PUT /api/companion/page":
+		case "DELETE /api/companion/page":
+		case "POST /api/companion/transcribe":
+			return id;
+		default: return null;
+	}
+}
+
 function hostName(host: string): string {
 	if (host.startsWith("[")) return host.slice(0, host.indexOf("]") + 1);
 	return host.split(":")[0]!;

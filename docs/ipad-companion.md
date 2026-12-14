@@ -46,7 +46,7 @@ While switched on, the app re-points the serve entry at its current port on ever
 - The notebook surface through Tailscale consists of `/companion`, its assets and `/api/companion/*` (except `/api/companion/admin/*`). The separate native app uses `/api/mobile` and `/api/mobile/pair` with independent credentials. See `proxy.ts` and `src/server/companion/access.ts`.
 - Companion API calls need the pairing token (256-bit, stored only as a SHA-256 hash in `data/companion.json`) **and** a `Tailscale-User-Login` equal to the computer owner's login. Devices shared into your tailnet by other people are refused even if they learn the URL.
 - The token travels in the QR link's URL fragment, so it never appears in server logs. The page moves it into local storage and removes it from the address bar.
-- A notebook caller can only touch the session the desktop currently shows. Notebook file names are strictly validated, which rules out path traversal.
+- A Safari notebook caller can only touch the session the desktop currently shows. The separately paired native app can request state, pages, files and transcription for an explicitly selected lesson. It submits answers through the native mobile API. Notebook file names are strictly validated, which rules out path traversal.
 
 ## Development
 
