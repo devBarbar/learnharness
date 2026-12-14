@@ -1,5 +1,6 @@
 import type { ChatRecord, PlanBlockData } from "../../core/contracts/chat.ts";
 import { derivedNodeStatus, derivePlanStatuses, latestTree } from "../../core/contracts/plan.ts";
+import { canParseTex, readContentSpans } from "../../core/content-reader.ts";
 import type { ChatInput } from "../../core/input-events.ts";
 import { activeProblemOf, activeProblemOccurrenceOf, pendingPluginQuestionOf, pendingQuestionOf } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "../../core/pending.ts";
@@ -28,11 +29,23 @@ function pending(chat: ChatRecord) {
 	return { call, question };
 }
 
+// Build 3's Markdown reader treats a line-leading $$ as a flow fence when the
+// formula spans lines. Some older lessons put both fences against the TeX.
+// Frame only complete, parseable paragraphs outside literal code.
+export function mobileMath(text: string) {
+	if (!/^\$\$[^$\n]+\n/m.test(text)) return text;
+	return readContentSpans(text).map(span => {
+		if (span.kind !== "prose") return span.raw;
+		return span.raw.replace(/^\$\$([^$\r\n]+(?:\r?\n[^$\r\n]+)+)\$\$[ \t]*\r?$/gm,
+			(raw, body: string) => canParseTex(body, true) ? "$$\n" + body + "\n$$" : raw);
+	}).join("");
+}
+
 /** Emit only student-facing material. Raw tool inputs include unrevealed answers. */
 export function mobileSession(chat: ChatRecord) {
 	const items: { role: string; text: string }[] = [];
 	function add(role: string, text: unknown) {
-		if (typeof text === "string" && text.trim()) items.push({ role, text });
+		if (typeof text === "string" && text.trim()) items.push({ role, text: mobileMath(text) });
 	}
 	const problem = activeProblemOf(chat.messages);
 	const current = pending(chat);

@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { markdown } from "../ios/web/markdown.mjs";
+import { mobileMath } from "../src/server/companion/mobile-session.ts";
+
+test("a legacy multiline matrix ends before the next callout without changing literal code", () => {
+	const matrix = "H = \\begin{pmatrix} 1&0 \\\\ 0&1 \\end{pmatrix}\n\\quad\\begin{matrix} a \\\\ b \\end{matrix}";
+	const legacy = "$$" + matrix + "$$";
+	const source = legacy + "\n\n> [!IMPORTANT]\n> Use $H$.";
+	const html = markdown(mobileMath(source));
+	assert.match(html, /katex-display/);
+	assert.match(html, /<aside><p>Use /);
+	assert.doesNotMatch(html, /katex-error|!IMPORTANT/);
+	const framed = "$$\n" + matrix + "\n$$";
+	assert.equal(mobileMath(legacy), framed);
+	for (const text of [framed, "~~~\n" + legacy + "\n~~~", "$$x^2$$", "$$\\unknown\nx$$", "$$x\n\ny$$"]) {
+		assert.equal(mobileMath(text), text);
+	}
+});
 
 test("the bits lesson has a real table, list, underbrace and key idea", () => {
 	const html = markdown([
