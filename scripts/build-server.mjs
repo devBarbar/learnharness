@@ -24,6 +24,13 @@ const copyTree = (from, to) => {
 
 const exists = (p) => fs.existsSync(p);
 
+// Windows packaging materializes Next's .next/node_modules/shiki-* symlink.
+// Keep its nested dependencies resolvable even outside the source checkout.
+const shikiDeps = path.join(STANDALONE, "node_modules", "@streamdown", "code", "node_modules", "@shikijs");
+if (process.platform === "win32" && exists(shikiDeps)) {
+	copyTree(shikiDeps, path.join(STANDALONE, ".next", "node_modules", "@shikijs"));
+}
+
 if (!exists(path.join(STANDALONE, "server.js"))) {
 	console.error("[build-server] .next/standalone/server.js missing — run `next build` first (output: 'standalone').");
 	process.exit(1);

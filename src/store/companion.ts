@@ -13,6 +13,8 @@ export interface CompanionConfig {
 	enabled: boolean;
 	/** sha256 hex of the pairing token. */
 	tokenHash?: string;
+	/** Independent, revocable grants for the native app. */
+	mobileHashes?: string[];
 	/** The Tailscale login that owns this computer, captured at enable. */
 	ownerLogin?: string;
 	url?: string;
@@ -40,6 +42,7 @@ function readConfig(): CompanionConfig {
 		const parsed = JSON.parse(fs.readFileSync(file(), "utf-8")) as Partial<CompanionConfig>;
 		const config: CompanionConfig = {
 			enabled: parsed.enabled === true,
+			...(Array.isArray(parsed.mobileHashes) ? { mobileHashes: parsed.mobileHashes.filter(h => typeof h === "string" && /^[a-f0-9]{64}$/.test(h)) } : {}),
 			...(typeof parsed.tokenHash === "string" ? { tokenHash: parsed.tokenHash } : {}),
 			...(typeof parsed.ownerLogin === "string" ? { ownerLogin: parsed.ownerLogin } : {}),
 			...(typeof parsed.url === "string" ? { url: parsed.url } : {}),

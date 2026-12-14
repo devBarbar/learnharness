@@ -4,7 +4,8 @@
  * - LOCAL: the desktop window (or a browser on this computer) on loopback.
  *   Unchanged — the existing desktop capability check applies to /api.
  * - REMOTE: anything that arrived through `tailscale serve` (or any other
- *   non-loopback route). Remote requests may load ONLY the companion page,
+ *   non-loopback route). Native mobile routes use mobileAuthorized separately.
+ *   Other remote requests may load ONLY the companion page,
  *   its static assets and the companion API — and the API additionally
  *   needs the companion switched on, the pairing token, and the Tailscale
  *   identity header of the computer's owner.
@@ -18,6 +19,16 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { CompanionConfig } from "../../store/companion.ts";
 
 export const COMPANION_TOKEN_HEADER = "x-learnharness-companion";
+
+export function mobileAuthorized(headers: Headers, config: CompanionConfig, pairing = false): boolean {
+	const login = headers.get("tailscale-user-login");
+	if (!config.enabled || !login || login.toLowerCase() !== config.ownerLogin?.toLowerCase()) return false;
+	if (pairing) return headers.get("x-learnharness-mobile") === "pair";
+	const token = headers.get("x-learnharness-mobile");
+	if (!token || !/^[\w-]{43}$/.test(token)) return false;
+	const hash = hashCompanionToken(token);
+	return config.mobileHashes?.includes(hash) === true;
+}
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 

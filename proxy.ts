@@ -4,6 +4,7 @@ import {
 	companionAuthorized,
 	isCompanionApiPath,
 	isRemoteRequest,
+	mobileAuthorized,
 	remotePathAllowed,
 } from "./src/server/companion/access.ts";
 import { companionStore } from "./src/store/companion.ts";
@@ -21,10 +22,15 @@ function refuse(status: number, error: string) {
  * bypass: legitimate self-HTTP still needs the capability.
  *
  * Remote requests (anything through `tailscale serve`) are confined to the
- * iPad companion: its page, static assets and companion API, the latter
- * gated by the pairing token and the owner's Tailscale identity. */
+ * notebook and native mobile surfaces. Their API credentials are
+ * independent and both require the owner's Tailscale identity. */
 export function proxy(request: NextRequest) {
 	const { pathname } = request.nextUrl;
+	if (pathname === "/api/mobile" || pathname === "/api/mobile/pair") {
+		return mobileAuthorized(request.headers, companionStore.readConfig(), pathname.endsWith("/pair"))
+			? NextResponse.next()
+			: refuse(403, "Pair this device in Settings → iPad companion using your own Tailscale account.");
+	}
 	if (isRemoteRequest(request.headers, request.nextUrl.host)) {
 		if (!remotePathAllowed(pathname)) return refuse(404, "Not found.");
 		if (pathname.startsWith("/api/") && !companionAuthorized(request.headers, companionStore.readConfig(), true)) {

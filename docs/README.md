@@ -2,6 +2,8 @@
 
 ## User guides
 
+- [iPhone and iPad](ios.md) — pair the native app, resume lessons and practice over Tailscale.
+
 - [Getting started](getting-started.md) — connections, models, sessions, dictation, files, and notes imports.
 - [Keyboard shortcuts](keyboard.md) — defaults, rebinding, and navigation.
 - [Claude Code](claude-code.md) — use an installed CLI and troubleshoot its connection.

@@ -1,0 +1,32 @@
+# Mobile lessons and practice
+
+The native iPhone and iPad app uses the running Windows app as its server. The same saved sessions, tutor, model choices and flashcard scheduler serve both clients. The phone needs Tailscale, an awake Windows PC and a running desktop app. The Mac is only needed to build releases. No offline edits are queued.
+
+## Pair a device
+
+1. Open Barbar Learning Harness on Windows. In Settings → iPad companion, enable the companion if needed.
+2. Connect the phone or tablet to the same Tailscale account. Install Barbar Learning Harness through TestFlight.
+3. In **iPhone and iPad app**, select **Get code**. Enter the eight digits in the native app and tap **Connect**. Repeat with a new code for each device. Leave Notebook pairing alone.
+4. To remove an individual device locally, use the computer menu in the app and choose **Disconnect**. For a lost phone, choose **Revoke all** on Windows. This clears native grants and pending codes. It preserves the Safari notebook. Turning off the companion clears both types of access.
+
+## Study
+
+Open a saved lesson or use + to create a lesson or practice session. For new sessions, type your first prompt after creating the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review flashcards** uses the enabled Flashcards core plugin and reviews across all decks.
+
+The library refreshes every 12 seconds while visible. An open session checks the server every five seconds, or every two seconds while busy. Pull to refresh sooner. A stale submission is refused. Recheck drafts if you answered on another device. Avoid editing the same OneDrive-backed files from a second desktop server at the same time.
+
+The mobile view covers text, basic Markdown, plan outlines, native questions, practice and flashcard reviews. Advanced math can appear as LaTeX source. Use the desktop for files, rich artifacts, graphs, plugins with custom UI, and settings. The existing Safari notebook still follows the desktop window.
+
+## Access and builds
+
+The desktop continues to bind to loopback. Tailscale Serve forwards HTTPS on port 8443. The two mobile endpoints check the owner's Tailscale login. A code is held in server memory for five minutes and at most five guesses. Each successful exchange mints a fresh random device token. The desktop stores its hash and the app stores the token in device-only Keychain. Mobile clients receive student-facing content and cannot invoke arbitrary plugin operations. Mobile tutor messages use the same provider account and enabled tools as desktop messages.
+
+For development, open `ios/LearningHarness.xcodeproj` on macOS and set `LEARNING_HOST` to the Windows Tailscale DNS name without protocol or port. The target uses the existing Icon Composer file in `build/icon.icon`. For a Mac build, copy both folders with that relative layout. Use LF endings for shell scripts.
+
+```sh
+LEARNING_HOST=your-pc.your-tailnet.ts.net bash ios/testflight.sh --upload
+```
+
+Omit `--upload` to export locally. The script uses Xcode, Node and existing App Store Connect and distribution signing configuration in `~/.config/learnharness` or `~/.config/ai-life-planner`. It writes archives and exports to `~/Library/Caches/learnharness-ios/releases`. No signing keys are stored in the repository. App Store Connect must have an iOS record for `dev.barbar.learnharness`.
+
+On Windows run `npm run build`, `node scripts/build-server.mjs`, and `node scripts/smoke-server.mjs --electron` before updating the installed Electron server. The desktop server and web assets must come from the same build.

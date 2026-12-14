@@ -1,5 +1,7 @@
 # iPad companion
 
+This page covers the Safari notebook. For the native iPhone and iPad app, see [Mobile lessons and practice](ios.md).
+
 The iPad companion is a notebook on your iPad for the session open on the desktop. You write and sketch with the Apple Pencil (notes, mind maps, diagrams) or photograph paper notes. Every ink page is an endless sheet: it has no edges. **Every answer you send — multiple choice, free-form, dictated, or practice thinking — carries what changed in the notebook since your previous answer.** The teacher reads it as images. Plain chat messages never carry pages.
 
 Free-form questions and practice problems can also be answered on the iPad: **Answer** transcribes your pages with the vision model, you correct the text, and **Send answer** submits it with the changed pages attached. Multiple-choice questions stay on the desktop.
@@ -41,10 +43,10 @@ While switched on, the app re-points the serve entry at its current port on ever
 
 ## Security model
 
-- Requests arriving through Tailscale (a tailnet address, a `*.ts.net` host, or Tailscale identity headers) can reach **only** `/companion`, Next's static assets, and `/api/companion/*` (except `/api/companion/admin/*`). Everything else returns 404. See `proxy.ts` and `src/server/companion/access.ts`.
+- The notebook surface through Tailscale consists of `/companion`, its assets and `/api/companion/*` (except `/api/companion/admin/*`). The separate native app uses `/api/mobile` and `/api/mobile/pair` with independent credentials. See `proxy.ts` and `src/server/companion/access.ts`.
 - Companion API calls need the pairing token (256-bit, stored only as a SHA-256 hash in `data/companion.json`) **and** a `Tailscale-User-Login` equal to the computer owner's login. Devices shared into your tailnet by other people are refused even if they learn the URL.
 - The token travels in the QR link's URL fragment, so it never appears in server logs. The page moves it into local storage and removes it from the address bar.
-- A remote caller can only touch the session the desktop currently shows. Notebook file names are strictly validated, which rules out path traversal.
+- A notebook caller can only touch the session the desktop currently shows. Notebook file names are strictly validated, which rules out path traversal.
 
 ## Development
 

@@ -37,6 +37,7 @@ import {
 	type CompanionServiceDeps,
 } from "../src/server/companion/service.ts";
 import type { CompanionConfig } from "../src/store/companion.ts";
+import { mobileInput, mobileSession } from "../src/server/companion/mobile-session.ts";
 import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
 import { jobStore } from "../src/store/jobs.ts";
@@ -559,6 +560,30 @@ async function turn(chatId: string, input: unknown, engine: PiEngine): Promise<v
 }
 
 describe("answers carry the changed notebook pages", () => {
+	it("resumes a desktop question on the phone and persists the reply back to the same session", async () => {
+		const { engine } = scripted(() => [
+			() => fauxAssistantMessage([fauxToolCall("explain", EXPLAIN_INPUT, { id: "phone" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([fauxText("Exactly.")]),
+		]);
+		const chat = chatStore.createChat("Test: mobile handoff");
+		createdChats.push(chat.id);
+		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveTree(chat.id, { nodes: [{ id: "planet-order", title: "Planet order" }], edges: [], version: 1 });
+		await turn(chat.id, { type: "text", text: "teach me" }, engine);
+		const desktop = chatStore.getChat(chat.id)!;
+		const screen = mobileSession(desktop);
+		const request = { action: "answer", target: screen.question?.id, text: "Near the Sun.", revision: screen.revision };
+		const input = mobileInput(desktop, request);
+		assert.ok(input);
+		await turn(chat.id, input, engine);
+		const updated = chatStore.getChat(chat.id)!;
+		assert.equal(mobileInput(updated, request), undefined);
+		assert.equal(companionStateFor(chat.id).prompt, null);
+		const history = mobileSession(updated).items;
+		assert.ok(history.some(item => item.role === "user" && item.text === request.text));
+		assert.ok(history.some(item => item.role === "assistant" && item.text === "Exactly."));
+	});
+
 	it("a changed page rides the next answer once, as an image the model sees", async () => {
 		const { engine, seen } = scripted((s) => [
 			(ctx) => { s.push(ctx.messages.map((m) => m.content)); return fauxAssistantMessage([fauxToolCall("explain", EXPLAIN_INPUT, { id: "call-1" })], { stopReason: "toolUse" }); },

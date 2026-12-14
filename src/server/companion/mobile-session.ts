@@ -1,0 +1,96 @@
+import type { ChatRecord, PlanBlockData } from "../../core/contracts/chat.ts";
+import type { ChatInput } from "../../core/input-events.ts";
+import { activeProblemOf, activeProblemOccurrenceOf, pendingPluginQuestionOf, pendingQuestionOf } from "../../core/native-messages.ts";
+import { QUESTION_TOOLS, toolQuestionKind } from "../../core/pending.ts";
+import { buildAnswer, questionDataFromCall, toClientQuestion, type QuestionAnswerData, type QuizToolInput } from "../../core/question-core.ts";
+import { projectView } from "../../core/view.ts";
+
+export function revision(chat: ChatRecord) {
+	return [chat.updatedAt, chat.messages.length, chat.messages.at(-1)?.id].join("/");
+}
+
+function pending(chat: ChatRecord) {
+	const call = pendingQuestionOf(chat.messages);
+	if (!call) return;
+	const question = questionDataFromCall(toolQuestionKind(call.tool), call.toolCallId, call.input as QuizToolInput);
+	return { call, question };
+}
+
+/** Emit only student-facing material. Raw tool inputs include unrevealed answers. */
+export function mobileSession(chat: ChatRecord) {
+	const items: { role: string; text: string }[] = [];
+	function add(role: string, text: unknown) {
+		if (typeof text === "string" && text.trim()) items.push({ role, text });
+	}
+	const problem = activeProblemOf(chat.messages);
+	const current = pending(chat);
+	for (const message of projectView(chat.messages)) {
+		if (message.metadata) continue;
+		for (const part of message.parts) {
+			if (part.state === "output-error" || part.pluginQuestion || part.pluginProblem) continue;
+			if (part.type === "text") add(message.role, part.text);
+			if (part.type === "data-plan-block") add("plan", (part.data as PlanBlockData).nodes.map(n => "• " + n.title).join("\n"));
+			if (part.type === "data-practice-thinking") add("user", (part.data as { text?: string }).text);
+			if (part.type === "data-practice-next") add("user", "Next problem");
+			if (part.type === "tool-problem" && part.toolCallId !== problem?.toolCallId) {
+				add("problem", (part.input as { statement?: string })?.statement);
+			}
+			if (part.type === "tool-conclude" && part.state === "output-available") add("solution", part.reveal);
+			if (!QUESTION_TOOLS.some(tool => part.type === "tool-" + tool)) continue;
+			const answer = part.output as QuestionAnswerData | undefined;
+			if (!answer?.questionText) continue;
+			add("question", answer.questionText);
+			add("user", answer.dismissed ? "Skipped" : answer.dontKnow ? "I don’t know" :
+				[...(answer.answers ?? []).map(a => a.label), answer.text, answer.other, answer.thinking].filter(Boolean).join("\n"));
+			if (!answer.dismissed) {
+				if (answer.correct !== undefined) {
+					const labels = answer.options?.filter(o => answer.correctIndices?.includes(o.index)).map(o => o.label);
+					add("feedback", answer.correct ? "Correct" : labels?.length ? "Correct answer: " + labels.join(", ") : "Incorrect");
+				}
+				add("feedback", answer.explanation ?? answer.committed);
+			}
+		}
+	}
+	return {
+		title: chat.title, revision: revision(chat), items,
+		desktopOnly: Boolean(pendingPluginQuestionOf(chat.messages) || problem?.pluginProblem),
+		question: current && toClientQuestion(current.question),
+		problem: problem && !problem.pluginProblem ? { id: problem.toolCallId, statement: (problem.input as { statement: string }).statement } : undefined,
+	};
+}
+
+export type MobileRequest = Record<string, unknown>;
+
+/** Rebuild the answer from the exact saved call. Never accept a client grade or a tool request. */
+export function mobileInput(chat: ChatRecord, body: MobileRequest): ChatInput | undefined {
+	if (body.revision !== revision(chat) || pendingPluginQuestionOf(chat.messages)) return;
+	const text = typeof body.text === "string" ? body.text.trim() : "";
+	if (text.length > 32_000) return;
+	const current = pending(chat);
+	if (current) {
+		const { call, question } = current;
+		if (body.action !== "answer" || body.target !== call.toolCallId) return;
+		const dontKnow = body.dontKnow === true;
+		const values = Array.isArray(body.values) ? body.values : [];
+		if (dontKnow && (values.length || text)) return;
+		if (!dontKnow && question.mode === "text" && (!text || values.length)) return;
+		if (!dontKnow && question.mode !== "text") {
+			if (!values.length || new Set(values).size !== values.length || (question.mode === "single-select" && values.length !== 1)) return;
+			if (!values.every(v => question.options.some(o => o.value === v))) return;
+		}
+		const confidence = typeof body.confidence === "number" && Number.isFinite(body.confidence) ? body.confidence : undefined;
+		const answer = buildAnswer(question, {
+			values, dontKnow, confidence, ...(question.mode === "text" ? { text } : { thinking: text }),
+		}, call.tool);
+		const { messageId, contentIndex, toolCallId, tool } = call;
+		return { type: "answer", toolCallId, answer, occurrence: { messageId, contentIndex, toolCallId, toolName: tool } };
+	}
+	const problem = activeProblemOf(chat.messages);
+	if (problem) {
+		const occurrence = activeProblemOccurrenceOf(chat.messages);
+		if (!occurrence || problem.pluginProblem || body.action !== "thinking" || body.target !== problem.toolCallId || !text) return;
+		return { type: "thinking", problemCallId: problem.toolCallId, text, occurrence };
+	}
+	if (body.action === "next" && chat.kind === "practice" && chat.messages.length) return { type: "next" };
+	if (body.action === "text" && text) return { type: "text", text };
+}

@@ -32,6 +32,19 @@ function seenText(lastSeenAt: string | null): string {
 export function CompanionSection() {
 	const [status, setStatus] = useState<CompanionStatus | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [code, setCode] = useState("");
+	async function mobile(revoke: boolean) {
+		setBusy(true);
+		setError(null);
+		setCode("");
+		try {
+			const res = await fetch("/api/companion/admin/mobile", { method: "POST", body: JSON.stringify({ revoke }) });
+			const result = await res.json();
+			if (!res.ok) setError(result.error);
+			else setCode(result.code ?? "");
+		} catch { setError("Could not change mobile pairing."); }
+		finally { setBusy(false); }
+	}
 	const [error, setError] = useState<string | null>(null);
 
 	const load = useCallback(async () => {
@@ -46,6 +59,7 @@ export function CompanionSection() {
 	}, [load]);
 
 	const act = async (path: "enable" | "disable" | "repair") => {
+		setCode("");
 		setBusy(true);
 		setError(null);
 		try {
@@ -93,7 +107,19 @@ export function CompanionSection() {
 			)}
 
 			{status.enabled && (
-				<SettingsGroup label="Pairing">
+				<SettingsGroup label="iPhone and iPad app">
+					<p className="text-xs text-muted-foreground">
+						Pair the native app to read all sessions, use your tutor and review flashcards.
+						Keep this computer awake and connected to Tailscale.
+					</p>
+					<SettingsRow label={code || "Mobile access"} hint={code ? "Enter once in the app within five minutes." : "One code per device. Notebook pairing stays unchanged."}>
+						<Button size="sm" disabled={busy} onClick={() => void mobile(false)}>Get code</Button>
+						<Button size="sm" variant="outline" disabled={busy} onClick={() => void mobile(true)}>Revoke all</Button>
+					</SettingsRow>
+				</SettingsGroup>
+			)}
+			{status.enabled && (
+				<SettingsGroup label="Notebook pairing">
 					{status.pairing ? (
 						<div className="flex items-start gap-4">
 							<div
