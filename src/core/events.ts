@@ -38,8 +38,9 @@ export interface ServerEvents {
 	"side-chats-changed": { chatId: string };
 	/** An iPad companion notebook page was saved (ink stroke update or photo). */
 	"notebook-changed": { chatId: string };
-	/** Plugin availability/lifecycle changed; refetch installed packages. */
-	"plugins-changed": Record<string, never>;
+	/** Plugin availability/lifecycle changed; refetch installed packages.
+	 * Explicit false fences community execution before any refetch. */
+	"plugins-changed": { communityEnabled?: boolean };
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
 }

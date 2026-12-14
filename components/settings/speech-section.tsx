@@ -136,14 +136,9 @@ export function SpeechSection({
 						value={current.voice}
 						ariaLabel="voice"
 						testid="speech-voice"
+						options={SPEECH_VOICES.map(value => ({ value, label: value }))}
 						onChange={(v) => write({ voice: v as SpeechVoice })}
-					>
-						{SPEECH_VOICES.map((v) => (
-							<option key={v} value={v}>
-								{v}
-							</option>
-						))}
-					</ThinSelect>
+					/>
 				</span>
 			</SettingsRow>
 			<SettingsRow label="Tempo" testid="row-speech-speed" hint="Applies to stored audio too.">

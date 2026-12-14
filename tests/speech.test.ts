@@ -27,6 +27,7 @@ import { extractFormulas, formulaReferences, sreLocale } from "../src/server/spe
 import { SPEECH_SCRIPT_SYSTEM_PROMPT, speechScriptInput } from "../src/server/speech/script.ts";
 import { speechList, speechPiece, speechSpeak } from "../src/server/speech/api.ts";
 import { speechStore } from "../src/store/speech.ts";
+import { settingsStore } from "../src/store/settings.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { tutorTexts } from "../components/chat-speech.tsx";
 
@@ -154,7 +155,8 @@ function post(chatId: string, text: string): Request {
 }
 
 describe("POST /api/speech", () => {
-	it("streams pieces, stores them, and replays from disk without calling the services", async () => {
+	it("streams pieces, stores them, and replays from disk without calling the services", async t => {
+		t.mock.method(settingsStore, "readSettings", () => ({ version: 1, dictation: { language: "de" } }));
 		const chat = chatStore.createChat("Test: speech");
 		createdChats.push(chat.id);
 		const text = "Man legt $0! = 1$ fest.";

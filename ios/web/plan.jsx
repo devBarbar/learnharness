@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { blockLayout, chartMeasure } from "../../components/plan-layout.ts";
 import { PlanDiagram, GLOW_REACH } from "../../components/plan-diagram.tsx";
 import { fitGraphView, fitZoomFor, zoomedGraphView } from "../../components/pan-zoom.ts";
 
@@ -66,6 +67,6 @@ window.render = ({ nodes, edges }, fontSize) => {
 	const current = nodes.find(n => n.status === "current");
 	const statuses = new Map(nodes.map(n => [n.id, n.status]));
 	document.querySelector("header").textContent = current ? "Current · " + current.title : "No current topic yet";
-	root.render(<PlanDiagram nodes={nodes} edges={edges} markerId="live" pad={GLOW_REACH} naturalSize
+	root.render(<PlanDiagram layout={blockLayout(nodes, edges, chartMeasure)} nodes={nodes} edges={edges} markerId="live" pad={GLOW_REACH} naturalSize
 		statusOf={id => statuses.get(id) ?? "upcoming"} glowId={current?.id} />);
 };
