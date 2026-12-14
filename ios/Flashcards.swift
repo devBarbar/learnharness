@@ -16,7 +16,7 @@ struct Flashcards: View {
                 } else if let review {
                     if let card = review.ticket {
                         Text("\(review.remaining) remaining").font(.subheadline.bold()).foregroundStyle(.teal)
-                        Prose(card.question).font(.title2.weight(.medium))
+                        Prose(card.question, role: "card")
                         Divider()
                         if let reveal {
                             Prose(reveal.answer)

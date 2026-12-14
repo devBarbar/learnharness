@@ -1,0 +1,31 @@
+:root { color-scheme: light dark; font-family: -apple-system, sans-serif; line-height: 1.48; -webkit-text-size-adjust: none; overflow-wrap: anywhere; --accent: #007885; }
+@media (prefers-color-scheme: dark) { :root { --accent: #68d5e5; } }
+body { margin: 0; color: CanvasText; background: transparent; }
+main { display: flex; flex-direction: column; gap: 18px; }
+section { min-width: 0; }
+.user { align-self: flex-end; max-width: calc(100% - 60px); background: rgba(35,172,184,.14); padding: 14px; border-radius: 18px; }
+header { color: var(--accent); font-size: .79em; font-weight: 600; text-transform: capitalize; margin-bottom: 5px; }
+.prompt { font-weight: 600; }
+.detail { opacity: .8; font-size: .93em; }
+.card { font-weight: 500; font-size: 1.23em; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.24; margin: 1.25em 0 .6em; font-size: 1.1em; }
+h1 { font-size: 1.42em; }
+h2 { font-size: 1.23em; }
+p, ul, ol, aside, blockquote, pre, .scroll { margin: .9em 0; }
+ul, ol { padding-left: 1.4em; }
+li + li { margin-top: .33em; }
+aside { padding: .8em .9em; border: 1px solid; }
+blockquote { border-left: 3px solid GrayText; padding-left: .85em; }
+:is(div,aside,blockquote,li) > :first-child { margin-top: 0; }
+:is(div,aside,blockquote,li) > :last-child { margin-bottom: 0; }
+.scroll, pre, .formula { max-width: 100%; overflow-x: auto; }
+.formula { display: inline-block; vertical-align: middle; line-height: 1.35; }
+.katex { font-size: 1.08em; }
+.katex-display { margin: .2em 0; min-width: max-content; }
+code { font: .9em ui-monospace, monospace; background: rgba(128,128,128,.15); border-radius: 4px; padding: .06em .2em; }
+pre { padding: .75em; border-radius: 8px; background: rgba(128,128,128,.12); }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; font-size: .94em; overflow-wrap: normal; }
+td, th { text-align: left; vertical-align: top; border: 1px solid rgba(128,128,128,.56); padding: .38em .48em; }
+td code, th code { white-space: nowrap; }
+th { background: rgba(128,128,128,.1); }

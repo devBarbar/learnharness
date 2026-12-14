@@ -1,0 +1,137 @@
+import SwiftUI
+import WebKit
+
+struct ContentHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
+}
+
+struct Prose: View {
+    let entries: [Session.Entry]
+    @State private var height: CGFloat = 1
+    @State private var failed = false
+
+    init(_ text: String, role: String = "assistant") {
+        entries = [.init(role: role, text: text)]
+    }
+    init(entries: [Session.Entry]) { self.entries = entries }
+
+    var body: some View {
+        if failed {
+            Text(entries.map(\.text).joined(separator: "\n\n")).textSelection(.enabled)
+        } else {
+            LessonContent(document: .prose(entries), onHeight: { height = $0 }, onError: { failed = true })
+                .frame(maxWidth: .infinity).frame(height: height)
+                .preference(key: ContentHeight.self, value: height)
+        }
+    }
+}
+
+// One local document for the transcript. SwiftUI owns scrolling, the composer and grading controls.
+struct LessonContent: UIViewRepresentable {
+    enum Document: Equatable {
+        case prose([Session.Entry])
+        case plan(Session.Plan)
+
+        var page: String {
+            switch self {
+            case .prose: return "prose"
+            case .plan: return "plan"
+            }
+        }
+
+        func payload() throws -> Any {
+            let data: Data
+            switch self {
+            case .prose(let entries): data = try JSONEncoder().encode(entries)
+            case .plan(let plan): data = try JSONEncoder().encode(plan)
+            }
+            return try JSONSerialization.jsonObject(with: data)
+        }
+    }
+
+    let document: Document
+    var onHeight: (CGFloat) -> Void = { _ in }
+    var onError: () -> Void = {}
+    @ScaledMetric private var size: CGFloat = 17
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(context.coordinator, name: "height")
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.isScrollEnabled = false
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.navigationDelegate = context.coordinator
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        context.coordinator.load(view)
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        let coordinator = context.coordinator
+        let changed = coordinator.parent.document != document || coordinator.parent.size != size
+        coordinator.parent = self
+        if changed { coordinator.render(view) }
+    }
+
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "height")
+        view.navigationDelegate = nil
+        view.stopLoading()
+    }
+
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var parent: LessonContent
+        private var ready = false
+        init(_ parent: LessonContent) { self.parent = parent }
+
+        func load(_ view: WKWebView) {
+            ready = false
+            guard let url = Bundle.main.url(forResource: parent.document.page, withExtension: "html", subdirectory: "Renderer") else {
+                DispatchQueue.main.async { self.parent.onError() }
+                return
+            }
+            view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        }
+
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            ready = true
+            render(view)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ view: WKWebView) { load(view) }
+
+        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            parent.onError()
+        }
+
+        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            parent.onError()
+        }
+
+        func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(action.request.url?.isFileURL == true && action.navigationType == .other ? .allow : .cancel)
+        }
+
+        func render(_ view: WKWebView) {
+            guard ready else { return }
+            do {
+                let arguments: [String: Any] = ["content": try parent.document.payload(), "size": Double(parent.size)]
+                view.callAsyncJavaScript("window.render(content, size)", arguments: arguments, in: nil, in: .page) { [weak self] result in
+                    if case .failure = result { self?.parent.onError() }
+                }
+            } catch { parent.onError() }
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let height = message.body as? Double, height.isFinite else { return }
+            parent.onHeight(max(1, CGFloat(height)))
+        }
+    }
+}

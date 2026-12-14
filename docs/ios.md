@@ -15,13 +15,17 @@ Open a saved lesson or use + to create a lesson or practice session. For new ses
 
 The library refreshes every 12 seconds while visible. An open session checks the server every five seconds, or every two seconds while busy. Pull to refresh sooner. A stale submission is refused. Recheck drafts if you answered on another device. Avoid editing the same OneDrive-backed files from a second desktop server at the same time.
 
-The mobile view covers text, basic Markdown, plan outlines, native questions, practice and flashcard reviews. Advanced math can appear as LaTeX source. Use the desktop for files, rich artifacts, graphs, plugins with custom UI, and settings. The existing Safari notebook still follows the desktop window.
+Tap **Plan** in a session with a plan to see the same live topic map as on the desktop. The yellow highlight marks the current topic. Drag to move around after zooming in, pinch or use the zoom buttons, and tap **Fit** to see the whole map again. The outline in the conversation records the plan as first presented.
+
+Lessons, questions, practice and flashcards use bundled Markdown and KaTeX for tables, callouts and math. The app does not load embedded remote media. Use the desktop for files, rich artifacts, the broader knowledge graph, plugins with custom UI and settings. The existing Safari notebook still follows the desktop window.
 
 ## Access and builds
 
 The desktop continues to bind to loopback. Tailscale Serve forwards HTTPS on port 8443. The two mobile endpoints check the owner's Tailscale login. A code is held in server memory for five minutes and at most five guesses. Each successful exchange mints a fresh random device token. The desktop stores its hash and the app stores the token in device-only Keychain. Mobile clients receive student-facing content and cannot invoke arbitrary plugin operations. Mobile tutor messages use the same provider account and enabled tools as desktop messages.
 
-For development, open `ios/LearningHarness.xcodeproj` on macOS and set `LEARNING_HOST` to the Windows Tailscale DNS name without protocol or port. The target uses the existing Icon Composer file in `build/icon.icon`. For a Mac build, copy both folders with that relative layout. Use LF endings for shell scripts.
+Run `node scripts/build-ios-renderer.mjs` from the repository with npm dependencies installed before opening Xcode or copying the project to the Mac. It builds the local web assets in `ios/Renderer`. The TestFlight script runs this step automatically in a full checkout.
+
+For development, open `ios/LearningHarness.xcodeproj` on macOS and set `LEARNING_HOST` to the Windows Tailscale DNS name without protocol or port. The target uses the existing Icon Composer file in `build/icon.icon`. For a Mac build, copy both folders including the generated renderer with that relative layout. Use LF endings for shell scripts.
 
 ```sh
 LEARNING_HOST=your-pc.your-tailnet.ts.net bash ios/testflight.sh --upload

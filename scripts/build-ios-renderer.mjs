@@ -1,0 +1,28 @@
+import { build } from "esbuild";
+import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+process.chdir(fileURLToPath(new URL("../", import.meta.url)));
+const outdir = "ios/Renderer";
+await mkdir(outdir + "/fonts", { recursive: true });
+await build({
+	entryPoints: ["ios/web/prose.mjs", "ios/web/plan.jsx"], outdir, bundle: true,
+	target: "safari17", minify: true, jsx: "automatic", legalComments: "linked",
+});
+const katex = "node_modules/katex/";
+await copyFile(katex + "LICENSE", outdir + "/KaTeX-LICENSE.txt");
+await copyFile(katex + "dist/katex.min.css", outdir + "/katex.min.css");
+for (const font of await readdir(katex + "dist/fonts")) {
+	if (font.endsWith(".woff2")) await copyFile(katex + "dist/fonts/" + font, outdir + "/fonts/" + font);
+}
+for (const page of ["prose", "plan"]) {
+	await copyFile("ios/web/" + page + ".css", outdir + "/" + page + ".css");
+	await writeFile(outdir + "/" + page + ".html", `<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'">
+${page === "prose" ? '<link rel="stylesheet" href="katex.min.css">' : ""}
+<link rel="stylesheet" href="${page}.css">
+<main></main>
+<script src="${page}.js"></script>`);
+}

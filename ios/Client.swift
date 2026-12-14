@@ -16,7 +16,13 @@ struct Failure: Decodable, LocalizedError {
 }
 
 struct Session: Decodable {
-    struct Entry: Decodable { let role, text: String }
+    struct Entry: Codable, Equatable { let role, text: String }
+    struct Plan: Codable, Equatable {
+        struct Node: Codable, Equatable { let id, title, status: String }
+        struct Edge: Codable, Equatable { let from, to: String }
+        let nodes: [Node]
+        let edges: [Edge]
+    }
     struct Problem: Decodable { let id, statement: String }
     struct Question: Decodable {
         struct Option: Decodable { let value, label: String; let description: String? }
@@ -26,6 +32,7 @@ struct Session: Decodable {
     }
     let title, revision: String
     let items: [Entry]
+    let plan: Plan?
     let question: Question?
     let problem: Problem?
     let busy, desktopOnly, failed: Bool

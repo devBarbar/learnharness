@@ -1,4 +1,5 @@
 import type { ChatRecord, PlanBlockData } from "../../core/contracts/chat.ts";
+import { derivedNodeStatus, derivePlanStatuses, latestTree } from "../../core/contracts/plan.ts";
 import type { ChatInput } from "../../core/input-events.ts";
 import { activeProblemOf, activeProblemOccurrenceOf, pendingPluginQuestionOf, pendingQuestionOf } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "../../core/pending.ts";
@@ -6,7 +7,18 @@ import { buildAnswer, questionDataFromCall, toClientQuestion, type QuestionAnswe
 import { projectView } from "../../core/view.ts";
 
 export function revision(chat: ChatRecord) {
-	return [chat.updatedAt, chat.messages.length, chat.messages.at(-1)?.id].join("/");
+	return [chat.updatedAt, chat.messages.length, chat.messages.at(-1)?.id, chat.tree?.version ?? 0].join("/");
+}
+
+// Use the same projected calls as the desktop popup, never the frozen in-chat outline.
+function livePlan(messages: ReturnType<typeof projectView>) {
+	const tree = latestTree(messages);
+	if (!tree?.nodes.length) return;
+	const statuses = derivePlanStatuses(tree, messages);
+	return {
+		nodes: tree.nodes.map(({ id, title }) => ({ id, title, status: derivedNodeStatus(statuses, id) })),
+		edges: tree.edges.map(({ from, to }) => ({ from, to })),
+	};
 }
 
 function pending(chat: ChatRecord) {
@@ -24,7 +36,8 @@ export function mobileSession(chat: ChatRecord) {
 	}
 	const problem = activeProblemOf(chat.messages);
 	const current = pending(chat);
-	for (const message of projectView(chat.messages)) {
+	const messages = projectView(chat.messages);
+	for (const message of messages) {
 		if (message.metadata) continue;
 		for (const part of message.parts) {
 			if (part.state === "output-error" || part.pluginQuestion || part.pluginProblem) continue;
@@ -52,7 +65,7 @@ export function mobileSession(chat: ChatRecord) {
 		}
 	}
 	return {
-		title: chat.title, revision: revision(chat), items,
+		title: chat.title, revision: revision(chat), items, plan: livePlan(messages),
 		desktopOnly: Boolean(pendingPluginQuestionOf(chat.messages) || problem?.pluginProblem),
 		question: current && toClientQuestion(current.question),
 		problem: problem && !problem.pluginProblem ? { id: problem.toolCallId, statement: (problem.input as { statement: string }).statement } : undefined,

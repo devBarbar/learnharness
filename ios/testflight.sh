@@ -2,6 +2,12 @@
 set -euo pipefail
 export PATH="/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")"
+if [[ -f ../scripts/build-ios-renderer.mjs ]]; then
+  node ../scripts/build-ios-renderer.mjs
+fi
+for asset in prose.html prose.js plan.html plan.js katex.min.css; do
+  [[ -s "Renderer/$asset" ]] || { echo "Run node scripts/build-ios-renderer.mjs before copying ios to the Mac."; exit 1; }
+done
 : "${LEARNING_HOST:?Set LEARNING_HOST to the desktop Tailscale DNS name}"
 [[ "$LEARNING_HOST" =~ ^[a-z0-9.-]+\.ts\.net$ ]] || exit 2
 CACHE="$HOME/Library/Caches/learnharness-ios"

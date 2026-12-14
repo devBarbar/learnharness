@@ -188,36 +188,3 @@ struct Home: View {
         } catch { createError = error.localizedDescription }
     }
 }
-
-struct Prose: View {
-    let value: String
-    init(_ value: String) { self.value = value }
-    var body: some View {
-        Text(Self.render(value)).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-    }
-
-    static func render(_ value: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var result = AttributedString()
-        var code = false
-        for line in value.components(separatedBy: "\n") {
-            if line.hasPrefix("~~~") || line.hasPrefix("```") { code.toggle(); continue }
-            if !result.characters.isEmpty { result += AttributedString("\n") }
-            if code {
-                var span = AttributedString(line)
-                span.font = .system(.callout, design: .monospaced)
-                result += span
-                continue
-            }
-            let heading = line.prefix { $0 == "#" }
-            let title = !heading.isEmpty && line.dropFirst(heading.count).hasPrefix(" ")
-            var content = title ? String(line.dropFirst(heading.count + 1)) : line
-            if content.hasPrefix("> ") { content = String(content.dropFirst(2)) }
-            if content.hasPrefix("- ") { content = "• " + content.dropFirst(2) }
-            var span = (try? AttributedString(markdown: content, options: options)) ?? AttributedString(content)
-            if title { span.font = .title3.bold() }
-            result += span
-        }
-        return result
-    }
-}

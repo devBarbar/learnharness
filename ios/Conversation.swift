@@ -5,6 +5,8 @@ struct Conversation: View {
     let id: String
     let practice: Bool
     @Environment(\.scenePhase) private var phase
+    @State private var showingPlan = false
+    @State private var planFailed = false
     @State private var session: Session?
     @State private var text = ""
     @State private var choices: Set<String> = []
@@ -18,25 +20,14 @@ struct Conversation: View {
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 18) {
                     if let s = session {
                         if s.items.isEmpty && !s.busy && s.question == nil && s.problem == nil {
                             ContentUnavailableView(practice ? "What would you like to practice?" : "What would you like to learn?",
                                                    systemImage: practice ? "pencil" : "book")
                         }
-                        ForEach(s.items.indices, id: \.self) { i in
-                            let item = s.items[i]
-                            if item.role == "user" {
-                                Prose(item.text).padding(14).background(.teal.opacity(0.13), in: RoundedRectangle(cornerRadius: 18))
-                                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 32)
-                            } else {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    if item.role != "assistant" {
-                                        Text(item.role.capitalized).font(.caption.bold()).foregroundStyle(.teal)
-                                    }
-                                    Prose(item.text)
-                                }
-                            }
+                        if !s.items.isEmpty {
+                            Prose(entries: s.items)
                         }
                         if s.failed { Text("The tutor stopped early. Check the desktop for details.").foregroundStyle(.orange) }
                         if s.busy { ProgressView("Tutor is working…") }
@@ -59,6 +50,9 @@ struct Conversation: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onPreferenceChange(ContentHeight.self) { _ in
+                DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
+            }
             .onChange(of: session?.revision) { _, _ in
                 DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
             }
@@ -78,18 +72,48 @@ struct Conversation: View {
             }
         }
         .navigationTitle(session?.title ?? "Session").navigationBarTitleDisplayMode(.inline)
-        .task(id: phase) {
-            while phase == .active && !Task.isCancelled {
-                if !sending { await refresh() }
-                try? await Task.sleep(for: .seconds(session?.busy == true ? 2 : 5))
+        .toolbar {
+            if session?.plan != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Plan") { typing = false; planFailed = false; showingPlan = true }
+                }
             }
+        }
+        .fullScreenCover(isPresented: $showingPlan) {
+            NavigationStack {
+                Group {
+                    if planFailed {
+                        ContentUnavailableView("Couldn’t display the plan", systemImage: "exclamationmark.triangle")
+                    } else if let plan = session?.plan {
+                        LessonContent(document: .plan(plan), onError: { planFailed = true })
+                    } else {
+                        ContentUnavailableView("No plan yet", systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                }
+                .navigationTitle("The plan").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { showingPlan = false } }
+                .safeAreaInset(edge: .bottom) {
+                    if offline != nil { Text("Offline · Showing saved progress").font(.caption) }
+                }
+            }.task(id: phase) { await pollSession(inPlan: true) }
+        }
+        .task(id: phase) {
+            await pollSession(inPlan: false)
+        }
+    }
+
+    // A full-screen presentation can suspend the underlying conversation's task.
+    private func pollSession(inPlan: Bool) async {
+        while phase == .active && !Task.isCancelled {
+            if showingPlan == inPlan && !sending { await refresh() }
+            try? await Task.sleep(for: .seconds(session?.busy == true ? 2 : 5))
         }
     }
 
     private func prompt(_ q: Session.Question) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if let context = q.context { Prose(context) }
-            Prose(q.question).font(.headline)
+            Prose(q.question, role: "prompt")
             let multi = q.mode == "multi-select"
             if multi { Text("Select all that apply").font(.caption).foregroundStyle(.secondary) }
             ForEach(q.options, id: \.value) { option in
@@ -99,14 +123,13 @@ struct Conversation: View {
                     else if multi { choices.insert(option.value) }
                     else { choices = [option.value] }
                 } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    HStack(alignment: .top, spacing: 12) {
                         Image(systemName: selected ? "checkmark.circle.fill" : multi ? "square" : "circle")
                             .foregroundStyle(.teal)
-                        VStack(alignment: .leading) {
-                            Text(Prose.render(option.label))
-                            if let info = option.description { Text(info).font(.callout).foregroundStyle(.secondary) }
-                        }
-                        Spacer(minLength: 0)
+                        Prose(entries: [Session.Entry(role: "assistant", text: option.label)] +
+                              (option.description.map { [Session.Entry(role: "detail", text: $0)] } ?? []))
+                            .allowsHitTesting(false)
+                            .accessibilityLabel([option.label, option.description].compactMap { $0 }.joined(separator: " "))
                     }.padding().background(selected ? Color.teal.opacity(0.15) : Color.secondary.opacity(0.08),
                                            in: RoundedRectangle(cornerRadius: 14))
                 }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])

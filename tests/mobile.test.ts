@@ -42,6 +42,31 @@ function lesson(tool: string, args: Parameters<typeof fauxToolCall>[1]) {
 	] } as ChatRecord;
 }
 
+test("the live mobile plan uses desktop check positions and exposes only labels and connections", () => {
+	const chat = lesson("plan_init", {});
+	assert.equal(mobileSession(chat).plan, undefined);
+	const tree = {
+		version: 1,
+		nodes: ["a", "b", "c"].map(id => ({ id, title: id.toUpperCase(), summary: "private" })),
+		edges: [{ from: "a", to: "b" }, { from: "a", to: "c" }],
+	};
+	chat.tree = tree;
+	chat.messages.push({ id: "result", role: "toolResult", toolCallId: "one", toolName: "plan_init",
+		isError: false, timestamp: 1, content: [], details: { ok: true, tree } });
+	assert.deepEqual(mobileSession(chat).plan?.nodes.map(n => n.status), ["upcoming", "upcoming", "upcoming"]);
+	for (const nodeId of ["a", "b"]) {
+		const call = fauxToolCall("quiz", { nodeId, question: "Test", correctAnswer: "hidden" }, { id: nodeId });
+		chat.messages.push({ ...fauxAssistantMessage([call], { stopReason: "toolUse" }), id: "msg-" + nodeId });
+	}
+	const plan = mobileSession(chat).plan;
+	assert.deepEqual(plan?.nodes.map(n => n.status), ["visited", "current", "upcoming"]);
+	assert.deepEqual(plan?.edges, tree.edges);
+	assert.doesNotMatch(JSON.stringify(plan), /private|hidden/);
+	const before = revision(chat);
+	chat.tree.version++;
+	assert.notEqual(revision(chat), before);
+});
+
 test("a mobile quiz is graded on the host and hidden feedback appears only after answering", () => {
 	const chat = lesson("probe", { question: "2+2?", options: [{ label: "3" }, { label: "4" }], correctAnswer: "4", explanation: "hidden feedback" });
 	const s = mobileSession(chat);
