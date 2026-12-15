@@ -4,6 +4,12 @@ import Security
 struct Lesson: Decodable, Identifiable {
     let id, title, kind, updatedAt: String
     let busy, pending: Bool
+    let folderId: String?
+}
+
+struct SessionFolder: Decodable, Identifiable {
+    let id, name, path, accent: String
+    let parentId: String?
 }
 
 struct ReasoningQueue: Decodable {
@@ -15,6 +21,7 @@ struct ReasoningQueue: Decodable {
 }
 struct Library: Decodable {
     let lessons: [Lesson]
+    let folders: [SessionFolder]?
     let reasoning: ReasoningQueue?
 }
 struct Created: Decodable { let id: String }
@@ -44,6 +51,8 @@ struct Session: Decodable {
         let options: [Option]
     }
     let title, revision: String
+    let metadata: String?
+    let folder: SessionFolder?
     let items: [Entry]
     let plan: Plan?
     let question: Question?
@@ -196,6 +205,7 @@ struct Client {
         var query = ["id": id]
         if let previous {
             query["revision"] = previous.revision
+            query["metadata"] = previous.metadata
             query["busy"] = String(previous.busy)
             query["failed"] = String(previous.failed)
         }

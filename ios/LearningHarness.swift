@@ -66,6 +66,10 @@ struct Home: View {
     let disconnect: () throws -> Void
     @Environment(\.scenePhase) private var phase
     @State private var lessons: [Lesson]?
+    @State private var folders: [SessionFolder]?
+    @State private var collapsed: Set<String> = []
+    @State private var editing: SessionEdit?
+    @State private var editVersion = 0
     @State private var path: [String] = []
     @State private var error: String?
     @State private var search = ""
@@ -108,8 +112,8 @@ struct Home: View {
                         Section("Recent sessions") {
                             ForEach(Array((lessons ?? []).prefix(12))) { item in
                                 Button { preferredColumn = .detail; path = [item.id] } label: {
-                                    LessonRow(item: item)
-                                }.buttonStyle(.plain)
+                                    LessonRow(item: item, folder: folder(for: item))
+                                }.buttonStyle(.plain).contextMenu { actions(item) }
                             }
                         }
                     }.navigationTitle("LearnHarness")
@@ -142,6 +146,12 @@ struct Home: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(12))
                 if !Task.isCancelled { await load(); await loadStudy() }
+            }
+        }
+        .sheet(item: $editing) { edit in
+            SessionEditor(client: client, edit: edit) {
+                editVersion += 1
+                await load()
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -230,7 +240,10 @@ struct Home: View {
             .navigationDestination(for: String.self) { id in
                 if id == "review" { Flashcards(client: client) }
                 else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5))) }
-                else { Conversation(client: client, id: id, practice: lessons?.first { $0.id == id }?.kind == "practice").id(id) }
+                else {
+                    Conversation(client: client, id: id, practice: lessons?.first { $0.id == id }?.kind == "practice",
+                                 canMove: folders != nil, editVersion: editVersion, edit: { editing = $0 }, reload: load).id(id)
+                }
             }
         }
     }
@@ -284,7 +297,8 @@ struct Home: View {
                 if let lessons, !lessons.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(lessons.prefix(4))) { item in
-                            NavigationLink(value: item.id) { LessonRow(item: item).padding(.vertical, 9) }.buttonStyle(.plain)
+                            NavigationLink(value: item.id) { LessonRow(item: item, folder: folder(for: item)).padding(.vertical, 9) }
+                                .buttonStyle(.plain).contextMenu { actions(item) }
                             if item.id != lessons.prefix(4).last?.id { Divider() }
                         }
                     }.padding(.horizontal, 16).background(.background, in: RoundedRectangle(cornerRadius: 20))
@@ -293,15 +307,70 @@ struct Home: View {
         }.background(Color(uiColor: .systemGroupedBackground)).refreshable { await load(); await loadStudy() }
     }
 
+    private func folder(for item: Lesson) -> SessionFolder? {
+        folders?.first { $0.id == item.folderId }
+    }
+
+    private func actions(_ item: Lesson) -> some View {
+        SessionActions(id: item.id, title: item.title, folderId: item.folderId, canMove: folders != nil) { editing = $0 }
+    }
+
+    private func lessonLink(_ item: Lesson, depth: Int, showPath: Bool = false) -> some View {
+        NavigationLink(value: item.id) {
+            LessonRow(item: item, folder: showPath ? folder(for: item) : nil)
+                .padding(.leading, CGFloat(min(depth, 4)) * 14)
+        }.contextMenu { actions(item) }.swipeActions(allowsFullSwipe: false) { actions(item) }
+    }
+
+    private func folderRow(_ folder: SessionFolder, depth: Int, count: Int) -> some View {
+        let closed = collapsed.contains(folder.id)
+        return HStack(spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    if closed { collapsed.remove(folder.id) } else { collapsed.insert(folder.id) }
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "chevron.right").font(.caption.bold()).rotationEffect(.degrees(closed ? 0 : 90))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "folder.fill").foregroundStyle(folder.tint)
+                    Text(folder.name).font(.headline).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Text(String(count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(closed ? "Collapsed" : "Expanded")
+            Menu {
+                Button { editing = .renameFolder(folder) } label: { Label("Rename folder", systemImage: "pencil") }
+                Button { editing = .create(folder) } label: { Label("New subfolder", systemImage: "folder.badge.plus") }
+            } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .buttonStyle(.borderless).accessibilityLabel("Options for " + folder.name)
+        }.padding(.leading, CGFloat(min(depth, 4)) * 14)
+    }
+
     private var library: some View {
         List {
             if let error { Text(error).foregroundStyle(.red) }
             if let lessons {
-                let visible = lessons.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
-                if visible.isEmpty { Text(search.isEmpty ? "Use + to start a lesson." : "No matching lessons.") }
-                ForEach(visible) { item in NavigationLink(value: item.id) { LessonRow(item: item) } }
+                if search.isEmpty {
+                    if folders != nil {
+                        Button { editing = .create(nil) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+                    } else { Text("Folders unavailable. Check the Windows app.").foregroundStyle(.secondary) }
+                    if lessons.isEmpty { Text("Use + to start a lesson.") }
+                    ForEach(LibraryRow.rows(lessons, folders ?? [], collapsed: collapsed)) { row in
+                        switch row {
+                        case .folder(let folder, let depth, let count): folderRow(folder, depth: depth, count: count)
+                        case .lesson(let item, let depth): lessonLink(item, depth: depth)
+                        case .unfiled: Label("Unfiled", systemImage: "tray").font(.headline).foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    let visible = lessons.filter { $0.title.localizedCaseInsensitiveContains(search)
+                        || folder(for: $0)?.path.localizedCaseInsensitiveContains(search) == true }
+                    if visible.isEmpty { Text("No matching sessions.") }
+                    ForEach(visible) { item in lessonLink(item, depth: 0, showPath: true) }
+                }
             } else if error == nil { ProgressView() }
-        }.searchable(text: $search, prompt: "Search sessions").refreshable { await load() }
+        }.searchable(text: $search, prompt: "Search sessions or folders").refreshable { await load() }
     }
 
     private func loadStudy() async {
@@ -324,6 +393,7 @@ struct Home: View {
             try Task.checkCancellation()
             guard sequence == libraryRequest else { return }
             lessons = result.lessons
+            folders = result.folders
             if reasoning?.token != result.reasoning?.token { reviewError = nil }
             reasoning = result.reasoning
             error = nil

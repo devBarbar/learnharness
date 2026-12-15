@@ -4,6 +4,10 @@ struct Conversation: View {
     let client: Client
     let id: String
     let practice: Bool
+    let canMove: Bool
+    let editVersion: Int
+    let edit: (SessionEdit) -> Void
+    let reload: () async -> Void
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @State private var showingPlan = false
@@ -104,6 +108,7 @@ struct Conversation: View {
             }
         }
         .navigationTitle(session?.title ?? "Session").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: editVersion) { _, _ in Task { if !sending { await refresh() } } }
         .fullScreenCover(isPresented: $writing, onDismiss: { Task { await refresh() } }) {
             Notebook(client: client, id: id, prompt: session?.question?.question ?? session?.problem?.statement) { draft, count in
                 changedPages = count
@@ -111,6 +116,24 @@ struct Conversation: View {
             }
         }
         .toolbar {
+            if let session {
+                ToolbarItem(placement: .principal) {
+                    Menu {
+                        SessionActions(id: id, title: session.title, folderId: session.folder?.id, canMove: canMove) {
+                            typing = false
+                            edit($0)
+                        }
+                    } label: {
+                        VStack(spacing: 1) {
+                            HStack(spacing: 4) {
+                                Text(session.title).font(.headline).lineLimit(1)
+                                Image(systemName: "chevron.down").font(.caption2.bold())
+                            }
+                            if let folder = session.folder { FolderLabel(folder: folder) }
+                        }.frame(minHeight: 44)
+                    }.disabled(offline != nil).accessibilityHint("Rename or move this session")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { typing = false; writing = true } label: { Label("Write", systemImage: "pencil.tip") }
                     .disabled(composing || sending || session == nil || offline != nil)
@@ -223,8 +246,10 @@ struct Conversation: View {
             if session == nil, next.items.isEmpty, next.question == nil, next.problem == nil, !next.busy, text.isEmpty, let starter = next.starter {
                 text = starter
             }
+            let changed = session != nil && next.metadata != session?.metadata
             session = next
             offline = nil
+            if changed { await reload() }
         } catch is Client.Unchanged {
             if sequence == request { offline = nil }
         } catch { if sequence == request && !Task.isCancelled { offline = error.localizedDescription } }

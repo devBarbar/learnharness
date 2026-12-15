@@ -2,9 +2,15 @@
 
 import { useCallback, useEffect, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { ChevronRightIcon, FolderIcon, FolderOpenIcon } from "lucide-react";
-import { canMoveFolder, type OrganizationAction, type SourceFolder, type SourceOrganization } from "@/src/core";
+import { canMoveFolder, folderAccent, type OrganizationAction, type SourceFolder, type SourceOrganization } from "@/src/core";
 import { EditableSourceName, SOURCE_DRAG_TYPE, SourceDragRow } from "@/components/source-folder-tree";
 import { cn } from "@/lib/utils";
+
+export const folderTint = {
+	teal: "text-teal-600 dark:text-teal-400", indigo: "text-indigo-600 dark:text-indigo-400",
+	orange: "text-orange-600 dark:text-orange-400", pink: "text-pink-600 dark:text-pink-400",
+	blue: "text-blue-600 dark:text-blue-400", purple: "text-purple-600 dark:text-purple-400",
+};
 
 /**
  * Session-sidebar folders (approved plan): the shared source organization
@@ -119,7 +125,7 @@ export function SidebarFolderRow({ folder, depth, open, dropActive, renaming, on
 			{renaming ? (
 				<div className={cn("flex w-full items-center gap-1 pr-3", compact ? SIDEBAR_COMPACT_ROW : "py-1.5")} style={{ paddingLeft: sidebarFolderBox(depth).paddingLeft }}>
 					<ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground/70", open && "rotate-90")} />
-					<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+					<Icon aria-hidden="true" className={cn("size-3.5 shrink-0", folderTint[folderAccent(folder.id)])} />
 					<EditableSourceName name={folder.name} initiallyEditing inputClassName={sidebarNameFont(compact)} onCancel={onRenameDone}
 						onSave={async (name) => { if (name !== folder.name) await onRename(name); onRenameDone(); }} />
 				</div>
@@ -130,7 +136,7 @@ export function SidebarFolderRow({ folder, depth, open, dropActive, renaming, on
 					className={cn("flex w-full items-center gap-1 pr-3 text-left hover:bg-accent", compact ? SIDEBAR_COMPACT_ROW : "py-1.5")}
 					style={{ paddingLeft: sidebarFolderBox(depth).paddingLeft }}>
 					<ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground/70", open && "rotate-90")} />
-					<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+					<Icon aria-hidden="true" className={cn("size-3.5 shrink-0", folderTint[folderAccent(folder.id)])} />
 					<span className={cn("min-w-0 flex-1 truncate", sidebarNameFont(compact))}>{folder.name}</span>
 				</button>
 			)}

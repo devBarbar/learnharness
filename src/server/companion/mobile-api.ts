@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { todayHistory, studySelection } from "../study.ts";
 import { getPluginHost } from "../plugins.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
@@ -15,6 +16,9 @@ import { dismissAppends } from "../../core/input-events.ts";
 import { emit } from "../../core/events.ts";
 import { compactionInFlight } from "../compaction.ts";
 import { projectNativePoseMessages } from "../antigravity-pose.ts";
+import { buildSessionTree, flattenSessionTree, folderLabels } from "../../core/session-folders.ts";
+import { placementOf, type SourceOrganization } from "../../core/source-organization.ts";
+import { sourceDirectory, SourceOrganizationInputError } from "../source-organization.ts";
 
 function lesson(id: unknown) {
 	return typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? stores.chatStore.getChat(id) : null;
@@ -30,19 +34,38 @@ export async function mobileGet(req: Request) {
 		try { library = reasoningLibrary(); }
 		catch (error) { console.error("Spaced reasoning unavailable", error); }
 		const chats = library?.chats ?? stores.chatStore.listChats();
-		return mobileJson({ reasoning: library?.status, lessons: chats.map(({ id, title, kind, updatedAt, pendingQuestion, pendingProblem }) =>
-			({ id, title, kind, updatedAt, pending: pendingQuestion || pendingProblem, busy: isTurnRunning(id) })) });
+		let organization: SourceOrganization | undefined;
+		try { organization = stores.sourceOrganizationStore.read(); }
+		catch { console.error("Session folders unavailable"); }
+		// Share the sidebar's ordering, including empty folders. Never send
+		// source entries, import paths or non-session placements to the device.
+		const labels = new Map(organization && folderLabels(organization).map(f => [f.id, f]));
+		const folders = organization && flattenSessionTree(buildSessionTree(chats, organization, { query: "" }), () => true)
+			.flatMap(row => row.type === "folder" ? [labels.get(row.folder.id)!] : []);
+		return mobileJson({ reasoning: library?.status, folders, lessons: chats.map(({ id, title, kind, updatedAt, pendingQuestion, pendingProblem }) =>
+			({ id, title, kind, updatedAt, pending: pendingQuestion || pendingProblem, busy: isTurnRunning(id),
+				folderId: organization && placementOf(organization, id)?.folderId })) });
 	}
 	const chat = lesson(params.get("id"));
 	if (!chat) return mobileError("Lesson not found.", 404);
 	const busy = isTurnRunning(chat.id);
 	const failed = Boolean(turnFailure(chat.id));
-	if (params.get("revision") === revision(chat) && params.get("busy") === String(busy) && params.get("failed") === String(failed)) {
+	// Title and location changes must refresh chrome without invalidating a
+	// quiz submission, clearing drafts or changing the activity timestamp.
+	let folder;
+	try {
+		const state = stores.sourceOrganizationStore.read();
+		const id = placementOf(state, chat.id)?.folderId;
+		folder = id ? folderLabels(state).find(f => f.id === id) : null;
+	} catch { /* A damaged graph must not block reading a lesson. */ }
+	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder])).digest("hex");
+	if ((!params.has("metadata") || params.get("metadata") === metadata) &&
+		params.get("revision") === revision(chat) && params.get("busy") === String(busy) && params.get("failed") === String(failed)) {
 		return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 	}
 	// A live settlement error can add a synthetic display-only message.
 	// Polling and writes always use the durable record's revision.
-	return mobileJson({ ...mobileSession({ ...chat, messages: projectNativePoseMessages(chat) }), revision: revision(chat), busy, failed });
+	return mobileJson({ ...mobileSession({ ...chat, messages: projectNativePoseMessages(chat) }), revision: revision(chat), busy, failed, metadata, folder });
 }
 
 type CardLibrary = {
@@ -108,10 +131,46 @@ async function review(body: MobileRequest) {
 	}
 }
 
+// A paired device can organize lessons, never operate on imported sources
+// or invoke a folder deletion. Check only the field being edited so a tutor
+// response, or a concurrent change to another field, cannot invalidate it.
+function organize(body: MobileRequest) {
+	const stale = () => mobileError("This changed on another device. Close and reopen the editor.", 409);
+	const name = typeof body.name === "string" ? body.name.trim() : "";
+	if (body.action !== "move-session" && !name) return mobileError("Enter a name.");
+	try {
+		if (body.action === "create-folder") {
+			const { createdFolderId } = sourceDirectory.change({ action: "create-folder", name, parentId: body.parentId });
+			return mobileJson({ ok: true, createdFolderId });
+		}
+		if (body.action === "rename-folder") {
+			const folder = stores.sourceOrganizationStore.read().folders.find(f => f.id === body.id);
+			if (!folder || folder.name !== body.previous) return stale();
+			sourceDirectory.change({ action: "rename-folder", id: folder.id, name });
+		} else {
+			const chat = lesson(body.id);
+			if (!chat) return mobileError("Lesson not found.", 404);
+			if (body.action === "rename-session") {
+				if (chat.title !== body.previous) return stale();
+				stores.chatStore.renameChat(chat.id, name);
+			} else if (body.action === "move-session") {
+				const current = placementOf(stores.sourceOrganizationStore.read(), chat.id)?.folderId ?? null;
+				if (current !== body.previous) return stale();
+				sourceDirectory.change({ action: "move", kind: "source", id: chat.id, parentId: body.parentId });
+			} else return mobileError("Invalid action.");
+		}
+		return mobileJson({ ok: true });
+	} catch (error) {
+		return error instanceof SourceOrganizationInputError ? mobileError(error.message, 409)
+			: mobileError("Couldn’t save. Check the library on Windows.", 500);
+	}
+}
+
 export async function mobilePost(req: Request) {
 	const body: MobileRequest | null = await req.json().catch(() => null);
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
 	if (!body || typeof body.action !== "string") return mobileError("Invalid request.");
+	if (["rename-session", "move-session", "create-folder", "rename-folder"].includes(body.action)) return organize(body);
 	if (body.action === "start-reasoning" || body.action === "defer-reasoning") {
 		const result = await startReasoning(body.token, undefined, body.action === "defer-reasoning");
 		return mobileJson(result, result.status ?? 200);

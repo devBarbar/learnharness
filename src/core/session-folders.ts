@@ -14,6 +14,27 @@ export interface SidebarSession {
 	updatedAt: string;
 }
 
+/** Stable across devices and renames. Only display metadata leaves the host. */
+export function folderAccent(id: string) {
+	let hash = 0;
+	for (const c of id) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0;
+	return (["teal", "indigo", "orange", "pink", "blue", "purple"] as const)[hash % 6]!;
+}
+
+export function folderLabels(organization: SourceOrganization) {
+	const byId = new Map(organization.folders.map(f => [f.id, f]));
+	return organization.folders.map(({ id, name, parentId }) => {
+		const path = [name];
+		for (let parent = parentId; parent !== null;) {
+			const folder = byId.get(parent);
+			if (!folder || path.length > byId.size) break;
+			path.unshift(folder.name);
+			parent = folder.parentId;
+		}
+		return { id, name, parentId, path: path.join(" › "), accent: folderAccent(id) };
+	});
+}
+
 export type SessionTreeNode<T extends SidebarSession> =
 	| { type: "session"; session: T; score: number }
 	| { type: "folder"; folder: SourceFolder; children: SessionTreeNode<T>[]; activity: string | null; score: number };

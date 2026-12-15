@@ -15,6 +15,7 @@ enum StudyArea: String, CaseIterable, Identifiable {
 
 struct LessonRow: View {
     let item: Lesson
+    var folder: SessionFolder? = nil
     var body: some View {
         let practice = item.kind == "practice"
         HStack(spacing: 12) {
@@ -23,6 +24,7 @@ struct LessonRow: View {
                 .frame(width: 38, height: 38).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.title).font(.body.weight(.medium)).lineLimit(2)
+                if let folder { FolderLabel(folder: folder) }
                 HStack {
                     if item.busy { ProgressView().controlSize(.small) }
                     else if item.pending { Text("Your turn").foregroundStyle(.teal).bold() }

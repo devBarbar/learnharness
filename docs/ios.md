@@ -11,6 +11,12 @@ The native iPhone and iPad app uses the running Windows app as its server. The s
 
 ## Study
 
+In **Library**, tap **New folder** to group sessions by subject. Tap the folder name to expand or collapse it. The number includes sessions in subfolders. Use the folder’s **…** menu to rename it or create a subfolder. Search matches session titles and folder paths, including collapsed folders.
+
+Swipe left on a session or tap its title in the open lesson to **Rename session** or **Move to folder**. Choose **Unfiled** to move it back to the top level. You can also press and hold a recent session on Today or in the iPad sidebar. These changes use the same folders as Windows and leave the lesson’s recent activity date alone.
+
+On Windows, click the open title or press **F2** to rename it. Click the folder beside the title, right-click a session and choose **Move to folder**, or drag it in the sidebar. Folder deletion stays on Windows and can also delete the sessions inside.
+
 Use **Today** for the review queue, recent lessons and suggested practice. **Library** searches saved sessions. **Progress** opens the knowledge graph and attempt history. Select an idea to see related concepts, source lessons and your next exercise. **Cards** lets you create decks, add and edit cards, and review one deck or all decks. Enable Flashcards on Windows first. On iPad the sidebar keeps recent sessions within reach. Use the gear for reading size, appearance and the confidence summary.
 
 Open a saved lesson or use + to create a lesson or practice session. For new sessions, type your first prompt after creating the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review cards** uses the enabled Flashcards core plugin and reviews across all decks.
