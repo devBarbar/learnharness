@@ -80,123 +80,240 @@ struct Home: View {
     @State private var reviewError: String?
     @State private var libraryRequest = 0
 
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var section = StudyArea.today
+    @State private var preferredColumn = NavigationSplitViewColumn.detail
+    @State private var reportRequest = 0
+    @State private var report: StudyHistory?
+    @State private var studyError: String?
+    @State private var selection: [String] = []
+    @State private var progressTab = 0
+    @State private var showSettings = false
+    @AppStorage("showConfidence") private var showConfidence = true
+    @AppStorage("paperStyle") private var paperStyle = "system"
+    @AppStorage("readSize") private var readSize = 1.0
+
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                if let error {
-                    Section {
-                        Text(error).foregroundStyle(.red)
-                        Button("Reconnect") { Task { await load() } }
-                        Button("Pair again") { signingOut = true }
-                    }
-                }
-                if search.isEmpty {
-                    Section {
-                        if let queue = reasoning {
-                            Button {
-                                Task { await openReasoning(queue) }
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Label("Spaced reasoning", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
-                                        Group {
-                                            if queue.token != nil {
-                                                Text("\(queue.due) due · \(queue.fresh) new")
-                                            } else if let next = queue.nextDate {
-                                                Text("Next review \(next)")
-                                            } else {
-                                                Text("Available after lessons with reasoning chains")
-                                            }
-                                        }.font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if startingReview { ProgressView() }
-                                    else if queue.token != nil { Text(queue.resume ? "Resume" : "Start").bold() }
-                                }.padding(.vertical, 6)
-                            }.disabled(startingReview || queue.token == nil || error != nil).tint(.teal)
-                            if queue.canDefer == true {
-                                Button("Skip until tomorrow") {
-                                    Task { await openReasoning(queue, postpone: true) }
-                                }.disabled(startingReview || error != nil)
+        NavigationSplitView(preferredCompactColumn: $preferredColumn) {
+                    List {
+                        Section("Study") {
+                            ForEach(StudyArea.allCases) { area in
+                                Button { switchTo(area) } label: {
+                                    Label(area.rawValue, systemImage: area.icon)
+                                        .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 7).contentShape(Rectangle())
+                                }.listRowBackground(section == area && path.isEmpty ? Color.teal.opacity(0.13) : Color.clear)
                             }
                         }
-                        if let reviewError { Text(reviewError).foregroundStyle(.red) }
-                        NavigationLink(value: "review") {
-                            Label("Review flashcards", systemImage: "rectangle.stack.fill")
-                                .font(.headline).padding(.vertical, 8).foregroundStyle(.teal)
-                        }
-                    }
-                }
-                Section("Sessions") {
-                    if let lessons {
-                        let visible = lessons.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
-                        if visible.isEmpty { Text(search.isEmpty ? "Use + to start a lesson." : "No matching lessons.") }
-                        ForEach(visible) { lesson in
-                            NavigationLink(value: lesson.id) {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text(lesson.title).font(.headline).lineLimit(3)
-                                    HStack {
-                                        let practice = lesson.kind == "practice"
-                                        Label(practice ? "Practice" : "Lesson", systemImage: practice ? "pencil" : "book")
-                                        if lesson.busy { ProgressView().controlSize(.small) }
-                                        else if lesson.pending { Text("Your turn").foregroundStyle(.teal).bold() }
-                                        Spacer()
-                                        if let date = try? Date(lesson.updatedAt, strategy: .iso8601.time(includingFractionalSeconds: true)) {
-                                            Text(date, style: .relative)
-                                        }
-                                    }.font(.caption).foregroundStyle(.secondary)
-                                }.padding(.vertical, 6)
+                        Section("Recent sessions") {
+                            ForEach(Array((lessons ?? []).prefix(12))) { item in
+                                Button { preferredColumn = .detail; path = [item.id] } label: {
+                                    LessonRow(item: item)
+                                }.buttonStyle(.plain)
                             }
                         }
-                    } else if error == nil { ProgressView("Opening library…") }
-                }
+                    }.navigationTitle("LearnHarness")
+                    .toolbar { Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") } }
+        } detail: {
+            workspace.safeAreaInset(edge: .bottom, spacing: 0) {
+                    if width != .regular && path.isEmpty {
+                        HStack(spacing: 0) {
+                            ForEach(StudyArea.allCases) { area in
+                                Button { switchTo(area) } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: area.icon).font(.title3)
+                                        Text(area.rawValue).font(.caption2.weight(.medium))
+                                    }.frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
+                                }.foregroundStyle(section == area ? Color.teal : Color.secondary)
+                                    .accessibilityAddTraits(section == area ? .isSelected : [])
+                            }
+                        }.padding(.horizontal, 6).padding(.vertical, 3).background(.bar)
+                    }
             }
-            .navigationTitle("Learning Harness")
-            .searchable(text: $search, prompt: "Search sessions")
-            .refreshable { reviewError = nil; await load() }
-            .task(id: phase == .active && path.isEmpty) {
-                while phase == .active && path.isEmpty && !Task.isCancelled {
-                    await load()
-                    try? await Task.sleep(for: .seconds(12))
-                }
+        }
+        .tint(Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? .systemTeal : UIColor(red: 0.02, green: 0.42, blue: 0.42, alpha: 1)
+        }))
+        .preferredColorScheme(paperStyle == "system" ? nil : paperStyle == "dark" ? .dark : .light)
+        .task(id: phase == .active && path.isEmpty) {
+            guard phase == .active && path.isEmpty else { return }
+            await load()
+            await loadStudy()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(12))
+                if !Task.isCancelled { await load(); await loadStudy() }
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Text(Client.host)
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack {
+                Form {
+                    Section("Reading") {
+                        Picker("Appearance", selection: $paperStyle) {
+                            Text("System").tag("system")
+                            Text("Light").tag("light")
+                            Text("Dark").tag("dark")
+                        }
+                        Text("Lesson text \(Int((readSize * 100).rounded()))%")
+                        Slider(value: $readSize, in: 0.85...1.5, step: 0.05)
+                        Toggle("Confidence summary on Today", isOn: $showConfidence)
+                    }
+                    Section("Paired computer") {
+                        Label(Client.host, systemImage: "desktopcomputer")
                         Button("Disconnect", role: .destructive) { signingOut = true }
-                    } label: { Label("Connection", systemImage: "desktopcomputer") }
+                            .confirmationDialog("Disconnect this device?", isPresented: $signingOut) {
+                                Button("Disconnect", role: .destructive) {
+                                    do { try disconnect() } catch { self.error = error.localizedDescription }
+                                }
+                            }
+                    }
+                }.navigationTitle("Study settings")
+                    .toolbar { Button("Done") { showSettings = false } }
+            }
+        }
+        .sheet(isPresented: $creating) {
+            NavigationStack {
+                Form {
+                    Picker("Session", selection: $kind) {
+                        Text("Lesson").tag("teach")
+                        Text("Practice").tag("practice")
+                    }.pickerStyle(.segmented)
+                    TextField("Session title", text: $title)
+                    if kind == "practice" && !selection.isEmpty { Text(selection.count == 1 ? "1 concept selected" : "\(selection.count) concepts selected").foregroundStyle(.secondary) }
+                    if let createError { Text(createError).foregroundStyle(.red) }
+                    Button("Create session") { Task { await create() } }
+                        .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.navigationTitle("New session")
+                    .toolbar { Button("Cancel") { creating = false }.disabled(saving) }
+            }.interactiveDismissDisabled(saving).presentationDetents([.medium, .large])
+        }
+    }
+
+    private func switchTo(_ area: StudyArea) {
+        path = []
+        preferredColumn = .detail
+        section = area
+        search = ""
+    }
+
+    private func begin(_ mode: String, _ ids: [String] = []) {
+        kind = mode
+        selection = ids
+        title = ids.isEmpty ? "" : ids.count > 1 ? "Mixed practice" : String((report?.concepts.first { $0.id == ids.first }?.name ?? "Independent practice").prefix(95))
+        createError = nil
+        creating = true
+    }
+
+    private var workspace: some View {
+        NavigationStack(path: $path) {
+            Group {
+                switch section {
+                case .today: today
+                case .library: library
+                case .progress:
+                    StudyBrowser(report: report, issue: studyError, tab: $progressTab, open: { path.append($0) },
+                                 practice: { begin("practice", $0) }, reload: loadStudy)
+                case .cards: Decks(client: client, active: path.isEmpty && phase == .active)
+                }
+            }
+            .navigationTitle(section.rawValue)
+            .navigationBarBackButtonHidden(width != .regular)
+            .toolbar {
+                if width != .regular {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { creating = true } label: { Label("Start session", systemImage: "plus") }
+                    Button { begin("teach") } label: { Label("Start session", systemImage: "plus.circle.fill") }
                 }
-            }
-            .confirmationDialog("Disconnect this device?", isPresented: $signingOut) {
-                Button("Disconnect", role: .destructive) {
-                    do { try disconnect() } catch { self.error = error.localizedDescription }
-                }
-            }
-            .sheet(isPresented: $creating) {
-                NavigationStack {
-                    Form {
-                        Picker("Session", selection: $kind) {
-                            Text("Lesson").tag("teach")
-                            Text("Practice").tag("practice")
-                        }.pickerStyle(.segmented)
-                        TextField("Session title", text: $title)
-                        if let createError { Text(createError).foregroundStyle(.red) }
-                        Button("Create session") { Task { await create() } }
-                            .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    .navigationTitle("New session")
-                    .toolbar { Button("Cancel") { creating = false }.disabled(saving) }
-                }.interactiveDismissDisabled(saving).presentationDetents([.medium, .large])
             }
             .navigationDestination(for: String.self) { id in
                 if id == "review" { Flashcards(client: client) }
-                else { Conversation(client: client, id: id, practice: lessons?.first { $0.id == id }?.kind == "practice") }
+                else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5))) }
+                else { Conversation(client: client, id: id, practice: lessons?.first { $0.id == id }?.kind == "practice").id(id) }
             }
         }
+    }
+
+    private var today: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 21) {
+                if let error {
+                    Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.red)
+                    Button("Reconnect") { Task { await load(); await loadStudy() } }
+                    Button("Pair again") { showSettings = true }
+                }
+                if let queue = reasoning {
+                    ReviewBanner(queue: queue, loading: startingReview, open: { Task { await openReasoning(queue) } })
+                        .disabled(startingReview || error != nil || queue.token == nil)
+                    if queue.canDefer == true {
+                        Button("Skip until tomorrow") { Task { await openReasoning(queue, postpone: true) } }
+                            .disabled(startingReview || error != nil)
+                    }
+                } else if lessons == nil && error == nil { ProgressView("Opening library…") }
+                if let reviewError { Text(reviewError).foregroundStyle(.red) }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) {
+                    StudyTile(name: "New lesson", icon: "book.fill", color: .teal) { begin("teach") }
+                    StudyTile(name: "Practice", icon: "pencil.and.outline", color: .indigo) { begin("practice") }
+                    if let report, report.mix.count > 1 {
+                        StudyTile(name: "Mixed practice", icon: "shuffle", color: .orange) { begin("practice", report.mix) }
+                    }
+                    StudyTile(name: "Review cards", icon: "rectangle.stack.fill", color: .blue) { path.append("review") }
+                }
+                if let item = report?.concepts.first, item.priority > 1, reasoning?.resume != true {
+                    Button { begin("practice", [item.id]) } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Worth revisiting", systemImage: "arrow.clockwise").font(.subheadline.bold()).foregroundStyle(.teal)
+                            Text(item.name).font(.headline)
+                            Text(item.next).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                            .background(.background, in: RoundedRectangle(cornerRadius: 20))
+                    }.buttonStyle(.plain)
+                }
+                if let report, showConfidence && report.confident > 0 {
+                    Button { progressTab = 1; switchTo(.progress) } label: {
+                        Label("\(report.misses) missed out of \(report.confident) high-confidence answers", systemImage: "chart.bar.xaxis")
+                            .font(.subheadline).multilineTextAlignment(.leading)
+                    }
+                }
+                HStack {
+                    Text("Continue learning").font(.title3.bold())
+                    Spacer()
+                    Button("See all") { switchTo(.library) }
+                }
+                if let lessons, !lessons.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(lessons.prefix(4))) { item in
+                            NavigationLink(value: item.id) { LessonRow(item: item).padding(.vertical, 9) }.buttonStyle(.plain)
+                            if item.id != lessons.prefix(4).last?.id { Divider() }
+                        }
+                    }.padding(.horizontal, 16).background(.background, in: RoundedRectangle(cornerRadius: 20))
+                } else if lessons != nil { Text("Start a lesson to build your library.").foregroundStyle(.secondary) }
+            }.frame(maxWidth: 820).padding(20).frame(maxWidth: .infinity)
+        }.background(Color(uiColor: .systemGroupedBackground)).refreshable { await load(); await loadStudy() }
+    }
+
+    private var library: some View {
+        List {
+            if let error { Text(error).foregroundStyle(.red) }
+            if let lessons {
+                let visible = lessons.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+                if visible.isEmpty { Text(search.isEmpty ? "Use + to start a lesson." : "No matching lessons.") }
+                ForEach(visible) { item in NavigationLink(value: item.id) { LessonRow(item: item) } }
+            } else if error == nil { ProgressView() }
+        }.searchable(text: $search, prompt: "Search sessions").refreshable { await load() }
+    }
+
+    private func loadStudy() async {
+        reportRequest += 1
+        let sequence = reportRequest
+        do {
+            let history = try await client.send(StudyHistory.self, query: ["view": "study"])
+            try Task.checkCancellation()
+            guard sequence == reportRequest else { return }
+            report = history
+            studyError = nil
+        } catch { if sequence == reportRequest && !Task.isCancelled { studyError = "Couldn’t load progress. Check the desktop version and connection." } }
     }
 
     private func load() async {
@@ -232,7 +349,9 @@ struct Home: View {
         saving = true
         defer { saving = false }
         do {
-            let created = try await client.send(Created.self, ["action": "create", "title": title, "kind": kind])
+            var payload: [String: Any] = ["action": "create", "title": title, "kind": kind]
+            if kind == "practice" && !selection.isEmpty { payload["concepts"] = selection }
+            let created = try await client.send(Created.self, payload)
             creating = false
             title = ""
             createError = nil

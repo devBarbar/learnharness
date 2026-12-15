@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { activeProblemOf } from "../core/native-messages.ts";
 import { getGraph } from "../core/graph.ts";
-import { reasoningAttempt, reasoningKey, reasoningMarker, reasoningQueue, reasoningTarget, reviewDate, reviewDay, type ReasoningAttempt, type ReasoningStatus } from "../core/spaced-reasoning.ts";
+import { reasoningAttempt, reasoningKey, reasoningMarker, reasoningQueue, reasoningTarget, reviewFocus, reviewDate, reviewDay, type ReasoningAttempt, type ReasoningStatus } from "../core/spaced-reasoning.ts";
 import { emit } from "../core/events.ts";
 import { compactionInFlight } from "./compaction.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { studyEvidence, checkFocus } from "./study.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { handleChatInput } from "./chat-handler.ts";
@@ -82,7 +83,9 @@ async function openReview(token: unknown, run: typeof handleChatInput, defer: bo
 	if (!id) {
 		if (!strong?.model) return { error: "Set up your tutor model on the desktop first.", status: 503 };
 		const previous = past.flatMap(a => a.statement ? [a.statement.slice(0, 1200)] : []).slice(-3);
-		const marker = reasoningMarker(first.chain, nodes, previous);
+		const lastDate = past.findLast(a => a.result && a.result.outcome !== "skipped")?.result?.at ?? 0;
+		const focus = checkFocus(studyEvidence().events, first.chain.conclusion, lastDate, reviewFocus(past));
+		const marker = reasoningMarker(first.chain, nodes, previous, focus);
 		const today = reviewDay(marker.timestamp);
 		const number = attempts.filter(a => reviewDay(a.started) === today).length + 1;
 		const chat = stores.chatStore.createChat(`Spaced reasoning · ${new Date(today).toLocaleDateString()} · #${number}`, "practice");

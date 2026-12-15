@@ -4,6 +4,16 @@ import { projectSessionEvidence } from "../src/core/session-evidence.ts";
 import { concludedByDismissalPair } from "../src/core/native-messages.ts";
 import { assistedPractice, cuedCheck, dismissedPractice, incompleteChecks, legacyRecall, longThinking, pluginCheck, pluginPractice } from "./helpers/session-query-fixtures.ts";
 
+test("structured work without prose remains linked without exposing its payload", () => {
+	const record = structuredClone(pluginPractice);
+	const work = record.messages.find(m => m.role === "custom" && m.customType === "plugin-problem-submission");
+	assert.ok(work?.role === "custom");
+	(work.details as { thinking: string }).thinking = "";
+	const row = project(record).events.find(e => e.kind === "work");
+	assert.ok(row?.pose);
+	assert.equal(row.text, "[Structured submission]");
+});
+
 function project(record: Parameters<typeof projectSessionEvidence>[0]) {
 	const evidence = projectSessionEvidence(record);
 	assert.ok(evidence);

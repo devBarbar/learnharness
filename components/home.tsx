@@ -20,6 +20,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
+import { StudyToday } from "./study-today";
 import { SpacedReasoning } from "@/components/spaced-reasoning";
 import type { TurnUsage } from "@/src/core";
 
@@ -227,7 +228,16 @@ export function Home({
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
-					<SpacedReasoning disabled={busy || dictation.active} onSetup={configured ? undefined : () => setSetupOpen(true)} />
+					<div className="mb-2 flex flex-wrap items-start justify-center gap-2">
+						<StudyToday disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length}
+							prepare={(picks, draft) => {
+								setMode("practice");
+								setPracticeProps(picks);
+								topicRef.current = draft;
+								setTopic(draft);
+							}} />
+						<SpacedReasoning disabled={busy || dictation.active} onSetup={configured ? undefined : () => setSetupOpen(true)} />
+					</div>
 					<ComposerActions
 						picker={(practiceProps.length > 0 || mode === "practice") && (
 							<NodePickerControl

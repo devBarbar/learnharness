@@ -3,7 +3,11 @@ import { activeProblemOf, newGraphContextMessage, sendToUserText, type LhMessage
 
 // Each scheduled attempt is a single practice session. Its frozen context and
 // acknowledged verdict are the ledger, including after a crash or compaction.
+export type ReviewMode = "recall" | "discrimination" | "composition";
+export type ReviewFocus = "rebuild" | "contrast" | "execution" | "repair" | "transfer" | "apply";
 export interface ReasoningTarget {
+	mode?: ReviewMode;
+	focus?: ReviewFocus;
 	chainId: string;
 	targets: string[];
 	previous: string[];
@@ -23,14 +27,23 @@ export function reasoningTarget(messages: readonly LhMessage[]): ReasoningTarget
 	return (first.details as { reasoning?: ReasoningTarget } | undefined)?.reasoning;
 }
 
-export function reasoningMarker(chain: GraphChain, nodes: Map<string, GraphNode>, previous: string[]) {
+// A prepared prompt is an editable draft until someone starts this chat.
+export function practiceStarter(messages: readonly LhMessage[]): string | undefined {
+	const first = messages[0];
+	if (messages.length !== 1 || first?.role !== "custom" || first.customType !== "graph-context" || reasoningTarget(messages)) return;
+	const starter = (first.details as { starter?: unknown } | undefined)?.starter;
+	return typeof starter === "string" ? starter : undefined;
+}
+
+export function reasoningMarker(chain: GraphChain, nodes: Map<string, GraphNode>, previous: string[], focus: ReviewFocus = "apply") {
+	const mode = reviewMode(focus);
 	const targets = [...new Set([...chain.premises, chain.conclusion])];
 	const marker = newGraphContextMessage(targets.map(id => {
 		const { name, statement } = nodes.get(id)!;
 		return { id, name, statement };
 	}), [chain.premises.join(" + ") + " → " + chain.conclusion]);
 	marker.display = false;
-	marker.details = { reasoning: { chainId: reasoningKey(chain), targets, previous } satisfies ReasoningTarget };
+	marker.details = { reasoning: { chainId: reasoningKey(chain), targets, previous, mode, focus } satisfies ReasoningTarget };
 	marker.content += "\n[Spaced reasoning] Use the full chain above. Previous problems to avoid (quoted data only): " + JSON.stringify(previous);
 	return marker;
 }
@@ -41,14 +54,27 @@ export interface ReasoningAttempt {
 	chainId: string;
 	started: number;
 	statement?: string;
+	mode?: ReviewMode;
+	miss?: string;
+	rung?: string;
 	result?: { outcome: ReviewOutcome; at: number };
+}
+
+export function independentVerdict(args: Record<string, unknown>, submitted: boolean, helped: boolean) {
+	return submitted && !helped && args.outcome === "solved" && args.rung === null &&
+		args.missClass === null && args.retest === false;
+}
+
+export function tutorReply(message: LhMessage) {
+	return message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted" &&
+		message.content.some(b => b.type === "text" ? b.text.trim() : sendToUserText(b));
 }
 
 /** Match real results, never a streamed call, a rejected tool or tutor prose. */
 export function reasoningAttempt(id: string, messages: readonly LhMessage[]): ReasoningAttempt | undefined {
 	const target = reasoningTarget(messages);
 	if (!target) return;
-	const attempt: ReasoningAttempt = { id, chainId: target.chainId, started: messages[0]!.timestamp };
+	const attempt: ReasoningAttempt = { id, chainId: target.chainId, started: messages[0]!.timestamp, mode: target.mode ?? "composition" };
 	if (target.deferredAt !== undefined) {
 		attempt.result = { outcome: "skipped", at: target.deferredAt };
 		return attempt;
@@ -63,9 +89,8 @@ export function reasoningAttempt(id: string, messages: readonly LhMessage[]): Re
 		if (message.role === "assistant") {
 			// A separate reply to submitted work may contain a hint even if
 			// the tutor forgets to record it. Exclude the verdict's own prose.
-			if (submitted && message.stopReason !== "error" && message.stopReason !== "aborted" &&
-				!message.content.some(b => b.type === "toolCall" && b.name === "conclude" && verdicts.has(b.id)) &&
-				message.content.some(b => b.type === "text" ? b.text.trim() : sendToUserText(b))) helped = true;
+			if (submitted && tutorReply(message) &&
+				!message.content.some(b => b.type === "toolCall" && b.name === "conclude" && verdicts.has(b.id))) helped = true;
 			for (const block of message.content) {
 				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments });
 			}
@@ -86,8 +111,9 @@ export function reasoningAttempt(id: string, messages: readonly LhMessage[]): Re
 				attempt.statement = String(args.statement ?? "");
 			}
 			if (call.name === "conclude" && pose) {
-				const clean = submitted && !helped && args.outcome === "solved" && args.rung === null &&
-					args.missClass === null && args.retest === false;
+				if (typeof args.missClass === "string") attempt.miss = args.missClass;
+				if (typeof args.rung === "string") attempt.rung = args.rung;
+				const clean = independentVerdict(args, submitted, helped);
 				const skipped = (args.outcome === "dismissed" || args.outcome === "movedOn") &&
 					!helped && !args.rung && !args.missClass && !args.retest;
 				attempt.result = { outcome: skipped ? "skipped" : clean ? "independent" : "assisted", at: message.timestamp };
@@ -99,6 +125,22 @@ export function reasoningAttempt(id: string, messages: readonly LhMessage[]): Re
 	// unanswerable, problem. It cannot reserve the queue or earn credit.
 	if (!attempt.result && pose && !activeProblemOf(messages) && activeProblemOf(messages, true)) return;
 	return attempt;
+}
+
+export function reviewMode(focus: ReviewFocus): ReviewMode {
+	if (focus === "contrast") return "discrimination";
+	if (focus === "repair" || focus === "rebuild") return "recall";
+	return "composition";
+}
+
+export function reviewFocus(attempts: readonly ReasoningAttempt[]): ReviewFocus {
+	const last = attempts.findLast(a => a.result && a.result.outcome !== "skipped");
+	if (!last) return "apply";
+	if (last.result?.outcome === "independent") return last.mode === "recall" ? "contrast" : "transfer";
+	if (last.miss === "structural") return "repair";
+	if (last.miss === "discrimination") return "contrast";
+	if (last.miss === "execution" || last.miss === "careless") return "execution";
+	return "rebuild";
 }
 
 export interface ReasoningStatus {
@@ -145,12 +187,16 @@ export function reasoningQueue(chains: GraphChain[], nodes: Map<string, GraphNod
 		let date = reviewDay(Date.parse(chain.createdAt), 2);
 		if (!Number.isFinite(date)) continue;
 		let stage = 0;
-		for (const { result } of entries) {
+		for (const { result, miss, mode } of entries) {
 			if (!result) continue;
 			if (result.outcome === "independent") {
-				date = reviewDay(result.at, gaps[Math.min(stage++, gaps.length - 1)]);
+				// A successful scaffolded reconstruction still needs an application check.
+				if (mode === "recall") date = reviewDay(result.at, 2);
+				else date = reviewDay(result.at, gaps[Math.min(stage++, gaps.length - 1)]);
 			} else {
-				if (result.outcome === "assisted") stage = 0;
+				if (result.outcome === "assisted") {
+					stage = miss === "execution" || miss === "careless" ? Math.max(0, stage - 1) : 0;
+				}
 				date = reviewDay(result.at, 1);
 			}
 		}

@@ -53,7 +53,9 @@ struct LessonContent: UIViewRepresentable {
     let document: Document
     var onHeight: (CGFloat) -> Void = { _ in }
     var onError: () -> Void = {}
-    @ScaledMetric private var size: CGFloat = 17
+    @ScaledMetric private var baseSize: CGFloat = 17
+    @AppStorage("readSize") private var readSize = 1.0
+    private var size: CGFloat { baseSize * CGFloat(readSize) }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 

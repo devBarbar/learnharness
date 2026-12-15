@@ -141,10 +141,10 @@ export function admitPracticeProblem(gate: PracticeGate, input: { target?: strin
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
 	if (gate.review) {
 		if (gate.reviewClosed) return invalidInputResult(toolName, ["This review is complete. Do not pose another problem."]);
-		const { targets, previous } = gate.review;
-		if (toolName !== "problem" || input.mode !== "composition" || input.target?.length !== targets.length ||
+		const { targets, previous, mode = "composition" } = gate.review;
+		if (toolName !== "problem" || input.mode !== mode || input.target?.length !== targets.length ||
 			!targets.every(id => input.target?.includes(id))) {
-			return invalidInputResult(toolName, ["Use problem in composition mode with every premise and conclusion id from the review, exactly once."]);
+			return invalidInputResult(toolName, [`Use problem in ${mode} mode with every premise and conclusion id from the review, exactly once.`]);
 		}
 		const normalized = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase().slice(0, 1200);
 		if (!input.statement?.trim() || previous.some(s => normalized(s) === normalized(input.statement!))) {

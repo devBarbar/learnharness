@@ -1,3 +1,4 @@
+import { todayHistory, studySelection } from "../study.ts";
 import { getPluginHost } from "../plugins.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
 import { turnFailure } from "../turn-runs.ts";
@@ -22,6 +23,7 @@ function lesson(id: unknown) {
 export async function mobileGet(req: Request) {
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
 	const params = new URL(req.url).searchParams;
+	if (params.get("view") === "study") return mobileJson(await todayHistory());
 	if (!params.has("id")) {
 		// Incompatible graph data must not prevent opening existing lessons.
 		let library;
@@ -43,10 +45,57 @@ export async function mobileGet(req: Request) {
 	return mobileJson({ ...mobileSession({ ...chat, messages: projectNativePoseMessages(chat) }), revision: revision(chat), busy, failed });
 }
 
+type CardLibrary = {
+	decks: { id: string; name: string; due: number; propositionIds: string[] }[];
+	propositions: { id: string; name: string; version: number; archived: boolean;
+		cues: { id: string; question: string; answer: string; deleted?: boolean }[] }[];
+};
+
+// Project just the library. Provider settings, worker state, paths and
+// generation controls never cross the mobile boundary.
+export function mobileDecks(state: CardLibrary) {
+	const cards = new Map(state.propositions.filter(p => !p.archived).map(p => [p.id, p]));
+	return { decks: state.decks.map(({ id, name, due, propositionIds }) => ({
+		id, name, due, cards: propositionIds.flatMap(pid => {
+			const p = cards.get(pid);
+			return p?.cues.filter(c => !c.deleted).map(c => ({ id: c.id, question: c.question, answer: c.answer,
+				name: p.name, propositionId: p.id, version: p.version })) ?? [];
+		}),
+	})) };
+}
+
+async function cards(body: MobileRequest) {
+	try {
+		const host = await getPluginHost();
+		const read = (key: string, limit = 200) => {
+			const value = body[key];
+			if (typeof value !== "string" || !value.trim() || value.length > limit) throw Error();
+			return value.trim();
+		};
+		if (body.action === "create-deck") await host.call("flashcards", "create-deck", { name: read("name"), requestId: "ios-" + read("requestId", 64) });
+		if (body.action === "create-card") await host.call("flashcards", "create-card", {
+			name: read("name"), deckId: read("deckId"), requestId: "ios-" + read("requestId", 64),
+			question: read("question", 16000), answer: read("answer", 16000),
+		});
+		if (body.action === "edit-card") {
+			if (!Number.isSafeInteger(body.version)) return mobileError("Refresh this card.", 409);
+			await host.call("flashcards", "save-cue", { propositionId: read("propositionId"), cueId: read("cueId"),
+				version: body.version, question: read("question", 16000), answer: read("answer", 16000) });
+		}
+		return mobileJson(mobileDecks(await host.call("flashcards", "get-state", {}) as CardLibrary));
+	} catch { return mobileError("Check Flashcards on Windows and refresh the deck before trying again.", 409); }
+}
+
+export function mobileReviewScope(deckId: unknown) {
+	if (deckId === undefined) return {};
+	if (typeof deckId !== "string" || !deckId || deckId.length > 200) throw Error("Invalid deck");
+	return { deckIds: [deckId] };
+}
+
 async function review(body: MobileRequest) {
 	try {
 		const host = await getPluginHost();
-		if (body.action === "next-review") return mobileJson(await host.call("flashcards", "next-review", {}));
+		if (body.action === "next-review") return mobileJson(await host.call("flashcards", "next-review", mobileReviewScope(body.deckId)));
 		const ticketId = body.ticketId;
 		if (typeof ticketId !== "string" || !/^[a-f0-9-]{36}$/i.test(ticketId)) return mobileError("Invalid card.");
 		if (body.action === "reveal-review") return mobileJson(await host.call("flashcards", "reveal-review", { ticketId }));
@@ -67,12 +116,16 @@ export async function mobilePost(req: Request) {
 		const result = await startReasoning(body.token, undefined, body.action === "defer-reasoning");
 		return mobileJson(result, result.status ?? 200);
 	}
+	if (["card-library", "create-deck", "create-card", "edit-card"].includes(body.action)) return cards(body);
 	if (["next-review", "reveal-review", "rate-review"].includes(body.action)) return review(body);
 	if (body.action === "create") {
 		if (body.kind !== "teach" && body.kind !== "practice") return mobileError("Choose a session type.");
 		if (typeof body.title !== "string" || !body.title.trim() || body.title.length > 200) return mobileError("Enter a title.");
 		const strong = stores.settingsStore.readSettings()?.models?.strong;
+		const selection = body.concepts === undefined ? undefined : studySelection(body.concepts, body.kind === "practice");
+		if (body.concepts !== undefined && !selection) return mobileError("Refresh the knowledge graph.", 409);
 		const chat = stores.chatStore.createChat(titleFromPrompt(body.title), body.kind === "practice" ? "practice" : undefined);
+		if (selection) stores.chatStore.saveMessages(chat.id, [selection]);
 		if (strong?.model) stores.chatStore.saveSettings(chat.id, {
 			model: { provider: strong.model.provider, id: strong.model.id }, thinkingLevel: strong.thinkingLevel,
 		});

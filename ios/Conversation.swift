@@ -15,6 +15,8 @@ struct Conversation: View {
     @State private var choices: Set<String> = []
     @State private var confidence = 50
     @State private var sending = false
+    @State private var composing = false
+    @State private var voicePreview = ""
     @State private var confirmingSkip = false
     @State private var issue: String?
     @State private var offline: String?
@@ -38,7 +40,7 @@ struct Conversation: View {
                         else if s.desktopOnly { Label("Continue this plugin activity on the desktop.", systemImage: "desktopcomputer") }
                         else {
                             if let p = s.problem {
-                                Text("Practice problem").font(.headline).foregroundStyle(.teal)
+                                Label("Practice problem", systemImage: "pencil.and.outline").font(.headline).foregroundStyle(.teal)
                                 Prose(p.statement)
                                 if s.reasoning == "active" {
                                     Button("Skip until tomorrow") {
@@ -52,7 +54,7 @@ struct Conversation: View {
                                     }
                                 }
                             }
-                            if let q = s.question { prompt(q) }
+                            if let q = s.question { prompt(q).padding(16).background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 22)) }
                             else if let outcome = s.reasoning, s.problem == nil {
                                 Text(outcome == "independent" ? "Solved independently" :
                                      outcome == "skipped" ? "Skipped · no credit" :
@@ -68,8 +70,8 @@ struct Conversation: View {
                     } else if offline == nil { ProgressView("Loading lesson…") }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .disabled(sending)
-                .frame(maxWidth: 700, alignment: .leading).padding()
+                .disabled(sending || composing)
+                .frame(maxWidth: 760, alignment: .leading).padding()
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -85,6 +87,8 @@ struct Conversation: View {
             .refreshable { await refresh() }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
+                    if !voicePreview.isEmpty { Label(voicePreview, systemImage: "waveform").font(.callout).lineLimit(3).truncationMode(.head) }
+                    if text.utf16.count > 32000 { Text("Shorten the draft to 32,000 characters before sending.").foregroundStyle(.red) }
                     if let error = offline ?? issue {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
@@ -96,7 +100,7 @@ struct Conversation: View {
                         }
                         composer(s)
                     }
-                }.padding(.horizontal).padding(.vertical, 10).background(.bar)
+                }.frame(maxWidth: 800).padding(.horizontal).padding(.vertical, 10).frame(maxWidth: .infinity).background(.bar)
             }
         }
         .navigationTitle(session?.title ?? "Session").navigationBarTitleDisplayMode(.inline)
@@ -107,6 +111,10 @@ struct Conversation: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { typing = false; writing = true } label: { Label("Write", systemImage: "pencil.tip") }
+                    .disabled(composing || sending || session == nil || offline != nil)
+            }
             if session?.plan != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Plan") { typing = false; planFailed = false; showingPlan = true }
@@ -183,20 +191,21 @@ struct Conversation: View {
     private func composer(_ s: Session) -> some View {
         let options = s.question.map { $0.mode != "text" } ?? false
         let label = options ? "Reasoning (optional)" : s.question != nil ? "Your answer" : s.problem != nil ? "Show your work" : "Message your tutor"
-        return HStack(alignment: .bottom, spacing: 12) {
-            Button { typing = false; writing = true } label: {
-                Label("Write", systemImage: "pencil.tip").font(.body.weight(.medium))
-            }.frame(minHeight: 34)
+        return HStack(alignment: .bottom, spacing: 6) {
+            DraftTools(draft: $text, working: $composing, preview: $voicePreview, issue: $issue) { typing = false; writing = true }
             TextField(label, text: $text, axis: .vertical)
-                .lineLimit(1...6).focused($typing).textFieldStyle(.roundedBorder)
+                .lineLimit(1...6).disabled(composing).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
+                .background(.background, in: RoundedRectangle(cornerRadius: 19))
+                .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
             Button {
                 submit(s.question != nil ? "answer" : s.problem != nil ? "thinking" : "text")
             } label: {
                 if sending { ProgressView() }
                 else { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
             }.accessibilityLabel("Send")
-                .disabled(options ? choices.isEmpty : text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.disabled(sending || offline != nil)
+                .frame(minWidth: 44, minHeight: 44)
+                .disabled(offline != nil || composing || text.utf16.count > 32000 || (options ? choices.isEmpty : text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+        }.disabled(sending)
     }
 
     private func refresh() async {
@@ -210,6 +219,9 @@ struct Conversation: View {
                 choices = []
                 confidence = 50
                 if !text.isEmpty { issue = "This lesson changed on another device. Check your draft before sending." }
+            }
+            if session == nil, next.items.isEmpty, next.question == nil, next.problem == nil, !next.busy, text.isEmpty, let starter = next.starter {
+                text = starter
             }
             session = next
             offline = nil

@@ -2,6 +2,8 @@
 
 These govern `type: "check"` questions (and explain). Predictions have their own doctrine — the predict/check cycle file — and deliberately violate the first two principles: they are about the untaught next step, and guessing IS the point.
 
+When a check tests one proposition, put that precise claim in testedStatement. Copy the wording used in the teaching passage or the supplied knowledge map verbatim. Omit the field for predictions or checks spanning multiple claims. Never reveal that field as a hint.
+
 Use each check to see how he reasons about the step just taught. Keep track of what your explanation already supplied.
 
 - **Answerable by reasoning from the session.** Every check must be answerable by reasoning from what the session has covered — never require anything he couldn't have gotten from the lesson itself. A check he has no route to is not a check, it's a coin flip.

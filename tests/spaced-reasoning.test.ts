@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
-import { reasoningAttempt, reasoningKey, reasoningQueue, reviewDate, reviewDay, type ReasoningAttempt } from "../src/core/spaced-reasoning.ts";
+import { practiceStarter, reasoningAttempt, reasoningKey, reasoningQueue, reviewFocus, reviewMode, reviewDate, reviewDay, type ReasoningAttempt } from "../src/core/spaced-reasoning.ts";
 import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, antigravityPoseErrorId } from "../src/core/contracts/antigravity.ts";
 import { mobileInput, mobileSession, revision } from "../src/server/companion/mobile-session.ts";
-import { concludedByDismissalPair, newProblemDismissedMarker, newUserMessage } from "../src/core/native-messages.ts";
+import { concludedByDismissalPair, newAnswerResult, newProblemDismissedMarker, newUserMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
 import { inputAppends } from "../src/core/input-events.ts";
 
@@ -28,6 +28,21 @@ test("deleting an earlier assertion preserves in-progress and completed reviews 
 	const active = { ...attempt(2), result: undefined };
 	assert.equal(reasoningQueue([survivor], nodes, taught, [active], day(3)).first?.active, active.id);
 	assert.notEqual(reasoningKey(chain), reasoningKey({ ...chain, conclusion: "n_a", premises: ["n_b", "n_c"] }));
+});
+
+test("review tasks follow the last real difficulty and preserve progress after slips", () => {
+	const past = [attempt(2), attempt(6), attempt(13)];
+	for (const [miss, focus, mode] of [["structural", "repair", "recall"], ["cue", "rebuild", "recall"],
+		["discrimination", "contrast", "discrimination"], ["execution", "execution", "composition"]] as const) {
+		const history = [...past, { ...attempt(29, "assisted"), miss }, attempt(30, "skipped")];
+		assert.equal(reviewFocus(history), focus);
+		assert.equal(reviewMode(reviewFocus(history)), mode);
+		assert.equal(reasoningQueue([chain], nodes, taught, [...history, attempt(31)], day(31)).nextDue,
+			day(miss === "execution" ? 47 : 35));
+	}
+	const rebuilt = [{ ...attempt(2), mode: "recall" as const }];
+	assert.equal(reviewFocus(rebuilt), "contrast");
+	assert.equal(reasoningQueue([chain], nodes, taught, rebuilt, day(2)).nextDue, day(4));
 });
 
 test("calendar gaps, monthly cap, assisted reset, and skips never advance", () => {
@@ -95,9 +110,57 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	const headers = { "tailscale-user-login": "test", "x-learnharness-mobile": token };
 	const api = "http://localhost/api/mobile";
 	assert.equal((await mobileGet(new Request(api))).status, 403);
+	assert.equal((await mobileGet(new Request(api + "?view=study"))).status, 403);
+	const study = await (await mobileGet(new Request(api + "?view=study", { headers }))).json();
+	assert.equal(study.concepts.length, 3);
+	assert.equal(study.timeline.length, 0);
+	const { mobileDecks, mobileReviewScope } = await import("../src/server/companion/mobile-api.ts");
+	assert.deepEqual(mobileReviewScope("one"), { deckIds: ["one"] });
+	assert.deepEqual(mobileReviewScope(undefined), {});
+	assert.throws(() => mobileReviewScope(["two"]));
+	const { studySelection, checkFocus } = await import("../src/server/study.ts");
+	assert.equal(studySelection(["unknown"]), undefined);
+	assert.equal(studySelection(["n_a", "n_a"]), undefined);
+	const selected = studySelection(["n_a", "n_b"], true)!;
+	assert.match(selected.content, /cumulative practice/);
+	assert.match(mobileSession({ ...lesson, messages: [selected] }).starter ?? "", /cumulative practice/);
+	assert.match(practiceStarter([selected]) ?? "", /cumulative practice/);
+	assert.equal(practiceStarter([selected, newUserMessage("Start")]), undefined);
+	const wrong = { at: 100, correct: false, concepts: ["n_c"], focus: "repair" as const, label: "", detail: "", chatId: "old" };
+	assert.equal(checkFocus([{ ...wrong, chainId: "different" }, { ...wrong, mode: "reentry" }], "n_c", 50, "transfer"), "transfer");
+	assert.equal(checkFocus([wrong], "n_c", 50, "transfer"), "repair");
+	assert.equal(checkFocus([wrong], "n_c", 101, "transfer"), "transfer");
+	const deck = { id: "d", name: "Deck", due: 1, propositionIds: ["p"], path: "hidden" };
+	const visible = mobileDecks({ decks: [deck], propositions: [{ id: "p", name: "Concept", archived: false,
+		version: 1, cues: [{ id: "x", question: "Test?", answer: "Yes" }, { id: "y", question: "hidden", answer: "hidden", deleted: true }] }] });
+	assert.doesNotMatch(JSON.stringify(visible), /hidden/);
+	assert.equal(visible.decks[0]?.cards.length, 1);
+	const sendMobile = (body: object) => mobilePost(new Request(api, { method: "POST", headers, body: JSON.stringify(body) }));
+	const prepared = await (await sendMobile({ action: "create", title: "Mixed", kind: "practice", concepts: ["n_a","n_b"] })).json();
+	assert.match(mobileSession(chatStore.getChat(prepared.id)!).starter ?? "", /cumulative practice/);
+	assert.equal((await sendMobile({ action: "create", title: "Missing", kind: "practice", concepts: ["no"] })).status, 409);
+	const { getPluginHost } = await import("../src/server/plugins.ts");
+	const host = await getPluginHost();
+	const calls: { action: string; args: unknown }[] = [];
+	const handler = t.mock.method(host, "call", async (plugin: string, action: string, args: unknown) => {
+		assert.equal(plugin, "flashcards");
+		calls.push({ action, args });
+		if (action === "get-state") return { decks: [], propositions: [] };
+		if (action === "save-cue" && (args as {version:number}).version === 0) throw Error("stale");
+		return {};
+	});
+	assert.equal((await sendMobile({ action: "create-deck", name: "One", requestId: "deck" })).status, 200);
+	const card = { deckId: "one", name: "Card", question: "Why?", answer: "Because", requestId: "card" };
+	assert.equal((await sendMobile({ ...card, action: "create-card" })).status, 200);
+	const patch = { ...card, action: "edit-card", cueId: "c", propositionId: "p" };
+	assert.equal((await sendMobile({ ...patch, version: 0 })).status, 409);
+	assert.equal((await sendMobile({ ...patch, version: 1 })).status, 200);
+	assert.equal((await sendMobile({ action: "next-review", deckId: "one" })).status, 200);
+	assert.deepEqual(calls.at(-1), { action: "next-review", args: { deckIds: ["one"] } });
+	handler.mock.restore();
 	const library = await (await mobileGet(new Request(api, { headers }))).json();
 	assert.equal(library.reasoning.token, status.token);
-	assert.doesNotMatch(JSON.stringify(library), /Private|n_a|arg_1/);
+	assert.doesNotMatch(JSON.stringify(library), /Private|\bn_a\b|\barg_1\b/);
 	const faux = createFauxCore({});
 	const pose = { mode: "composition", statement: "Fresh example", target: [...nodes.keys()], modelSolution: "Private solution" };
 	const conclude = { outcome: "solved", verdict: "Correct", rung: null, missClass: null, retest: false };
@@ -168,7 +231,7 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	assert.equal(reasoningAttempt(id, [...blocked, ...replacement, newProblemDismissedMarker("p2")])?.result?.outcome, "skipped");
 	chatStore.saveMessages(id, active.messages);
 	assert.equal(mobileSession(active).problem?.statement, pose.statement);
-	assert.doesNotMatch(JSON.stringify(mobileSession(active)), /Private|n_a|arg_1/);
+	assert.doesNotMatch(JSON.stringify(mobileSession(active)), /Private|\bn_a\b|\barg_1\b/);
 	assert.doesNotMatch(JSON.stringify(projectView(active.messages)), /Private principle/);
 	assert.equal((await startReasoning(reasoningLibrary().status.token, run)).id, id);
 	assert.equal(reasoningAttempt(id, [...active.messages, newProblemDismissedMarker("p")])?.result?.outcome, "skipped");
@@ -193,6 +256,11 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	assert.ok(submission >= 0);
 	withFeedback.splice(submission + 1, 0, hint);
 	assert.equal(reasoningAttempt(id, withFeedback)?.result?.outcome, "assisted");
+	const { studyHistory } = await import("../src/server/study.ts");
+	const report = studyHistory();
+	assert.ok(report.timeline.some(h => h.chatId === id && h.independent && h.concepts.includes("n_c")));
+	assert.doesNotMatch(JSON.stringify(report.timeline), /Private solution/);
+	assert.ok(report.concepts.find(c => c.id === "n_c")?.dimensions.some(d => d.includes("Solved independently")));
 	const ack = completed.messages.find(m => m.role === "toolResult" && m.toolName === "conclude");
 	assert.ok(ack && ack.role === "toolResult");
 	const rejected = { ...hint, content: [...hint.content, fauxToolCall("conclude", conclude, { id: "bad" })] };
@@ -258,6 +326,27 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	assert.equal((await startReasoning(failed.status.token, refuse, true)).id, failed.first!.active);
 	assert.equal((await startReasoning(failed.status.token, refuse, true)).status, 409);
 	assert.equal(reasoningLibrary().status.token, undefined);
+	// Extraction anchors the teaching passage. A later standalone question
+	// can only claim a concept via its explicit, lesson-scoped statement.
+	const claim = nodes.get("n_c")!;
+	graphStore.appendNode({ ...claim, provenance: [{ chatId: lesson.id, messageId: "taught" }] });
+	const check = { type: "check", nodeId: "plan", question: "Which principle?", testedStatement: claim.statement,
+		options: [{ label: "A" }, { label: "B" }], correctAnswer: "B", explanation: "Private explanation" };
+	lesson.messages.push(newUserMessage("Teach me"),
+		{ ...fauxAssistantMessage([fauxText(claim.statement)]), id: "taught" },
+		{ ...fauxAssistantMessage([fauxToolCall("quiz", check, { id: "anchor" })], { stopReason: "toolUse" }), id: "separate" });
+	assert.doesNotMatch(JSON.stringify(mobileSession(lesson).question), /Private principle/);
+	const reply = mobileInput(lesson, { revision: revision(lesson), target: "anchor", action: "answer", values: ["A"], confidence: 90 });
+	assert.ok(reply?.type === "answer");
+	lesson.messages.push(newAnswerResult("anchor", "quiz", reply.answer));
+	chatStore.saveMessages(lesson.id, lesson.messages);
+	const linked = () => studyHistory().timeline.find(e => e.chatId === lesson.id)?.concepts;
+	assert.deepEqual(linked(), ["n_c"]);
+	const question = lesson.messages[2];
+	assert.ok(question?.role === "assistant" && question.content[0]?.type === "toolCall");
+	delete question.content[0].arguments.testedStatement;
+	chatStore.saveMessages(lesson.id, lesson.messages);
+	assert.deepEqual(linked(), []);
 	const read = t.mock.method(graphStore, "readChains", () => { throw new Error("test graph failure"); });
 	t.mock.method(console, "error", () => {});
 	assert.equal((await startReasoning("unavailable", refuse)).status, 500);

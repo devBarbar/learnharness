@@ -10,10 +10,18 @@ If the tutor stops before posing a problem, **Resume** uses the current default 
 
 - The first review becomes available two calendar days after a taught reasoning chain enters the graph. Only live teaching sources count. A chain from imported notes alone is excluded. Lessons without extracted chains have nothing to schedule.
 - An unfinished review comes first. Previously introduced chains due for review come next, oldest due first. The queue introduces up to five new chains each day across all devices. The **new** count is limited to the remaining daily allowance.
-- The gaps after independent solutions are 4, 7, 16 and then 30 days. Later independent solutions continue at 30 days. A hint, error, surrender or request for a retest brings the chain back tomorrow and resets the interval progression. A skip without help defers until tomorrow without moving up or down. A separate tutor reply to submitted work before the verdict or dismissal counts as assistance, even if it was only a clarification.
+- After independent applications, the gaps are 4, 7, 16 and then 30 days. A successful reconstruction schedules a follow-up two days later without advancing the application interval. A hint, error, surrender or retest brings the chain back tomorrow. An execution or careless slip moves the interval back one step. Other assisted attempts reset progression. A skip without help defers until tomorrow without moving up or down. A separate tutor reply to submitted work before the verdict or dismissal counts as assistance, even if it was only a clarification.
 - Dates use the desktop’s local calendar. The intervals are practice defaults. They are separate from flashcard schedules.
 
 The desktop rebuilds progress from saved practice sessions. Refreshing or opening one on another device cannot count the same result twice. Deleting a review session removes its evidence, which can change the schedule. Removing the last teaching source removes that chain from the queue. Generating or discussing a problem uses your configured tutor provider. Checking what’s due makes no model request.
+
+## How the tutor chooses a task
+
+The first review normally asks for an application. Missing the cue leads to reconstruction, choosing a competing method leads to a contrast case, and an incorrect assumption leads to a changed premise. An execution slip calls for a precise retry. After independent work, the tutor varies the setting. The mode stays with the reserved review across devices. The latest incorrect lesson check can redirect a review when its only linked concept is the conclusion. Work on another chain and ordinary practice inform progress without changing the reserved task. Only a scheduled review changes its due date.
+
+Open **Today & progress** on the desktop or **Progress** on iOS to inspect dated attempts, filter confident errors (90% and above) and prepare practice. Scheduled attempts are attached to the conclusion. Ordinary problems with a single target and lesson checks whose explicit tested statement matches exactly one proposition or alias from that lesson can also be linked. The timeline shows the latest 1,000 observations. Unlinked checks still appear in the timeline. Predictions are excluded. Mixed practice draws on up to six taught concepts, favoring difficulties, connections and more than one lesson where available. It leaves out today's recorded re-entry targets and cards already rated today when that history is available.
+
+The summary describes recorded work. A delay is the elapsed time between logged attempts at the same chain, without a guarantee that the learner did no other studying. A confident error suggests a question to investigate. The tutor can review the reasoning in detail in a regular lesson or practice session.
 
 ## What a review tells you
 

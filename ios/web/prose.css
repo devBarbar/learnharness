@@ -1,7 +1,13 @@
 :root { color-scheme: light dark; font-family: -apple-system, sans-serif; line-height: 1.48; -webkit-text-size-adjust: none; overflow-wrap: anywhere; --accent: #007885; }
 @media (prefers-color-scheme: dark) { :root { --accent: #68d5e5; } }
 body { margin: 0; color: CanvasText; background: transparent; }
-main { display: flex; flex-direction: column; gap: 18px; }
+main { display: flex; flex-direction: column; gap: 22px; }
+.figure img { display: block; width: auto; max-width: 100%; max-height: 640px; margin: auto; border-radius: 14px; object-fit: contain; }
+.figure { font-size: .9em; text-align: center; }
+.feedback, .solution, .question, .problem { border-radius: 16px; padding: 1em; background: rgba(96,129,159,.09); }
+.feedback, .solution { border-left: 3px solid var(--accent); background: rgba(35,172,184,.08); }
+.assistant { line-height: 1.57; }
+.user { border-bottom-right-radius: 5px !important; }
 section { min-width: 0; }
 .user { align-self: flex-end; max-width: calc(100% - 60px); background: rgba(35,172,184,.14); padding: 14px; border-radius: 18px; }
 header { color: var(--accent); font-size: .79em; font-weight: 600; text-transform: capitalize; margin-bottom: 5px; }

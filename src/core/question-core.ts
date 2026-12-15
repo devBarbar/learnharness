@@ -254,6 +254,10 @@ const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("chec
  *  calls BECAUSE they trailed every content field — fields generated
  *  first get dropped least. The order is also the authoring order:
  *  commit to the node and the question's role, then write the question. */
+const testedStatement = Type.Optional(Type.String({
+	description: "For checks only, copy the exact single proposition tested, as stated in the lesson or knowledge map. Omit for predictions or ambiguous targets. This attribution stays out of the learner prompt.",
+}));
+
 export const quizInputObject = Type.Object({
 	type: predictCheckType,
 	nodeId: Type.String({
@@ -266,6 +270,7 @@ export const quizInputObject = Type.Object({
 			"For off-map checks use ask_user_question.",
 	}),
 	...quizInputBase.properties,
+	testedStatement,
 });
 
 /** The PROBE-side quiz declaration: the shared authoring contract, no
@@ -335,6 +340,7 @@ export const explainInputObject = Type.Object({
 			"For off-map checks use ask_user_question.",
 	}),
 	...explainInputBase.properties,
+	testedStatement,
 });
 
 /** The DISPLAY parse for persisted explain calls (tool-parts.ts): the
@@ -365,6 +371,7 @@ export const QUIZ_TOOL_NAMES = ["quiz", "explain"] as const;
 export const quizInputSchema = quizInputObject;
 
 export const askInputSchema = Type.Object({
+	reconstruction: Type.Optional(Type.Boolean({ description: "True only for a voluntary, ungraded end-of-lesson reconstruction from memory." })),
 	// No `mode` param — the pi original has none: the mode is inferred from
 	// whether options are present (the dock does exactly this). One less
 	// knob for the model to misuse.

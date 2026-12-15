@@ -36,6 +36,7 @@ export interface SessionEvidenceEvent extends SourcePosition {
 	outcome?: string;
 	rung?: string;
 	missClass?: string;
+	verdictPosition?: SourcePosition;
 }
 export interface SideEvidenceMessage {
 	threadId: string;
@@ -328,7 +329,7 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 					// The original dismiss marker already records the skip; the later
 					// host-synthesized call is replay context, not a second outcome.
 					if (outcome === "dismissed" && m.provider === "synthetic" && m.model === "synthetic-conclude") continue;
-					resultEvents.set(call.resultIndex, { ...position(call.result, call.resultIndex), ...toolMetadata(call), kind: "outcome", pose: active?.pose.position, outcome,
+					resultEvents.set(call.resultIndex, { ...position(call.result, call.resultIndex), ...toolMetadata(call), kind: "outcome", pose: active?.pose.position, verdictPosition: call.position, outcome,
 						...(outcome === "dismissed" ? { dismissed: true } : { text: text(args?.verdict), rung: text(args?.rung), missClass: text(args?.missClass),
 							revealText: active?.solution ?? text(args?.solutionReveal) }) });
 					active = undefined;
@@ -347,14 +348,16 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 			if (row) events.push(row);
 		} else if (m.role === "custom") {
 			const details = obj(m.details);
-			if (m.customType === "practice-thinking" && text(details?.text)) {
+			if (m.customType === "practice-thinking" && (text(details?.text) ||
+				(Array.isArray(details?.images) && details.images.length > 0) ||
+				(Array.isArray(details?.notebook) && details.notebook.length > 0))) {
 				const pose = active?.pose.block.id === details?.problemCallId ? active?.pose : undefined;
-				events.push({ ...position(m, index), kind: "work", text: string(details?.text), pose: pose?.position });
+				events.push({ ...position(m, index), kind: "work", text: text(details?.text) ?? "[Handwritten submission]", pose: pose?.position });
 			} else if (m.customType === "plugin-problem-submission" && active?.plugin) {
 				const plugin = active.plugin;
 				const saved = readPluginProblemSubmission(m.details);
-				if (saved?.problemId === plugin.problemId && saved.pluginId === plugin.pluginId && saved.typeId === plugin.typeId && saved.contractVersion === plugin.contractVersion && text(saved.thinking)) {
-					events.push({ ...position(m, index), kind: "work", text: saved.thinking, pose: active.pose.position });
+				if (saved?.problemId === plugin.problemId && saved.pluginId === plugin.pluginId && saved.typeId === plugin.typeId && saved.contractVersion === plugin.contractVersion) {
+					events.push({ ...position(m, index), kind: "work", text: text(saved.thinking) ?? "[Structured submission]", pose: active.pose.position });
 				}
 			} else if (m.customType === "problem-dismissed" && text(details?.problemCallId)) {
 				const pose = active?.pose.block.id === details?.problemCallId ? active?.pose : undefined;

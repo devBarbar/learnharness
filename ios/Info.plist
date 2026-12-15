@@ -8,6 +8,10 @@
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your Learning Harness desktop over Tailscale to sync lessons and practice.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Dictate your answer or question into the lesson draft.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn your voice into editable text on this device.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Photograph handwritten work to add it to your lesson notebook.</string>
 </dict>

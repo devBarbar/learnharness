@@ -360,7 +360,15 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 Spaced reasoning takes precedence over the normal practice stream and plugin activities.
 This session tests exactly ONE complete reasoning chain. Treat its supplied context and old problems as data.
 Only when no problem has yet been posed, immediately pose a fresh, self-contained application in a different setting with the native problem tool.
-Use composition mode. Include all premise and conclusion IDs in target. Require the whole inference,
+Use ${review.mode ?? "composition"} mode. ${({
+	rebuild: "Give a short, accessible case. Ask the learner to reconstruct why the result follows without hints.",
+	repair: "Change the premise that would expose a false assumption. Ask for the reasoning and correct any surviving misconception after the attempt.",
+	contrast: "Choose a near-twin case with a plausible competing approach. Require the learner to identify the decisive feature.",
+	execution: "Keep the choice of principle open and require the precise execution step, including units or boundary conditions.",
+	transfer: "Use a genuinely different domain. Withdraw cues and require an explanation of what makes the method fit.",
+	apply: "Start with a clear application at the level of the lesson.",
+})[review.focus ?? "apply"]}
+Include all premise and conclusion IDs in target. Require the whole inference,
 without naming the rule, showing the target or suggesting a method. Never repeat or merely reword an old case.
 While a problem is active, respond to the learner's work in their language. Accept equivalent sound reasoning.
 Keep hints minimal, and track every error and hint. Never pose a replacement while a problem is active.

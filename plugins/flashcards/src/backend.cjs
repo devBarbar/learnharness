@@ -238,7 +238,21 @@ function activate(ctx) {
   register('get-state', view);
   register('get-catalog', () => ctx.inference.catalog());
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
-  register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });
+  register('create-deck', ({ name, requestId }) => {
+    const title = requiredText(name, 'Deck name').trim();
+    if (requestId !== undefined) requiredText(requestId, 'Request ID');
+    const hash = fingerprint({ kind: 'create-deck', title });
+    const receipt = requestId && store.get().deckReceipts?.find(r => r.requestId === requestId);
+    if (receipt) {
+      if (receipt.hash !== hash) fail('This request ID was already used for a different deck.');
+      return view();
+    }
+    change(s => {
+      s.decks.push({ id: randomUUID(), name: title, newLimit: 20, propositionIds: [] });
+      if (requestId) (s.deckReceipts ??= []).push({ requestId, hash });
+    });
+    return view();
+  });
   function createManualCard(input, newTarget) {
     const requestId = requiredText(input.requestId, 'Request ID');
     const question = requiredText(input.question, 'Question'), answer = requiredText(input.answer, 'Answer');

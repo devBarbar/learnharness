@@ -6,7 +6,7 @@ import { activeProblemOf, activeProblemOccurrenceOf, pendingPluginQuestionOf, pe
 import { QUESTION_TOOLS, toolQuestionKind } from "../../core/pending.ts";
 import { buildAnswer, questionDataFromCall, toClientQuestion, type QuestionAnswerData, type QuizToolInput } from "../../core/question-core.ts";
 import { projectView } from "../../core/view.ts";
-import { reasoningAttempt, reasoningTarget } from "../../core/spaced-reasoning.ts";
+import { practiceStarter, reasoningAttempt, reasoningTarget } from "../../core/spaced-reasoning.ts";
 
 export function revision(chat: ChatRecord) {
 	return [chat.updatedAt, chat.messages.length, chat.messages.at(-1)?.id, chat.tree?.version ?? 0].join("/");
@@ -44,7 +44,7 @@ export function mobileMath(text: string) {
 
 /** Emit only student-facing material. Raw tool inputs include unrevealed answers. */
 export function mobileSession(chat: ChatRecord) {
-	const items: { role: string; text: string }[] = [];
+	const items: { role: string; text: string; image?: string }[] = [];
 	function add(role: string, text: unknown) {
 		if (typeof text === "string" && text.trim()) items.push({ role, text: mobileMath(text) });
 	}
@@ -56,6 +56,13 @@ export function mobileSession(chat: ChatRecord) {
 		for (const part of message.parts) {
 			if (part.state === "output-error" || part.pluginQuestion || part.pluginProblem) continue;
 			if (part.type === "text") add(message.role, part.text);
+			if (part.type === "tool-show_image" && part.state === "output-available") {
+				const shown = part.output as { snapshotId?: string; caption?: string } | undefined;
+				const snapshot = shown?.snapshotId && chat.imageSnapshots?.[shown.snapshotId];
+				if (snapshot && ["image/jpeg", "image/png"].includes(snapshot.mimeType)) {
+					items.push({ role: "figure", text: mobileMath(shown?.caption ?? ""), image: "data:" + snapshot.mimeType + ";base64," + snapshot.data });
+				}
+			}
 			if (part.type === "data-plan-block") add("plan", (part.data as PlanBlockData).nodes.map(n => "• " + n.title).join("\n"));
 			if (part.type === "data-practice-thinking") add("user", (part.data as { text?: string }).text);
 			if (part.type === "data-practice-next") add("user", "Next problem");
@@ -79,9 +86,10 @@ export function mobileSession(chat: ChatRecord) {
 			}
 		}
 	}
+	const starter = practiceStarter(chat.messages);
 	const review = reasoningAttempt(chat.id, chat.messages);
 	return {
-		title: chat.title, revision: revision(chat), items, plan: livePlan(messages),
+		title: chat.title, revision: revision(chat), items, starter, plan: livePlan(messages),
 		reasoning: review ? review.result?.outcome ?? "active" : reasoningTarget(chat.messages) ? "blocked" : undefined,
 		desktopOnly: Boolean(pendingPluginQuestionOf(chat.messages) || problem?.pluginProblem),
 		question: current && toClientQuestion(current.question),

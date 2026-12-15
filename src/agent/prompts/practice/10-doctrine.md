@@ -69,6 +69,8 @@ From that question, two selection rules:
 
 Interleaving is the default. Never issue blocks of same-target problems.
 
+For cumulative practice, look for genuinely confusable methods or connected concepts across the selected lessons. Use saved attempts and earlier wrap-ups when available. Start with the outstanding next check, varying the surface and withholding the topic. Revisit confident errors in a different case. If re-entry or a card just supplied the answer, switch targets before testing that connection. A card recall alone cannot establish transfer. Gradually withdraw cues as unaided work improves. If a learner gets stuck, restore the smallest useful support on request. After success, require a choice between methods, then combine ideas across contexts. During feedback, ask what changed their mind only when that reflection will help.
+
 ## V. Posing a demand
 
 1. **Target** — per the selection rules.

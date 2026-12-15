@@ -1213,3 +1213,27 @@ test('settings validate atomically and model resolution fails explicitly without
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
 });
+test('mobile deck retries are idempotent and successive scoped tickets stay in one deck', async t => {
+  const h = harness(t, graph());
+  const first = { name: 'First', requestId: 'ios-test-one' };
+  await h.call('create-deck', first);
+  await h.call('create-deck', first);
+  await h.call('create-deck', { name: 'Other', requestId: 'ios-test-two' });
+  assert.equal(h.state().decks.length, 2);
+  const [a, b] = h.state().decks;
+  for (const [deckId, name] of [[a.id, 'Unrelated'], [b.id, 'One'], [b.id, 'Two']]) {
+    const created = await h.call('create-card', { deckId, name, requestId: name, question: name, answer: 'yes' });
+    const { propositionId, cueId } = created;
+    const version = created.state.propositions.find(p => p.id === propositionId).version;
+    const input = { propositionId, cueId, question: name, answer: 'edited', version };
+    await h.call('save-cue', input);
+    await assert.rejects(async () => h.call('save-cue', input), /changed elsewhere/);
+  }
+  for (const expected of ['One', 'Two']) {
+    const { ticket } = await h.call('next-review', { deckIds: [b.id] });
+    assert.equal(ticket.question, expected);
+    await h.call('reveal-review', { ticketId: ticket.id });
+    await h.call('rate-review', { ticketId: ticket.id, rating: 4, requestId: 'rating-' + expected });
+  }
+  assert.equal((await h.call('next-review', {})).ticket.question, 'Unrelated');
+});

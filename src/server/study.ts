@@ -1,0 +1,92 @@
+import { getGraph } from "../core/graph.ts";
+import { chainsForSelection, formatChainLine } from "../core/chains.ts";
+import { newGraphContextMessage } from "../core/native-messages.ts";
+import { claimKey, studyObservations, studyReport, type Observation } from "../core/study.ts";
+import { stores } from "./stores.ts";
+import { projectNativePoseMessages } from "./antigravity-pose.ts";
+
+import { getPluginHost } from "./plugins.ts";
+import { reviewDay, type ReviewFocus } from "../core/spaced-reasoning.ts";
+
+export async function todayHistory() {
+	const recent = new Set<string>();
+	try {
+		const host = await getPluginHost();
+		const data = await host.call("flashcards", "get-state", {}) as {
+			propositions: { id: string; cues: { deleted?: boolean; lastReviewedAt?: number }[] }[];
+		};
+		const today = reviewDay(Date.now());
+		for (const p of data.propositions) if (p.cues.some(c => !c.deleted && (c.lastReviewedAt ?? 0) >= today)) recent.add(p.id);
+	} catch { /* Optional, disabled or unavailable. Study history is independent of cards. */ }
+	return studyHistory(recent);
+}
+
+export function studyHistory(recent = new Set<string>()) {
+	const { graph, events, lessons, titles } = studyEvidence();
+	return { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), titles };
+}
+
+// Spaced reviews already have their own per-chain ledger. Only a later
+// unambiguous wrong lesson check can redirect one, never an overlapping
+// practice task or a same-day re-entry reminder.
+export function checkFocus(events: Observation[], conclusion: string, since: number, fallback: ReviewFocus) {
+	const check = events.filter(e => !e.chainId && !e.mode && e.at > since && e.correct !== undefined &&
+		e.concepts.length === 1 && e.concepts[0] === conclusion).sort((a,b) => b.at - a.at)[0];
+	return check?.correct === false && check.focus ? check.focus : fallback;
+}
+
+export function studyEvidence() {
+	const graph = getGraph(stores.graphStore);
+	const anchors = new Map<string, Map<string, string[]>>();
+	for (const node of graph.nodes) for (const { chatId } of node.provenance) {
+		if (!anchors.has(chatId)) anchors.set(chatId, new Map());
+		const claims = anchors.get(chatId)!;
+		for (const text of [node.statement, ...node.aliases]) {
+			const key = claimKey(text);
+			if (!key) continue;
+			if (!claims.has(key)) claims.set(key, []);
+			const ids = claims.get(key)!;
+			if (!ids.includes(node.id)) ids.push(node.id);
+		}
+	}
+	const conclusions = new Map(graph.chains.map(c => [c.id, c.conclusion]));
+	const events: Observation[] = [];
+	const lessons = new Set<string>();
+	const titles: Record<string, string> = Object.create(null);
+	stores.chatStore.listChats(record => {
+		const messages = projectNativePoseMessages(record);
+		if (record.kind !== "practice") {
+			lessons.add(record.id);
+			titles[record.id] = record.title;
+			for (const message of messages) {
+				if (message.role !== "toolResult" || message.toolName !== "reentry_record" || message.isError) continue;
+				const data = message.details as { chainId?: string; outcome?: string } | undefined;
+				const id = data?.chainId && conclusions.get(data.chainId);
+				if (!id || !data?.outcome || !["held", "partial", "missed"].includes(data.outcome)) continue;
+				events.push({ chatId: record.id, at: message.timestamp, concepts: [id], mode: "reentry",
+					label: "Re-entry · " + data.outcome, detail: "Attempted earlier reasoning after a break.",
+					focus: data.outcome === "held" ? "apply" : "rebuild" });
+			}
+		}
+		events.push(...studyObservations({ ...record, messages }, anchors.get(record.id) ?? new Map()));
+		return messages;
+	});
+	return { graph, events, lessons, titles };
+}
+
+export function studySelection(ids: unknown, practice = false) {
+	if (!Array.isArray(ids) || !ids.length || ids.length > 64 || new Set(ids).size !== ids.length) return;
+	const { nodes } = getGraph(stores.graphStore);
+	const selection = nodes.filter(n => ids.includes(n.id));
+	if (selection.length !== ids.length) return;
+	const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+	const lines = chainsForSelection(selection, stores.graphStore.readChains()).map(c => formatChainLine(c, byId));
+	const marker = newGraphContextMessage(selection.map(({ id, name, statement }) => ({ id, name, statement })), lines);
+	if (practice) {
+		const next = selection.length > 1 ? "Give me cumulative practice across these ideas. Mix methods without naming them and start with a gap in my previous work."
+			: "Give me a fresh problem. " + (studyHistory().concepts.find(c => c.id === selection[0]!.id)?.next ?? "");
+		marker.details = { ...marker.details as object, starter: next };
+		marker.content += "\n[Prepared practice goal] " + next + " Follow the learner's actual message if they change direction.";
+	}
+	return marker;
+}

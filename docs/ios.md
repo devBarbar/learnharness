@@ -11,19 +11,23 @@ The native iPhone and iPad app uses the running Windows app as its server. The s
 
 ## Study
 
-Open a saved lesson or use + to create a lesson or practice session. For new sessions, type your first prompt after creating the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review flashcards** uses the enabled Flashcards core plugin and reviews across all decks.
+Use **Today** for the review queue, recent lessons and suggested practice. **Library** searches saved sessions. **Progress** opens the knowledge graph and attempt history. Select an idea to see related concepts, source lessons and your next exercise. **Cards** lets you create decks, add and edit cards, and review one deck or all decks. Enable Flashcards on Windows first. On iPad the sidebar keeps recent sessions within reach. Use the gear for reading size, appearance and the confidence summary.
 
-**Spaced reasoning** in the library uses the same queue as the desktop home screen. Tap **Start** to get one application problem, or **Resume** to continue the open review on this device. Explain your reasoning by typing or using **Write**. After the verdict, tap **Back to reviews**. **Skip until tomorrow** defers the problem without awarding credit. If another device has already changed the queue, refresh the library. An older desktop server won’t offer this feature.
+Open a saved lesson or use + to create a lesson or practice session. For new sessions, type your first prompt after creating the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review cards** uses the enabled Flashcards core plugin and reviews across all decks.
+
+**Spaced reasoning** on Today uses the same queue as the desktop home screen. Tap **Start** to get one application problem, or **Resume** to continue the open review on this device. Explain your reasoning by typing or using **Write**. After the verdict, tap **Back to reviews**. **Skip until tomorrow** defers the problem without awarding credit. If another device has already changed the queue, refresh the library. An older desktop server won’t offer this feature.
 
 The library refreshes every 12 seconds while visible. An open session checks the server every five seconds, or every two seconds while busy. Pull to refresh sooner. A stale submission is refused. Recheck drafts if you answered on another device. Avoid editing the same OneDrive-backed files from a second desktop server at the same time.
 
 Tap **Plan** in a session with a plan to see the same live topic map as on the desktop. The yellow highlight marks the current topic. Drag to move around after zooming in, pinch or use the zoom buttons, and tap **Fit** to see the whole map again. The outline in the conversation records the plan as first presented.
 
-Lessons, questions, practice and flashcards use bundled Markdown and KaTeX for tables, callouts and math. The app does not load embedded remote media. Use the desktop for files, rich artifacts, the broader knowledge graph, plugins with custom UI and settings. The existing Safari notebook still follows the desktop window.
+Lessons, questions, practice and flashcards use bundled Markdown and KaTeX for tables, callouts and math. The app does not load embedded remote media. Saved lesson images display inline. Use the desktop for interactive demos, original file attachments, custom plugin activities, provider configuration and plugin administration.
+
+The + beside the draft opens dictation, handwriting and text import. On-device dictation requires a supported language and microphone and speech permissions. Import text from a UTF-8 document, an unlocked PDF with selectable text or an image. Review the draft before sending. The original stays on your device. Choose files up to 20 MB, PDFs up to 250 pages and excerpts up to 30,000 UTF-16 units. The existing Safari notebook still follows the desktop window.
 
 ## Answer by hand
 
-Tap **Write** next to the message field. The notebook follows the lesson open in the app even if the desktop is showing a different one. Safari still follows the desktop. Both use the same saved pages. Finish saving before switching devices.
+Tap the pencil in the toolbar or choose **Write in notebook** from the input menu. The notebook follows the lesson open in the app even if the desktop is showing a different one. Safari still follows the desktop. Both use the same saved pages. Finish saving before switching devices.
 
 On iPad, write with Apple Pencil and move the sheet with your fingers. Enable **Finger drawing** in the **…** menu to draw by touch. This is on by default on iPhone. The speech bubble shows or hides the current question or practice problem.
 
