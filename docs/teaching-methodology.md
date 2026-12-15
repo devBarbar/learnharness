@@ -1,42 +1,67 @@
 # The theory of learning and teaching
 
-*(Owner theory, formulated 2026-09-24. This document is the canonical theory layer — the system prompts are a compression of it. Scope: the theory itself, and what it demands of the implementation. Not an implementation spec.)*
+*This is the teaching philosophy behind LearnHarness, originally formulated on 24 September 2026. The [tutor instructions](../src/agent/prompts/README.md) put it into practice.*
 
 ## 1. Two knowledge states
 
 A session is bounded by two states:
 
-- **Current understanding** — everything the learner currently holds. What a learner *holds* is, by definition, what they accept as obviously true. The current state is the set of held propositions: accepted, self-evident, safe to build on.
+- **Current understanding** — what the learner can reason from now. An idea may feel obvious to them. How they explain it, use it or spot a contradiction tells the teacher which connections are safe to build on.
 - **Goal understanding** — the target of the session: what the learner wants to hold that they don't yet. It is often hard for the learner to articulate; pinning it down is part of defining it.
 
 The probing phase defines both states precisely: it brackets the current understanding (what is held, and where it ends) and makes the goal concrete. Teaching then moves the learner from the first state to the second.
 
-## 2. Learning is the goal feeling obviously true
+## 2. Four dimensions of successful learning
 
-The terminal condition of a session is not recall, not being able to answer questions, not coverage — it is that the **goal understanding feels obviously true** to the learner. The strength of understanding is measured in self-evidence. A fact that can be recited but doesn't feel self-evident is not learned; it is memorized, and memorized facts rot. A fact that feels obviously true is held.
+When an idea clicks, the learner has a reason to think they understand it. To see what they can do with it, ask four questions. Each has its own evidence, and the answers can change at different times.
 
-This is also the mechanism of retention: the brain commits fully to a fact only when it is safe to lock in (nothing more fundamental might later contradict it) and when it is connected (held in place by its relations, not by rehearsal). Feeling obviously true *is* the felt experience of both conditions being met.
+| Dimension | Learner's question | What to look for |
+|---|---|---|
+| **Understanding** | Does this make sense to me? | I can explain why a step follows, show it in a drawing or work out what changes when a premise changes. Confidence and a correct choice alone leave the reasoning open. |
+| **Retention** | Can I reconstruct it weeks later? | After a known gap, I can rebuild the reasoning before seeing a reminder or solution. Report the interval actually observed. A retry today leaves retention over weeks untested. |
+| **Independence** | Can I use it without assistance? | I can carry out the relevant steps before a hint, worked example or answer gives them away. Separate the moves I made myself from the ones I completed with help. |
+| **Transfer** | Can I recognize when to use it in a new situation? | In a meaningfully different setting, I choose the relevant idea and show how it fits before anyone names the method. Changing only the numbers leaves that choice untested. |
+
+A lesson can finish when the learner has shown the reasoning behind today's goal. Check the other dimensions when there is a real opportunity. A single attempt can supply evidence for several of them. There is no need to run four tests, keep a lesson open for weeks or combine the results into a score.
+
+### What a progress summary looks like
+
+Suppose a learner asks how they are doing with quantities that change over time. Their work might support this summary.
+
+> **Understanding.** On 3 March you explained why a tank can still fill while the drain is open.
+>
+> **Retention.** On 17 March you reconstructed the rule from memory after two weeks.
+>
+> **Independence.** On 17 March you set up the calculation yourself. You needed a hint to put both rates in the same units.
+>
+> **Transfer.** Untested. In the queue problem on 18 March I told you which rule to use.
+>
+> **Next check.** Try a new situation with rates in different units. Choose the method and set it up before asking for a hint.
+
+Use the learner's own dated examples when available. If the record lacks a date, say which attempt you mean and leave the interval open. If a check was skipped or there is no usable evidence, say what remains untested. If the learner tried and struggled, describe exactly where. An earlier success and a later difficulty can both be true.
+
+Choose the next check to answer the most useful open question. If the learner can explain a method but has only followed worked examples, let them try the familiar task unaided. If they can already do that, change the setting and leave the choice of method to them. To find out what lasted, return after a gap and ask before giving a refresher.
+
+The distinction between immediate performance and lasting learning draws on [Soderstrom and Bjork's review](https://pubmed.ncbi.nlm.nih.gov/25910388/). [Pan and Rickard's meta-analysis](https://pubmed.ncbi.nlm.nih.gov/29733621/) shows that transfer varies with the task. These four questions guide teaching in LearnHarness. They have not been validated as a measurement scale.
 
 ## 3. The click — loose facts collapsing into generators
 
-Learning has a characteristic payoff moment, and it is not the arrival of the final fact. The click is what happens to knowledge already held: loose, lonely facts — known to be true, but held as "that's just how it is," unconnected — collapse into a structure generated by a few base facts. Each loose node that previously had to be held on its own is seen to follow from something more fundamental; the pile becomes a derivation. Knowing why instead of knowing that — the strongest form of understanding, and the clearest felt evidence that structure has been built.
+The click comes when several facts that once seemed arbitrary suddenly follow from a few simpler ideas. A learner might have memorized separate rules for filling and draining a tank. Once they see that the change in water stored equals the amount that entered minus the amount that left, they can reason through both cases from the same starting point.
 
-The session's terminal condition (Section 2) is the end state of the same phenomenon: the goal understanding doesn't land as another loose fact — it is seen to follow from the structure, obvious because it is generated by it.
+When the goal clicks, ask the learner to use the connection in the next check. That can show understanding today. Whether the connection comes back later is a question for a later attempt.
 
 ## 4. Knowledge is structure
 
-Understanding is a graph: **propositions as nodes, connections as edges**. The connections between facts — and the reasoning steps that lead one fact to another — are themselves facts: they can be stated, examined, and held. In the learner's mind, a new proposition that connects to nothing is fragile; a proposition nested inside a structure is self-preserving. All of teaching is the construction of this structure.
+Understanding can be represented as a graph, with **propositions as nodes and connections as edges**. The connections between facts can themselves be stated and examined. A learner who forgets a formula may be able to reconstruct it from those connections. The LearnHarness graph records the ideas covered. The learner's work shows which connections they can reconstruct.
 
-## 5. Teaching = asserting facts in an order, one reasoning step at a time
+## 5. Teach one reasoning step at a time
 
-The atomic act of teaching is exposing the learner to a fact. The whole of a lesson is: **facts, in the right order, each presented in the clearest possible way.**
+Start from what the learner can reason from (Section 1). Attach each new fact to that starting point by a single motivated step, small enough for the learner to follow and explain.
 
-The order is governed by one rule: **move one reasoning step at a time.** Start from what the learner holds (obviously true by definition — Section 1). Each new fact is attached to what is already held by a *single* reasoning step. A single step is small enough to be fully understood at once — and because it follows from what is held, it doesn't merely follow logically; it lands as obviously true itself.
+This serves two purposes.
 
-Two consequences follow immediately:
-
-- **Every landing is self-evident.** Each step extends the held structure by one connection, so the new fact inherits the obviousness of what it rests on. The whole session is a chain of small "of course" moments, ending at the goal.
-- **Errors surface instantly.** A gap or misconception reveals itself the moment it's stepped on — not three nodes later, when everything built on it is corrupted. Because the step was small, the failure is precisely localized; strengthen or repair the weak spot *before continuing*, and never build on anything not yet held as obviously true.
+- **Make the reasoning visible.** Each step adds one connection that the learner can examine.
+- **Catch errors early.** If the connection breaks, locate and repair it before building on it.
 
 ## 6. Foundations
 
@@ -55,7 +80,7 @@ The learner has finite mental effort per session. Optimize its **proportion**, n
 - **Maximize** the fraction going into direct contact with the material — the actual installation of understanding: following steps, answering checks, holding the new facts.
 - **Minimize** everything that is not direct installation: logistics. Figuring out what to learn, in what order, from what source. Researching, fact-checking, planning, resource-finding, judging reliability.
 
-The point is *not* to reduce the learner's effort — struggle with the material is how it locks in. The point is that all of it goes into the material. The system absorbs the logistics; the learner never does.
+The system handles logistics so the learner can spend that effort making sense of the material, retrieving ideas and applying them.
 
 ### 7b. The minimal tree — the smallest dependency graph from current to goal
 
@@ -81,7 +106,7 @@ Explicitness is a tool. The measure of a step's presentation is a single questio
 
 ## 9. Checks — after every reasoning step
 
-Every reasoning step ends with a check: a graded question verifying that the step actually landed. This is not bookkeeping; it is the error-catching mechanism of Section 5 — a step that didn't land is found the moment it's stepped on, precisely localized by the check, and strengthened before anything is built on it.
+Every reasoning step ends with a check. Read the reasoning behind the answer. A sound explanation with an arithmetic slip calls for a different repair than a correct guess. Use what the learner saw just before the check to judge what they had to supply themselves.
 
 The cadence also shapes the session's rhythm: each check pauses the lesson for the learner's answer, so teaching advances in a rhythm of step → check → repair-or-continue. *(Locked decision, 2026-09-24: one check per reasoning step. If the rhythm proves unpleasant in practice, revisit — but the default is every step.)*
 
@@ -95,3 +120,5 @@ Criteria the theory establishes for the system (not the spec — the spec follow
 4. **The plan tree's resolution must not leak into the lesson.** Plan nodes are structural landmarks, not lesson segments. The lesson is not divided into "Node N" chapters — the plan is the map, not the road.
 5. **Delivery is efficient by default.** No meta-narration of the method, no labeled segments for their own sake, no restating structure the learner can see. Explicitness only where it serves absorption (Section 8).
 6. **The system owns the logistics.** Research, fact-checking, planning, ordering, source-finding — none of it is the learner's problem (Section 7a). The agent does it out-of-band or absorbs it silently; the learner's effort is spent only on the material.
+7. **Keep the four dimensions separate over time.** Use the probe to choose where to begin, immediate checks to guide teaching and later attempts to see what the learner can reconstruct and use. [Re-entry](re-entry.md) and [spaced reasoning](spaced-reasoning.md) can provide those opportunities. A scheduled review, a completed lesson or a graph entry alone supplies no evidence of ability.
+8. **Summarize progress from available work.** At a lesson wrap-up or on request, give a brief account of each dimension and suggest one useful next check. When [session tools](architecture.md#teaching-and-practice) are available, compare relevant attempts and the help that preceded them. Otherwise state the limits of the current exchange. Preserve the learner's control over when to continue.

@@ -17,7 +17,9 @@ The side-question base is not an editable segment (it is not listed in Settings)
 
 Practice has its own base and doctrine. Its shared appendix is explicitly allowlisted in the loader: `10-voice.md`, `15-accuracy.md`, `16-mental-model.md`, `17-learning-evidence.md`, `18-saved-session-evidence.md`, `35-side-conversations.md` and `40-formatting.md`, in sorted order. Other shared fragments do **not** automatically enter practice. Adding a new shared fragment includes it in prober/teacher discovery, but not practice unless the allowlist changes.
 
-`17-learning-evidence.md` distinguishes graph coverage from current reasoning for all three main agents. `18-saved-session-evidence.md`, including any override at that key, enters their prompts only when the shared `query_sessions` and `grep_sessions` tool gate is open. Neither fragment enters side-chat or worker prompts.
+`17-learning-evidence.md` gives all three main agents the [four dimensions of learning](../../../docs/teaching-methodology.md#2-four-dimensions-of-successful-learning) and the rules for progress summaries. A probe hands off the evidence needed to plan. A lesson can close once the reasoning behind its goal is demonstrated. Practice keeps individual verdicts short and preserves the pause after a problem.
+
+`18-saved-session-evidence.md`, including any override at that key, enters their prompts only when the shared `query_sessions` and `grep_sessions` tool gate is open. Without those tools, including in spaced reasoning, tutors must limit their claims to the evidence available in context. Neither fragment enters side-chat or worker prompts.
 
 ## Overrides and defaults
 

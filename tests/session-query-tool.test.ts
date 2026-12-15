@@ -20,6 +20,7 @@ const { runResearcherAgent } = await import("../src/agent/subagents/researcher.t
 const { querySavedSessions, grepSavedSessions, savedSessionMemory } = await import("../src/server/session-query/evidence.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
+const { mobileInput, mobileSession } = await import("../src/server/companion/mobile-session.ts");
 test.after(() => rm(data, { recursive: true, force: true }));
 const chats = path.join(data, "chats");
 await mkdir(chats);
@@ -109,9 +110,20 @@ test("all main agents keep current-evidence doctrine and gate both memory tools 
 		};
 		const agents = [createProberAgent(proberContext, options), createTeacherAgent(undefined, options),
 			createPracticeAgent({ chatId: assistedPractice.id, chatStore }, { ...options, chatId: assistedPractice.id })];
+		assert.match(agents[0]!.state.systemPrompt, /Do not extend the probe to fill four boxes/);
+		assert.match(agents[1]!.state.systemPrompt, /At the natural lesson wrap-up/);
+		assert.match(agents[2]!.state.systemPrompt, /A same-session retest leaves long-term retention open/);
 		for (const agent of agents) {
 			assert.deepEqual(agent.state.tools.filter(tool => memoryTools.includes(tool.name)).map(tool => tool.name), enabled === false ? [] : memoryTools);
-			assert.match(agent.state.systemPrompt, currentEvidence);
+			const prompt = agent.state.systemPrompt;
+			assert.match(prompt, currentEvidence);
+			assert.match(prompt, /\*\*Understanding\*\*.*explain why/);
+			assert.match(prompt, /\*\*Retention\*\*.*known delay.*before a reminder/);
+			assert.match(prompt, /\*\*Independence\*\*.*before hints/);
+			assert.match(prompt, /\*\*Transfer\*\*.*different situation/);
+			assert.match(prompt, /dated example.*untested.*Never combine these into a score/);
+			assert.match(prompt, /one useful next check without starting it/);
+			assert.doesNotMatch(prompt, /self-preserving|Understood facts don't|committed to .instantly and safely/);
 			if (enabled === false) assert.doesNotMatch(agent.state.systemPrompt, savedEvidence);
 			else {
 				assert.match(agent.state.systemPrompt, /## Evidence from saved sessions/);
@@ -159,4 +171,52 @@ test("running queries see fresh saves and original side and practice evidence", 
 	const extra = chatStore.createChat("Added after the previous SQL call");
 	const fresh = await querySavedSessions(`SELECT title FROM sessions WHERE session_id='${extra.id}'`);
 	assert.deepEqual(fresh.rows, [[extra.title]]);
+});
+
+test("a mobile progress request can use dated work and a hint in order, without opening a new problem", async () => {
+	const chat = chatStore.createChat("Review my progress", "practice");
+	chatStore.saveSettings(chat.id, { model });
+	const text = "How am I doing with composite rates?";
+	const input = mobileInput(chat, { action: "text", text, revision: mobileSession(chat).revision });
+	assert.ok(input);
+	const faux = createFauxCore({});
+	const summary = [
+		"Understanding. On 17 February you connected the two rates after a cue.",
+		"Retention. A delayed reconstruction is untested here.",
+		"Independence. You found the outer rate yourself and needed help identifying the inner rate.",
+		"Transfer. Choosing the method in a different setting remains untested.",
+		"Next check. Try a new setting without a cue.",
+	].join("\n\n");
+	faux.setResponses([
+		context => {
+			const prompt = getCurrentSystemPrompt(context.messages);
+			assert.match(prompt, /progress summary alone.*wait for permission to practice/);
+			// Exercise the date expression given to the model against the actual SQLite tool.
+			const date = prompt.match(/\x60(date\(at_ms[^\x60]+\))\x60/)?.[1];
+			assert.ok(date);
+			const sql = `SELECT ${date},kind,text,rung FROM events WHERE session_id='${assistedPractice.id}' ORDER BY message_index,part_index`;
+			return fauxAssistantMessage([fauxToolCall("query_sessions", { sql }, { id: "history" })], { stopReason: "toolUse" });
+		},
+		context => {
+			const result = context.messages.find(m => m.role === "toolResult" && m.toolCallId === "history");
+			assert.ok(result?.role === "toolResult" && result.content[0]?.type === "text");
+			const { rows, coverage } = JSON.parse(result.content[0].text) as SessionQueryResult;
+			assert.equal(coverage.complete, false, "an unreadable session limits the comparison");
+			assert.deepEqual(rows.map(row => row[1]), ["problem", "work", "tutor_text", "work", "outcome"]);
+			assert.equal(rows[1]![0], "2025-02-17");
+			assert.match(String(rows[1]![2]), /I get 10/);
+			assert.match(String(rows[2]![2]), /inner expression/);
+			assert.equal(rows[4]![3], "R1");
+			return fauxAssistantMessage(summary);
+		},
+	]);
+	const response = await handleChatInput(chat.id, input, opts => createPracticeAgent({ chatId: chat.id, chatStore },
+		{ ...opts, engine: { model: faux.getModel(), streamFn: faux.streamSimple } }));
+	if (!response.ok) assert.fail(await response.text());
+	const turn = runningTurn(chat.id);
+	if (turn) await new Response(turn.subscribe()).text();
+	const session = mobileSession(chatStore.getChat(chat.id)!);
+	assert.equal(session.problem, undefined);
+	assert.equal(session.question, undefined);
+	assert.deepEqual(session.items, [{ role: "user", text }, { role: "assistant", text: summary }]);
 });

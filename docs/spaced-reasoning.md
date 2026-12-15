@@ -14,3 +14,7 @@ If the tutor stops before posing a problem, **Resume** uses the current default 
 - Dates use the desktop’s local calendar. The intervals are practice defaults. They are separate from flashcard schedules.
 
 The desktop rebuilds progress from saved practice sessions. Refreshing or opening one on another device cannot count the same result twice. Deleting a review session removes its evidence, which can change the schedule. Removing the last teaching source removes that chain from the queue. Generating or discussing a problem uses your configured tutor provider. Checking what’s due makes no model request.
+
+## What a review tells you
+
+A review outcome sets the next date. For a fuller picture, ask about [understanding, retention, independence and transfer](teaching-methodology.md#2-four-dimensions-of-successful-learning). A tutor in a spaced review can discuss the work in that chat. For a comparison across dates, ask in a regular lesson or practice session with **Settings → Agent → Tools → Session tools** enabled. A missed calculation after choosing the right method in a new setting can still show transfer.

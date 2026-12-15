@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { reasoningAttempt, reasoningKey, reasoningQueue, reviewDate, reviewDay, type ReasoningAttempt } from "../src/core/spaced-reasoning.ts";
 import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, antigravityPoseErrorId } from "../src/core/contracts/antigravity.ts";
 import { mobileInput, mobileSession, revision } from "../src/server/companion/mobile-session.ts";
@@ -102,13 +102,21 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	const pose = { mode: "composition", statement: "Fresh example", target: [...nodes.keys()], modelSolution: "Private solution" };
 	const conclude = { outcome: "solved", verdict: "Correct", rung: null, missClass: null, retest: false };
 	faux.setResponses([
-		() => fauxAssistantMessage([fauxToolCall("problem", pose, { id: "p" })], { stopReason: "toolUse" }),
+		context => {
+			const prompt = getCurrentSystemPrompt(context.messages);
+			assert.match(prompt, /Keep four dimensions separate/);
+			assert.match(prompt, /only have this exchange/);
+			assert.match(prompt, /hidden target or solution/);
+			assert.doesNotMatch(prompt, /query_sessions|grep_sessions/);
+			assert.ok(!getCurrentTools(context.messages).some(tool => ["query_sessions", "grep_sessions"].includes(tool.name)));
+			return fauxAssistantMessage([fauxToolCall("problem", pose, { id: "p" })], { stopReason: "toolUse" });
+		},
 		() => fauxAssistantMessage([fauxToolCall("conclude", conclude, { id: "c" })], { stopReason: "toolUse" }),
 		() => fauxAssistantMessage([fauxText("Good work.")]),
 	]);
 	const run: typeof handleChatInput = async (id, input) => {
 		const res = await handleChatInput(id, input, opts => createPracticeAgent({ chatId: id, chatStore, graphNodes: () => [...nodes.values()] },
-			{ messages: opts.messages, engine: { model: faux.getModel(), streamFn: faux.streamSimple } }));
+			{ ...opts, engine: { model: faux.getModel(), streamFn: faux.streamSimple } }));
 		if (!res.ok) assert.fail(await res.text());
 		const turn = runningTurn(id);
 		if (turn) await new Response(turn.subscribe()).text();

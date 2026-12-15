@@ -26,8 +26,10 @@ Instead of just giving you an explanation, it uses your answers and thinking to 
 
 1. **Measure.** Before teaching, the agent finds where your understanding ends on each part the lesson depends on. Your answers, confidence, and thinking show it where to start.
 2. **Plan.** It works out a dependency map from that starting point to your goal. You can see the plan, and the lesson adapts when your understanding turns out different.
-3. **Teach.** Each step builds on something you already understand. You predict, get an explanation, and check your understanding. Confusions are repaired before anything is built on them. The aim is for the goal to feel obviously true, not merely familiar.
+3. **Teach.** Each step builds on something you already understand. You predict, get an explanation, and check your understanding. The tutor uses your reasoning to find and repair gaps before building on them.
 4. **Practice.** Separate sessions pose varied problems that require the right knowledge to come to mind without being named first. Problems and hints adapt to your reasoning.
+
+**Check your progress.** Ask “How am I doing with compound interest?” in a lesson or practice chat. The tutor considers [four dimensions](docs/teaching-methodology.md#2-four-dimensions-of-successful-learning) separately. Can you explain why it works (**understanding**), reconstruct it later (**retention**), use it without help (**independence**) and recognize when it fits a new situation (**transfer**)? The summary uses dated examples where available, points out what remains untested and suggests one next check.
 
 **Think out loud.** The thinking fields let you explain your reasoning, uncertainties, and reactions in your own words. This is how the agent gets a detailed picture rather than just a record of right and wrong answers. You can type or use dictation.
 
