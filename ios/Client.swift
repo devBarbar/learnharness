@@ -6,7 +6,17 @@ struct Lesson: Decodable, Identifiable {
     let busy, pending: Bool
 }
 
-struct Library: Decodable { let lessons: [Lesson] }
+struct ReasoningQueue: Decodable {
+    let due, fresh: Int
+    let resume: Bool
+    let canDefer: Bool?
+    let nextDate: String?
+    let token: String?
+}
+struct Library: Decodable {
+    let lessons: [Lesson]
+    let reasoning: ReasoningQueue?
+}
 struct Created: Decodable { let id: String }
 struct Grant: Decodable { let token: String }
 struct Receipt: Decodable { let ok: Bool }
@@ -35,6 +45,7 @@ struct Session: Decodable {
     let plan: Plan?
     let question: Question?
     let problem: Problem?
+    let reasoning: String?
     let busy, desktopOnly, failed: Bool
 }
 

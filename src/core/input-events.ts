@@ -33,6 +33,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import type { LhMessage } from "./native-messages.ts";
 import type { NotebookAttachment } from "./contracts/notebook.ts";
+import { reasoningTarget } from "./spaced-reasoning.ts";
 import {
 	activeProblemOf,
 	activeProblemOccurrenceOf,
@@ -350,6 +351,7 @@ export function inputAppends(
 			return [...dismissalConclusion(record), newThinkingMessage(input.problemCallId, input.text, input.images, notebook)];
 		}
 		case "next": {
+			if (reasoningTarget(record.messages)) throw new ChatInputError("Start the next review from Spaced reasoning.");
 			// Honest 400s, the thinking gate's discipline: the signal is a
 			// between-problems affordance — practice sessions only, nothing
 			// active (mid-problem input rides the dock), and the client gates

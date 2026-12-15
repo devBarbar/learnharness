@@ -43,6 +43,8 @@ What you are taught accumulates as propositions and reasoning chains: individual
 
 Future teaching sessions can read the graph instead of starting from scratch. Practice sessions can draw their material from it. It stores the ideas and their connections, not ratings of your ability.
 
+**[Spaced reasoning](docs/spaced-reasoning.md)** revisits the reasoning behind earlier lessons through fresh problems. Start on the desktop, iPhone or iPad and resume the same problem on another device.
+
 ![LearnHarness knowledge graph](docs/assets/knowledge-graph.png)
 
 ## Download and get started

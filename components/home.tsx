@@ -20,6 +20,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
+import { SpacedReasoning } from "@/components/spaced-reasoning";
 import type { TurnUsage } from "@/src/core";
 
 /**
@@ -226,6 +227,7 @@ export function Home({
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
+					<SpacedReasoning disabled={busy || dictation.active} onSetup={configured ? undefined : () => setSetupOpen(true)} />
 					<ComposerActions
 						picker={(practiceProps.length > 0 || mode === "practice") && (
 							<NodePickerControl

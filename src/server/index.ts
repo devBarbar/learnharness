@@ -5,6 +5,7 @@
  */
 
 export * from "./chat-handler.ts";
+export { reasoningLibrary, startReasoning } from "./spaced-reasoning.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
 export { projectNativePoseMessages } from "./antigravity-pose.ts";

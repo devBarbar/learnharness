@@ -6,6 +6,7 @@ import { activeProblemOf, activeProblemOccurrenceOf, pendingPluginQuestionOf, pe
 import { QUESTION_TOOLS, toolQuestionKind } from "../../core/pending.ts";
 import { buildAnswer, questionDataFromCall, toClientQuestion, type QuestionAnswerData, type QuizToolInput } from "../../core/question-core.ts";
 import { projectView } from "../../core/view.ts";
+import { reasoningAttempt, reasoningTarget } from "../../core/spaced-reasoning.ts";
 
 export function revision(chat: ChatRecord) {
 	return [chat.updatedAt, chat.messages.length, chat.messages.at(-1)?.id, chat.tree?.version ?? 0].join("/");
@@ -61,7 +62,8 @@ export function mobileSession(chat: ChatRecord) {
 			if (part.type === "tool-problem" && part.toolCallId !== problem?.toolCallId) {
 				add("problem", (part.input as { statement?: string })?.statement);
 			}
-			if (part.type === "tool-conclude" && part.state === "output-available") add("solution", part.reveal);
+			if (part.type === "tool-conclude" && part.state === "output-available" &&
+				(part.input as { outcome?: string } | undefined)?.outcome !== "dismissed") add("solution", part.reveal);
 			if (!QUESTION_TOOLS.some(tool => part.type === "tool-" + tool)) continue;
 			const answer = part.output as QuestionAnswerData | undefined;
 			if (!answer?.questionText) continue;
@@ -77,8 +79,10 @@ export function mobileSession(chat: ChatRecord) {
 			}
 		}
 	}
+	const review = reasoningAttempt(chat.id, chat.messages);
 	return {
 		title: chat.title, revision: revision(chat), items, plan: livePlan(messages),
+		reasoning: review ? review.result?.outcome ?? "active" : reasoningTarget(chat.messages) ? "blocked" : undefined,
 		desktopOnly: Boolean(pendingPluginQuestionOf(chat.messages) || problem?.pluginProblem),
 		question: current && toClientQuestion(current.question),
 		problem: problem && !problem.pluginProblem ? { id: problem.toolCallId, statement: (problem.input as { statement: string }).statement } : undefined,
@@ -117,6 +121,6 @@ export function mobileInput(chat: ChatRecord, body: MobileRequest): ChatInput | 
 		if (!occurrence || problem.pluginProblem || body.action !== "thinking" || body.target !== problem.toolCallId || !text) return;
 		return { type: "thinking", problemCallId: problem.toolCallId, text, occurrence };
 	}
-	if (body.action === "next" && chat.kind === "practice" && chat.messages.length) return { type: "next" };
+	if (body.action === "next" && chat.kind === "practice" && chat.messages.length && !reasoningTarget(chat.messages)) return { type: "next" };
 	if (body.action === "text" && text) return { type: "text", text };
 }

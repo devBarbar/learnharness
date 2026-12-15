@@ -13,6 +13,8 @@ The native iPhone and iPad app uses the running Windows app as its server. The s
 
 Open a saved lesson or use + to create a lesson or practice session. For new sessions, type your first prompt after creating the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review flashcards** uses the enabled Flashcards core plugin and reviews across all decks.
 
+**Spaced reasoning** in the library uses the same queue as the desktop home screen. Tap **Start** to get one application problem, or **Resume** to continue the open review on this device. Explain your reasoning by typing or using **Write**. After the verdict, tap **Back to reviews**. **Skip until tomorrow** defers the problem without awarding credit. If another device has already changed the queue, refresh the library. An older desktop server won’t offer this feature.
+
 The library refreshes every 12 seconds while visible. An open session checks the server every five seconds, or every two seconds while busy. Pull to refresh sooner. A stale submission is refused. Recheck drafts if you answered on another device. Avoid editing the same OneDrive-backed files from a second desktop server at the same time.
 
 Tap **Plan** in a session with a plan to see the same live topic map as on the desktop. The yellow highlight marks the current topic. Drag to move around after zooming in, pinch or use the zoom buttons, and tap **Fit** to see the whole map again. The outline in the conversation records the plan as first presented.

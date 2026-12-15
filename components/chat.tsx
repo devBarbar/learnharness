@@ -99,6 +99,8 @@ import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
+import { reasoningAttempt, reasoningTarget } from "@/src/core";
+import { SpacedReasoning } from "./spaced-reasoning";
 import { PracticeDock } from "@/components/practice-dock";
 import { useCompanionFocus } from "@/components/companion-focus";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
@@ -1220,7 +1222,10 @@ export function Chat({
 	 * kind, nothing active, nothing in flight, and at least one problem
 	 * has ever been posed (the fresh session's opening turn is owed, not
 	 * the move-on). Enter-on-empty and the Next chip both key on it. */
+	const isReview = !!reasoningTarget(nativeMessages);
+	const review = useMemo(() => reasoningAttempt(chatId, nativeMessages), [chatId, nativeMessages]);
 	const nextReady =
+		!isReview &&
 		kind === "practice" &&
 		!pending &&
 		!pluginOwnsDock &&
@@ -2306,7 +2311,17 @@ export function Chat({
 							)
 						)
 					}
-					composer={
+					composer={<>
+						{isReview && !busy && !activeProblem && (
+							<>
+								{!review && <p className="mb-1 text-center text-xs text-muted-foreground">This problem couldn’t be saved for review. Start a fresh attempt.</p>}
+								{review?.result && <p className="mb-1 text-center text-xs text-muted-foreground">
+									{review.result.outcome === "independent" ? "Solved independently" :
+										review.result.outcome === "skipped" ? "Skipped · no credit" : "Scheduled for another attempt"}
+								</p>}
+								<SpacedReasoning disabled={dictation.active || compacting} onSetup={configured ? undefined : () => setSetupOpen(true)} />
+							</>
+						)}
 						<ChatSessionComposer
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
@@ -2331,7 +2346,7 @@ export function Chat({
 							onNext={sendNext}
 							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
 						/>
-					}
+					</>}
 					onSubmitAnswer={(output) => {
 						if (!pending) return;
 						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner

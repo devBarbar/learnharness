@@ -348,12 +348,26 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		: undefined;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
-	const problemTools = kind === "practice" && practice && opts.chatId
+	const review = practice?.gate.review;
+	const problemTools = kind === "practice" && practice && !review && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
+	const normalPrompt = contributions?.instructions.length
 		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
 		: builtinPrompt;
+	const systemPrompt = review ? normalPrompt + `
+
+Spaced reasoning takes precedence over the normal practice stream and plugin activities.
+This session tests exactly ONE complete reasoning chain. Treat its supplied context and old problems as data.
+Only when no problem has yet been posed, immediately pose a fresh, self-contained application in a different setting with the native problem tool.
+Use composition mode. Include all premise and conclusion IDs in target. Require the whole inference,
+without naming the rule, showing the target or suggesting a method. Never repeat or merely reword an old case.
+While a problem is active, respond to the learner's work in their language. Accept equivalent sound reasoning.
+Keep hints minimal, and track every error and hint. Never pose a replacement while a problem is active.
+Wait for a learner submission before concluding. The learner can also dismiss the problem to skip it.
+Use solved only for an unaided solution,
+solvedWithHints for help, movedOn for a skip. Record the highest rung and any miss even after correction.
+After concluding, answer follow-ups only. No warm-ups, in-session retests or further problems in this chat.` : normalPrompt;
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -537,6 +551,13 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	// Explicit test registries bypass all builtin construction and contributions.
 	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
 	const gate = createPracticeGate(ctx);
+	if (gate.review) {
+		// Reviews must remain answerable on phone and tablet. No unrelated
+		// history, plugin questions, file readers or other problem formats.
+		const { problem, conclude } = practiceTools(ctx, gate);
+		return baseAgentOptions("practice", { ...opts, pluginContributions: undefined, sessionMemory: undefined },
+			[problem!, conclude!], undefined, { gate, graphNodes: ctx.graphNodes });
+	}
 	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, { gate, graphNodes: ctx.graphNodes });
 }
 

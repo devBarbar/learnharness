@@ -18,6 +18,7 @@ import { Type, type Static } from "typebox";
 import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
+import { reasoningAttempt, reasoningTarget, type ReasoningTarget } from "../../core/spaced-reasoning.ts";
 import { readTool } from "./read.ts";
 import { lsTool } from "./ls.ts";
 import { findTool } from "./find.ts";
@@ -61,13 +62,27 @@ export interface PracticeToolContext {
  *  this closure — the intra-turn truth the record cannot hold yet. */
 export interface PracticeGate {
 	problemActive: boolean;
+	review?: ReasoningTarget;
+	reviewClosed?: boolean;
+	reviewSubmitted?: boolean;
 }
 
 /** Seed the turn's gate from the record (result-aware activeProblemOf —
  *  only a cleanly-posed problem counts). */
 export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
 	const record = ctx.chatStore.getChat(ctx.chatId);
-	return { problemActive: record ? activeProblemOf(record.messages) !== null : false };
+	const review = record && reasoningTarget(record.messages);
+	const attempt = review && reasoningAttempt(ctx.chatId, record.messages);
+	return {
+		problemActive: record ? activeProblemOf(record.messages) !== null : false,
+		...(review && {
+			review,
+			// A blocked session has released its reservation. Only the queue
+			// can issue a fresh attempt, even if this chat is still open.
+			reviewClosed: !attempt || !!attempt.result,
+			reviewSubmitted: record.messages.some(m => m.role === "custom" && m.customType === "practice-thinking"),
+		}),
+	};
 }
 
 // ─── problem: the pose ───────────────────────────────────────────────────────
@@ -122,8 +137,20 @@ export function problemTool(
 }
 
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
-export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
+export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[]; statement?: string; mode?: string }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
+	if (gate.review) {
+		if (gate.reviewClosed) return invalidInputResult(toolName, ["This review is complete. Do not pose another problem."]);
+		const { targets, previous } = gate.review;
+		if (toolName !== "problem" || input.mode !== "composition" || input.target?.length !== targets.length ||
+			!targets.every(id => input.target?.includes(id))) {
+			return invalidInputResult(toolName, ["Use problem in composition mode with every premise and conclusion id from the review, exactly once."]);
+		}
+		const normalized = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase().slice(0, 1200);
+		if (!input.statement?.trim() || previous.some(s => normalized(s) === normalized(input.statement!))) {
+			return invalidInputResult(toolName, ["Choose a new concrete situation for this chain."]);
+		}
+	}
 	if (graphNodes && input.target?.length) {
 		const list = graphNodes();
 		const unknown = input.target.filter(target => resolveTargetId(target, list) === null);
@@ -186,7 +213,11 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 			if (!gate.problemActive) {
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
 			}
+			if (gate.review && !gate.reviewSubmitted) {
+				return invalidInputResult("conclude", ["Wait for the learner to submit their work before concluding this review."]);
+			}
 			gate.problemActive = false;
+			if (gate.review) gate.reviewClosed = true;
 			return concludeResult();
 		},
 	};

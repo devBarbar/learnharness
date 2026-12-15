@@ -411,6 +411,7 @@ function applyResultTo(part: LhViewPart | undefined, result: ToolResultMessage):
 function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 	switch (marker.customType) {
 		case "graph-context": {
+			if (marker.display === false) return;
 			// The session's map context (owner, 2026-10-04): user-side —
 			// a minimal collapsible card ABOVE the first user message;
 			// never a text bubble (scaffolding, like the thinking card).

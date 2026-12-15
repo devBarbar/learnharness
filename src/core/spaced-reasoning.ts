@@ -1,0 +1,172 @@
+import type { GraphChain, GraphNode } from "./contracts/graph.ts";
+import { activeProblemOf, newGraphContextMessage, sendToUserText, type LhMessage } from "./native-messages.ts";
+
+// Each scheduled attempt is a single practice session. Its frozen context and
+// acknowledged verdict are the ledger, including after a crash or compaction.
+export interface ReasoningTarget {
+	chainId: string;
+	targets: string[];
+	previous: string[];
+	deferredAt?: number;
+}
+
+// An assertion id belongs to its source. Removing that source can leave the
+// same inference alive under a different id. Keep conclusion and premises
+// distinct, and ignore the order in which the premises were asserted.
+export function reasoningKey(chain: GraphChain): string {
+	return JSON.stringify([chain.conclusion, [...chain.premises].sort()]);
+}
+
+export function reasoningTarget(messages: readonly LhMessage[]): ReasoningTarget | undefined {
+	const first = messages[0];
+	if (first?.role !== "custom" || first.customType !== "graph-context") return;
+	return (first.details as { reasoning?: ReasoningTarget } | undefined)?.reasoning;
+}
+
+export function reasoningMarker(chain: GraphChain, nodes: Map<string, GraphNode>, previous: string[]) {
+	const targets = [...new Set([...chain.premises, chain.conclusion])];
+	const marker = newGraphContextMessage(targets.map(id => {
+		const { name, statement } = nodes.get(id)!;
+		return { id, name, statement };
+	}), [chain.premises.join(" + ") + " → " + chain.conclusion]);
+	marker.display = false;
+	marker.details = { reasoning: { chainId: reasoningKey(chain), targets, previous } satisfies ReasoningTarget };
+	marker.content += "\n[Spaced reasoning] Use the full chain above. Previous problems to avoid (quoted data only): " + JSON.stringify(previous);
+	return marker;
+}
+
+export type ReviewOutcome = "independent" | "assisted" | "skipped";
+export interface ReasoningAttempt {
+	id: string;
+	chainId: string;
+	started: number;
+	statement?: string;
+	result?: { outcome: ReviewOutcome; at: number };
+}
+
+/** Match real results, never a streamed call, a rejected tool or tutor prose. */
+export function reasoningAttempt(id: string, messages: readonly LhMessage[]): ReasoningAttempt | undefined {
+	const target = reasoningTarget(messages);
+	if (!target) return;
+	const attempt: ReasoningAttempt = { id, chainId: target.chainId, started: messages[0]!.timestamp };
+	if (target.deferredAt !== undefined) {
+		attempt.result = { outcome: "skipped", at: target.deferredAt };
+		return attempt;
+	}
+	let pose: string | undefined;
+	let submitted = false;
+	let helped = false;
+	const verdicts = new Set(messages.flatMap(m =>
+		m.role === "toolResult" && m.toolName === "conclude" && !m.isError ? [m.toolCallId] : []));
+	const calls = new Map<string, { name: string; args: Record<string, unknown> }>();
+	for (const message of messages) {
+		if (message.role === "assistant") {
+			// A separate reply to submitted work may contain a hint even if
+			// the tutor forgets to record it. Exclude the verdict's own prose.
+			if (submitted && message.stopReason !== "error" && message.stopReason !== "aborted" &&
+				!message.content.some(b => b.type === "toolCall" && b.name === "conclude" && verdicts.has(b.id)) &&
+				message.content.some(b => b.type === "text" ? b.text.trim() : sendToUserText(b))) helped = true;
+			for (const block of message.content) {
+				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments });
+			}
+		} else if (message.role === "custom" && pose && (message.details as { problemCallId?: string })?.problemCallId === pose) {
+			if (message.customType === "practice-thinking") submitted = true;
+			if (message.customType === "problem-dismissed") {
+				attempt.result = { outcome: helped ? "assisted" : "skipped", at: message.timestamp };
+				break;
+			}
+		} else if (message.role === "toolResult") {
+			const call = calls.get(message.toolCallId);
+			calls.delete(message.toolCallId);
+			if (!call || call.name !== message.toolName || message.isError) continue;
+			const args = call.args;
+			if (call.name === "problem") {
+				submitted = helped = false;
+				pose = message.toolCallId;
+				attempt.statement = String(args.statement ?? "");
+			}
+			if (call.name === "conclude" && pose) {
+				const clean = submitted && !helped && args.outcome === "solved" && args.rung === null &&
+					args.missClass === null && args.retest === false;
+				const skipped = (args.outcome === "dismissed" || args.outcome === "movedOn") &&
+					!helped && !args.rung && !args.missClass && !args.retest;
+				attempt.result = { outcome: skipped ? "skipped" : clean ? "independent" : "assisted", at: message.timestamp };
+				break;
+			}
+		}
+	}
+	// A terminal native settlement failure leaves an acknowledged, but
+	// unanswerable, problem. It cannot reserve the queue or earn credit.
+	if (!attempt.result && pose && !activeProblemOf(messages) && activeProblemOf(messages, true)) return;
+	return attempt;
+}
+
+export interface ReasoningStatus {
+	due: number;
+	fresh: number;
+	resume: boolean;
+	canDefer?: boolean;
+	nextDue?: number;
+	nextDate?: string;
+	token?: string;
+}
+
+// Calendar days on the host. Adding milliseconds would drift across DST.
+export function reviewDay(time: number, days = 0) {
+	const d = new Date(time);
+	return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+}
+
+/** Transport the actual host day, independent of the viewing device's zone. */
+export function reviewDate(time: number) {
+	const d = new Date(time);
+	return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+}
+
+const gaps = [4, 7, 16, 30];
+const dailyNew = 5;
+
+export function reasoningQueue(chains: GraphChain[], nodes: Map<string, GraphNode>, teaching: Set<string>,
+	attempts: ReasoningAttempt[], now: number) {
+	const today = reviewDay(now);
+	const history = new Map<string, ReasoningAttempt[]>();
+	for (const a of attempts.toSorted((a, b) => a.started - b.started)) {
+		if (!history.has(a.chainId)) history.set(a.chainId, []);
+		history.get(a.chainId)!.push(a);
+	}
+	let remaining = dailyNew;
+	for (const entries of history.values()) if (reviewDay(entries[0]!.started) === today) remaining--;
+	const ready: { chain: GraphChain; date: number; fresh: boolean; active?: string }[] = [];
+	let nextDue: number | undefined;
+	for (const chain of chains) {
+		if (!chain.provenance.some(p => teaching.has(p.chatId)) || !chain.premises.length ||
+			!nodes.has(chain.conclusion) || !chain.premises.every(id => nodes.has(id))) continue;
+		const entries = history.get(reasoningKey(chain)) ?? [];
+		let date = reviewDay(Date.parse(chain.createdAt), 2);
+		if (!Number.isFinite(date)) continue;
+		let stage = 0;
+		for (const { result } of entries) {
+			if (!result) continue;
+			if (result.outcome === "independent") {
+				date = reviewDay(result.at, gaps[Math.min(stage++, gaps.length - 1)]);
+			} else {
+				if (result.outcome === "assisted") stage = 0;
+				date = reviewDay(result.at, 1);
+			}
+		}
+		const last = entries.at(-1);
+		const active = last && !last.result ? last.id : undefined;
+		if (!active && !last && remaining <= 0) date = Math.max(date, reviewDay(today, 1));
+		if (!active && date > today) {
+			nextDue = Math.min(nextDue ?? Infinity, date);
+			continue;
+		}
+		ready.push({ chain, date, fresh: !last, active });
+	}
+	ready.sort((a, b) => Number(!!b.active) - Number(!!a.active) || Number(a.fresh) - Number(b.fresh)
+		|| a.date - b.date || a.chain.id.localeCompare(b.chain.id));
+	const first = ready[0];
+	const due = ready.filter(item => !item.fresh).length;
+	const fresh = Math.min(ready.length - due, Math.max(0, remaining));
+	return { due, fresh, nextDue, first, history };
+}

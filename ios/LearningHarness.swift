@@ -75,6 +75,10 @@ struct Home: View {
     @State private var kind = "teach"
     @State private var saving = false
     @State private var createError: String?
+    @State private var reasoning: ReasoningQueue?
+    @State private var startingReview = false
+    @State private var reviewError: String?
+    @State private var libraryRequest = 0
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -88,6 +92,35 @@ struct Home: View {
                 }
                 if search.isEmpty {
                     Section {
+                        if let queue = reasoning {
+                            Button {
+                                Task { await openReasoning(queue) }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Label("Spaced reasoning", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
+                                        Group {
+                                            if queue.token != nil {
+                                                Text("\(queue.due) due · \(queue.fresh) new")
+                                            } else if let next = queue.nextDate {
+                                                Text("Next review \(next)")
+                                            } else {
+                                                Text("Available after lessons with reasoning chains")
+                                            }
+                                        }.font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if startingReview { ProgressView() }
+                                    else if queue.token != nil { Text(queue.resume ? "Resume" : "Start").bold() }
+                                }.padding(.vertical, 6)
+                            }.disabled(startingReview || queue.token == nil || error != nil).tint(.teal)
+                            if queue.canDefer == true {
+                                Button("Skip until tomorrow") {
+                                    Task { await openReasoning(queue, postpone: true) }
+                                }.disabled(startingReview || error != nil)
+                            }
+                        }
+                        if let reviewError { Text(reviewError).foregroundStyle(.red) }
                         NavigationLink(value: "review") {
                             Label("Review flashcards", systemImage: "rectangle.stack.fill")
                                 .font(.headline).padding(.vertical, 8).foregroundStyle(.teal)
@@ -120,9 +153,9 @@ struct Home: View {
             }
             .navigationTitle("Learning Harness")
             .searchable(text: $search, prompt: "Search sessions")
-            .refreshable { await load() }
-            .task(id: phase) {
-                while phase == .active && !Task.isCancelled {
+            .refreshable { reviewError = nil; await load() }
+            .task(id: phase == .active && path.isEmpty) {
+                while phase == .active && path.isEmpty && !Task.isCancelled {
                     await load()
                     try? await Task.sleep(for: .seconds(12))
                 }
@@ -167,12 +200,32 @@ struct Home: View {
     }
 
     private func load() async {
+        libraryRequest += 1
+        let sequence = libraryRequest
         do {
             let result = try await client.send(Library.self)
             try Task.checkCancellation()
+            guard sequence == libraryRequest else { return }
             lessons = result.lessons
+            if reasoning?.token != result.reasoning?.token { reviewError = nil }
+            reasoning = result.reasoning
             error = nil
-        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        } catch { if !Task.isCancelled && sequence == libraryRequest { self.error = error.localizedDescription } }
+    }
+
+    private func openReasoning(_ queue: ReasoningQueue, postpone: Bool = false) async {
+        guard !startingReview, let token = queue.token else { return }
+        startingReview = true
+        reviewError = nil
+        defer { startingReview = false }
+        do {
+            let created = try await client.send(Created.self, ["action": postpone ? "defer-reasoning" : "start-reasoning", "token": token])
+            await load()
+            if !postpone && path.isEmpty { path.append(created.id) }
+        } catch {
+            await load()
+            reviewError = error.localizedDescription
+        }
     }
 
     private func create() async {

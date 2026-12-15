@@ -5,6 +5,7 @@ struct Conversation: View {
     let id: String
     let practice: Bool
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
     @State private var showingPlan = false
     @State private var writing = false
     @State private var changedPages = 0
@@ -14,6 +15,7 @@ struct Conversation: View {
     @State private var choices: Set<String> = []
     @State private var confidence = 50
     @State private var sending = false
+    @State private var confirmingSkip = false
     @State private var issue: String?
     @State private var offline: String?
     @State private var request = 0
@@ -24,7 +26,7 @@ struct Conversation: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let s = session {
-                        if s.items.isEmpty && !s.busy && s.question == nil && s.problem == nil {
+                        if s.items.isEmpty && !s.busy && s.question == nil && s.problem == nil && s.reasoning == nil {
                             ContentUnavailableView(practice ? "What would you like to practice?" : "What would you like to learn?",
                                                    systemImage: practice ? "pencil" : "book")
                         }
@@ -38,8 +40,27 @@ struct Conversation: View {
                             if let p = s.problem {
                                 Text("Practice problem").font(.headline).foregroundStyle(.teal)
                                 Prose(p.statement)
+                                if s.reasoning == "active" {
+                                    Button("Skip until tomorrow") {
+                                        if text.isEmpty && changedPages == 0 { submit("skip-reasoning") }
+                                        else { confirmingSkip = true }
+                                    }
+                                    .disabled(offline != nil)
+                                    .confirmationDialog("Skip this review? Your draft will be cleared. Saved notebook pages will stay in this session.", isPresented: $confirmingSkip, titleVisibility: .visible) {
+                                        Button("Skip without sending", role: .destructive) { submit("skip-reasoning", skip: true) }
+                                        Button("Cancel", role: .cancel) {}
+                                    }
+                                }
                             }
                             if let q = s.question { prompt(q) }
+                            else if let outcome = s.reasoning, s.problem == nil {
+                                Text(outcome == "independent" ? "Solved independently" :
+                                     outcome == "skipped" ? "Skipped · no credit" :
+                                     outcome == "assisted" ? "Scheduled for another attempt" :
+                                     outcome == "blocked" ? "Start a fresh attempt from the library." : "Resume from the library to try again.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Button("Back to reviews") { dismiss() }.buttonStyle(.bordered)
+                            }
                             else if practice && s.problem == nil && !s.items.isEmpty {
                                 Button("Next problem") { submit("next") }.buttonStyle(.bordered)
                             }
