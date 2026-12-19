@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { todayHistory, studySelection } from "../study.ts";
 import { getPluginHost } from "../plugins.ts";
+import { isPluginHostError } from "../plugin-host.ts";
+import { getGraph } from "../../core/graph.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
 import { turnFailure } from "../turn-runs.ts";
 import { stores } from "../stores.ts";
@@ -69,22 +71,47 @@ export async function mobileGet(req: Request) {
 }
 
 type CardLibrary = {
+	batch?: { id: string; kind: string; status: string; completed: number; total: number; added: number;
+		name?: string; deckId?: string; error?: string } | null;
 	decks: { id: string; name: string; due: number; propositionIds: string[] }[];
 	propositions: { id: string; name: string; version: number; archived: boolean;
 		cues: { id: string; question: string; answer: string; deleted?: boolean }[] }[];
 };
 
-// Project just the library. Provider settings, worker state, paths and
-// generation controls never cross the mobile boundary.
 export function mobileDecks(state: CardLibrary) {
 	const cards = new Map(state.propositions.filter(p => !p.archived).map(p => [p.id, p]));
-	return { decks: state.decks.map(({ id, name, due, propositionIds }) => ({
+	const batch = state.batch;
+	return { batch: batch && {
+		id: batch.id, kind: batch.kind, status: batch.status, name: batch.name, deckId: batch.deckId,
+		completed: batch.completed, total: batch.total, added: batch.added, hasError: Boolean(batch.error),
+	}, decks: state.decks.map(({ id, name, due, propositionIds }) => ({
 		id, name, due, cards: propositionIds.flatMap(pid => {
 			const p = cards.get(pid);
 			return p?.cues.filter(c => !c.deleted).map(c => ({ id: c.id, question: c.question, answer: c.answer,
 				name: p.name, propositionId: p.id, version: p.version })) ?? [];
 		}),
 	})) };
+}
+
+type CardPreview = { id: string; estimatedTokens: number; propositionCount?: number; name?: string }
+	| { existingSourceId: string; name: string; deckId?: string };
+
+function cardPreview(result: CardPreview, notices: string[] = []) {
+	if ("existingSourceId" in result) return mobileJson({ existing: true, name: result.name, deckId: result.deckId });
+	const { id, estimatedTokens, propositionCount, name } = result;
+	return mobileJson({ id, estimatedTokens, propositionCount, name, notices });
+}
+
+async function previewCardFile(request: Request) {
+	try {
+		const host = await getPluginHost();
+		const { name, markdown, notices } = await host.convertDocument("flashcards", request);
+		const result = await host.call("flashcards", "preflight-file", { name, markdown }) as CardPreview;
+		return cardPreview(result, notices);
+	} catch (error) {
+		if (isPluginHostError(error) && [400, 413].includes(error.status)) return mobileError(error.message, error.status);
+		return mobileError("Couldn’t prepare this file. Check Flashcards and the selected model on Windows, then try again.", 409);
+	}
 }
 
 async function cards(body: MobileRequest) {
@@ -95,6 +122,33 @@ async function cards(body: MobileRequest) {
 			if (typeof value !== "string" || !value.trim() || value.length > limit) throw Error();
 			return value.trim();
 		};
+		if (body.action === "card-sources") {
+			const { nodes } = getGraph(stores.graphStore);
+			return mobileJson({ nodes: nodes.map(({ id, name, statement }) => ({ id, name, statement })) });
+		}
+		if (body.action === "preflight-cards") {
+			const ids = body.propositionIds;
+			if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
+				ids.some(id => typeof id !== "string" || !id.trim())) return mobileError("Select learned material.");
+			const live = new Set(getGraph(stores.graphStore).nodes.map(node => node.id));
+			if (ids.some(id => !live.has(id))) return mobileError("The selection changed. Reopen the picker.", 409);
+			return cardPreview(await host.call("flashcards", "preflight", { propositionIds: ids }) as CardPreview);
+		}
+		if (body.action === "retry-card-file") {
+			return cardPreview(await host.call("flashcards", "preflight-file-retry", { batchId: read("batchId") }) as CardPreview);
+		}
+		if (body.action === "start-generation") {
+			const state = await host.call("flashcards", "start-generation", {
+				preflightId: read("preflightId"), requestId: "ios-" + read("requestId", 64),
+			}) as CardLibrary;
+			return mobileJson(mobileDecks(state));
+		}
+		if (body.action === "cancel-generation") {
+			const batchId = read("batchId");
+			const state = await host.call("flashcards", "get-state", {}) as CardLibrary;
+			if (state.batch?.id !== batchId || state.batch.status !== "running") return mobileJson(mobileDecks(state));
+			return mobileJson(mobileDecks(await host.call("flashcards", "cancel-generation", { batchId }) as CardLibrary));
+		}
 		if (body.action === "create-deck") await host.call("flashcards", "create-deck", { name: read("name"), requestId: "ios-" + read("requestId", 64) });
 		if (body.action === "create-card") await host.call("flashcards", "create-card", {
 			name: read("name"), deckId: read("deckId"), requestId: "ios-" + read("requestId", 64),
@@ -106,7 +160,12 @@ async function cards(body: MobileRequest) {
 				version: body.version, question: read("question", 16000), answer: read("answer", 16000) });
 		}
 		return mobileJson(mobileDecks(await host.call("flashcards", "get-state", {}) as CardLibrary));
-	} catch { return mobileError("Check Flashcards on Windows and refresh the deck before trying again.", 409); }
+	} catch {
+		if (body.action === "start-generation") return mobileError("Couldn’t start generation. Refresh Cards and preview your selection again.", 409);
+		if (body.action === "preflight-cards" || body.action === "retry-card-file")
+			return mobileError("Check the selected model in Flashcards on Windows and finish any current generation first.", 409);
+		return mobileError("Check Flashcards on Windows and refresh the deck before trying again.", 409);
+	}
 }
 
 export function mobileReviewScope(deckId: unknown) {
@@ -167,15 +226,17 @@ function organize(body: MobileRequest) {
 }
 
 export async function mobilePost(req: Request) {
-	const body: MobileRequest | null = await req.json().catch(() => null);
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
+	if (/^multipart\/form-data\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) return previewCardFile(req);
+	const body: MobileRequest | null = await req.json().catch(() => null);
 	if (!body || typeof body.action !== "string") return mobileError("Invalid request.");
 	if (["rename-session", "move-session", "create-folder", "rename-folder"].includes(body.action)) return organize(body);
 	if (body.action === "start-reasoning" || body.action === "defer-reasoning") {
 		const result = await startReasoning(body.token, undefined, body.action === "defer-reasoning");
 		return mobileJson(result, result.status ?? 200);
 	}
-	if (["card-library", "create-deck", "create-card", "edit-card"].includes(body.action)) return cards(body);
+	if (["card-library", "create-deck", "create-card", "edit-card", "card-sources", "preflight-cards",
+		"retry-card-file", "start-generation", "cancel-generation"].includes(body.action)) return cards(body);
 	if (["next-review", "reveal-review", "rate-review"].includes(body.action)) return review(body);
 	if (body.action === "create") {
 		if (body.kind !== "teach" && body.kind !== "practice") return mobileError("Choose a session type.");
