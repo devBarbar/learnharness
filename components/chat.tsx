@@ -3,6 +3,7 @@
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
+import { AttachedSources } from "./lesson-sources";
 import { CoursePanel } from "./research-course";
 import { PaperCitation } from "./paper-citation";
 import { mdComponents } from "./md-blocks";
@@ -284,6 +285,7 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
  */
 export function Chat({
 	chatId,
+	lessonSources,
 	course,
 	title,
 	initialMessages,
@@ -295,6 +297,7 @@ export function Chat({
 	kind = "teach",
 }: {
 	chatId: string;
+	lessonSources?: import("@/src/core").LessonSource[];
 	course?: CourseBinding;
 	title: string;
 	initialMessages: LhMessage[];
@@ -1897,6 +1900,7 @@ export function Chat({
 							</button>
 						</Hint>
 							<SessionLocation key={chatId} id={chatId} onTitle={setTitleText} />
+							{!!lessonSources?.length && <AttachedSources items={lessonSources} />}
 							{/* flex-1 spacer: keeps the chips at the right edge AND stays a
 							    drag surface (no carve-out) — the freed bar is grippable. */}
 							<div className="min-w-4 flex-1" aria-hidden="true" />

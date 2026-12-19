@@ -92,10 +92,14 @@ export function resolvePolicy(policy: FileAccessPolicy = fileAccessPolicy()): Re
  * symlinks resolve before containment; a link cannot escape the chosen roots.
  * fs-shared runs its mandatory named AND canonical denials before this gate. */
 export function guardSourcePath(absolute: string, policy: ResolvedFileAccessPolicy = resolvePolicy()): string {
-	const real = realSourcePath(absolute);
+	return guardResolvedSource(realSourcePath(absolute), policy);
+}
+
+/** Shared by synchronous tools and the async source picker after realpath. */
+export function guardResolvedSource(real: string, policy: ResolvedFileAccessPolicy): string {
 	if (policy.restricted && !policy.folders.some((folder) => isWithin(real, folder))) {
 		throw new Error(
-			`Access denied: ${absolute} is outside the allowed folders, or no allowed folders are available. ` +
+			`Access denied: ${real} is outside the allowed folders, or no allowed folders are available. ` +
 			"Use ls without a path to list allowed folders, or ask the learner to adjust File access in Settings → Agent → Tools.",
 		);
 	}

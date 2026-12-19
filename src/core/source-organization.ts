@@ -2,7 +2,15 @@ import type { ChatKind } from "./contracts/chat.ts";
 
 /** Source organization is presentation metadata, never graph/extraction identity.
  * A source has one parent; folders have stable IDs independent of names/paths. */
+export interface LessonSource { path: string; directory: boolean }
+export const MAX_LESSON_SOURCES = 64;
+export function isLessonSources(value: unknown): value is LessonSource[] {
+	return Array.isArray(value) && value.length <= MAX_LESSON_SOURCES && value.every(item =>
+		item && typeof item.path === "string" && item.path.length > 0 && item.path.length <= 2048 &&
+		typeof item.directory === "boolean");
+}
 export interface SourceFolder {
+	defaultSources?: LessonSource[];
 	id: string;
 	name: string;
 	parentId: string | null;
@@ -77,6 +85,7 @@ export function parseSourceOrganization(raw: unknown): SourceOrganization {
 	for (const f of r.folders) {
 		if (!f || typeof f.id !== "string" || !f.id || ids.has(f.id) || typeof f.name !== "string" || !f.name.trim()
 			|| (f.parentId !== null && typeof f.parentId !== "string") || typeof f.createdAt !== "string"
+			|| (f.defaultSources !== undefined && !isLessonSources(f.defaultSources))
 			|| (f.importPath !== undefined && typeof f.importPath !== "string")) return fail();
 		ids.add(f.id);
 	}

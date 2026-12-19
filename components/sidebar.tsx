@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
+import { DefaultSources } from "./lesson-sources";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
@@ -17,7 +18,7 @@ import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { buildSessionTree, flattenSessionTree, folderDeletionScope, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
+import { buildSessionTree, flattenSessionTree, folderDeletionScope, folderLabels, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
 import { useSourceDirectory } from "@/components/source-directory";
 import { SessionLocation } from "@/components/session-location";
 import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
@@ -699,6 +700,7 @@ function SessionsSidebar() {
 	const folderDrop = useSidebarDrop(organization, changeFolders);
 	const [creatingFolder, setCreatingFolder] = useState<{ parentId: string | null } | null>(null);
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+	const [sourceFolder, setSourceFolder] = useState<{ id: string; path: string }>();
 	const [ctxFolderId, setCtxFolderId] = useState<string | null>(null);
 	const [deletingFolder, setDeletingFolder] = useState<{ id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope } | null>(null);
 	const folderAnchorRef = useRef<HTMLElement | null>(null);
@@ -1156,6 +1158,17 @@ function SessionsSidebar() {
 						preferredSide="down"
 						menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 					>
+						{["New session", "New practice session", "Default sources"].map(label =>
+							<button type="button" className="rounded-lg px-2.5 py-1.5 text-left hover:bg-accent" key={label} onClick={() => {
+								setCtxFolderId(null);
+								const folder = organization && folderLabels(organization).find(f => f.id === ctxFolderId);
+								if (!folder) return;
+								if (label === "Default sources") setSourceFolder(folder);
+								else {
+									setFolderOpen(folder.id, true);
+									router.push("/chat/new?folder=" + encodeURIComponent(folder.id) + "&start=" + crypto.randomUUID() + (label === "New session" ? "" : "&mode=practice"));
+								}
+							}}>{label}</button>)}
 						<button
 							type="button"
 							data-testid="folder-ctx-rename"
@@ -1191,6 +1204,7 @@ function SessionsSidebar() {
 
 				{/* The two-option delete dialog (wave 6) — portaled to body
 				    by the component itself, lives here for state locality. */}
+				{sourceFolder && <DefaultSources folder={sourceFolder} close={() => setSourceFolder(undefined)} />}
 				<DeleteSessionDialog
 					chat={deleting}
 					onClose={() => setDeleting(null)}

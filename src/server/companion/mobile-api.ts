@@ -1,3 +1,4 @@
+import { browseSources, createWithSources, folderSources, uploadSource } from "../lesson-sources.ts";
 import { createHash } from "node:crypto";
 import { todayHistory, studySelection } from "../study.ts";
 import { getPluginHost } from "../plugins.ts";
@@ -51,7 +52,7 @@ export async function mobileGet(req: Request) {
 		const labels = new Map(organization && folderLabels(organization).map(f => [f.id, f]));
 		const folders = organization && flattenSessionTree(buildSessionTree(chats, organization, { query: "" }), () => true)
 			.flatMap(row => row.type === "folder" ? [labels.get(row.folder.id)!] : []);
-		return mobileJson({ reasoning: library?.status, folders, lessons: chats.map(({ id, title, kind, updatedAt, pendingQuestion, pendingProblem }) =>
+		return mobileJson({ lessonSources: true, reasoning: library?.status, folders, lessons: chats.map(({ id, title, kind, updatedAt, pendingQuestion, pendingProblem }) =>
 			({ id, title, kind, updatedAt, pending: pendingQuestion || pendingProblem, busy: isTurnRunning(id),
 				folderId: organization && placementOf(organization, id)?.folderId })) });
 	}
@@ -75,7 +76,7 @@ export async function mobileGet(req: Request) {
 	// A live settlement error can add a synthetic display-only message.
 	// Polling and writes always use the durable record's revision.
 	const session = mobileSession({ ...chat, messages: projectNativePoseMessages(chat) });
-	return mobileJson({ ...session, course: chat.course, starter: chat.course && !chat.messages.length
+	return mobileJson({ ...session, lessonSources: chat.lessonSources, course: chat.course, starter: chat.course && !chat.messages.length
 		? "Start this research lesson: " + chat.title : session.starter, revision: revision(chat), busy, failed, metadata, folder });
 }
 
@@ -242,9 +243,13 @@ function organize(body: MobileRequest) {
 
 export async function mobilePost(req: Request) {
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
-	if (/^multipart\/form-data\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) return previewCardFile(req);
+	if (/^multipart\/form-data\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) {
+		return new URL(req.url).searchParams.get("upload") === "lesson" ? uploadSource(req) : previewCardFile(req);
+	}
 	const body: MobileRequest | null = await req.json().catch(() => null);
 	if (!body || typeof body.action !== "string") return mobileError("Invalid request.");
+	if (body.action === "browse-sources") return browseSources(body);
+	if (body.action === "folder-sources" || body.action === "save-folder-sources") return folderSources(body);
 	if (body.action === "research") {
 		if (body.courseId !== undefined && (typeof body.courseId !== "string" || !body.courseId)) return mobileError("Invalid course.");
 		return researchPost(body.request, body.courseId);
@@ -263,12 +268,13 @@ export async function mobilePost(req: Request) {
 		const strong = stores.settingsStore.readSettings()?.models?.strong;
 		const selection = body.concepts === undefined ? undefined : studySelection(body.concepts, body.kind === "practice");
 		if (body.concepts !== undefined && !selection) return mobileError("Refresh the knowledge graph.", 409);
-		const chat = stores.chatStore.createChat(titleFromPrompt(body.title), body.kind === "practice" ? "practice" : undefined);
+		const chat = await createWithSources(titleFromPrompt(body.title), body.kind === "practice" ? "practice" : undefined, body);
+		if (chat instanceof Response) return chat;
 		if (selection) stores.chatStore.saveMessages(chat.id, [selection]);
 		if (strong?.model) stores.chatStore.saveSettings(chat.id, {
 			model: { provider: strong.model.provider, id: strong.model.id }, thinkingLevel: strong.thinkingLevel,
 		});
-		return mobileJson({ id: chat.id });
+		return mobileJson({ id: chat.id, skippedSources: chat.skippedSources });
 	}
 	const chat = lesson(body.id);
 	if (!chat) return mobileError("Lesson not found.", 404);

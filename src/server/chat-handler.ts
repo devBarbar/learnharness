@@ -65,7 +65,7 @@ import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.t
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
-import { composeInstructions } from "../agent/teacher-agent.ts";
+import { composeInstructions, lessonSourcePrompt } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
@@ -485,8 +485,8 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher",
-		undefined, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4);
+	const systemPromptTokens = Math.ceil((composeInstructions(record.kind === "practice" ? "practice" : "teacher",
+		undefined, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length + lessonSourcePrompt(record.lessonSources).length) / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
 	let nativePromptAdmitted = false;
@@ -844,6 +844,7 @@ export async function handleChatInput(
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
 	const agentOpts: AgentBuildOptions = {
+		lessonSources: record.lessonSources,
 		pluginContributions,
 		engine,
 		callPurpose,
@@ -1169,8 +1170,8 @@ export async function handleChatInput(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher",
-								undefined, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
+							systemPromptTokens: Math.ceil((composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher",
+								undefined, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length + lessonSourcePrompt(freshRecord.lessonSources).length) / 4),
 						};
 					}, chatId);
 			},

@@ -18,11 +18,13 @@ export const dynamic = "force-dynamic";
 export default async function NewSessionPage({
 	searchParams,
 }: {
-	searchParams: Promise<{ mode?: string }>;
+	searchParams: Promise<{ mode?: string; folder?: string; start?: string }>;
 }) {
-	const { mode } = await searchParams;
+	const { mode, folder, start } = await searchParams;
 	return (
 		<NewSession
+			folderShortcut={typeof start === "string" ? start : undefined}
+			initialFolder={typeof folder === "string" ? folder : undefined}
 			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
 			mode={mode === "practice" ? "practice" : "teach"}
 		/>

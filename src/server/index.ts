@@ -13,6 +13,8 @@ export * from "./chats.ts";
 export { projectNativePoseMessages } from "./antigravity-pose.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
+export { readBoundedJson } from "./custom-provider-body.ts";
+export { folderSources, createWithSources } from "./lesson-sources.ts";
 export * from "./source-deletion.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";

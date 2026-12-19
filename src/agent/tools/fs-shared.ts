@@ -167,7 +167,7 @@ export function sensitiveHomeLocations(
 /** One snapshot per resolution/walk, not per visited entry. Resolve protected
  *  roots too: a sensitive directory or AUTH_FILE can itself be a symlink to
  *  a location outside home. Never read credential contents or app records. */
-function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
+export function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 	const homeRoots = sensitiveHomeLocations(home).map(protectedRealPath);
 	const files = credentialFiles(AUTH_FILE).map(protectedRealPath);
 	const credentialDir = protectedRealPath(path.dirname(AUTH_FILE));
@@ -194,11 +194,19 @@ function checkedSourcePath(absolute: string, denied: (absolute: string) => boole
  *  the CHECKED canonical location for IO, not an unchecked symlink alias.
  *  These path checks are not protection against a hostile concurrent OS user. */
 export function resolveSourcePath(p?: string, policy?: ResolvedFileAccessPolicy): string {
-	const home = os.homedir();
-	const resolved = !p ? home : p === "~" || p.startsWith("~/") || p.startsWith(`~${path.sep}`)
-		? path.join(home, p.slice(1))
-		: path.resolve(home, p);
-	return guardSourcePath(checkedSourcePath(resolved, sourcePathCheck(home)), policy);
+	return sourcePathResolver(policy)(p);
+}
+
+/** Reuse the protected-location snapshot for one directory listing or selection. */
+export function sourcePathResolver(policy?: ResolvedFileAccessPolicy) {
+	const denied = sourcePathCheck();
+	return (p?: string) => {
+		const home = os.homedir();
+		const resolved = !p ? home : p === "~" || p.startsWith("~/") || p.startsWith(`~${path.sep}`)
+			? path.join(home, p.slice(1))
+			: path.resolve(home, p);
+		return guardSourcePath(checkedSourcePath(resolved, denied), policy);
+	};
 }
 
 /** Explicit paths retain their HOME meaning. Only an omitted directory in

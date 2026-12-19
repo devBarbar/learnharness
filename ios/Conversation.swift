@@ -13,6 +13,7 @@ struct Conversation: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @State private var showingPlan = false
+    @State private var showingSources = false
     @State private var writing = false
     @State private var changedPages = 0
     @State private var planFailed = false
@@ -132,6 +133,11 @@ struct Conversation: View {
             if let session {
                 ToolbarItem(placement: .principal) {
                     Menu {
+                        if let sources = session.lessonSources, !sources.isEmpty {
+                            Button { typing = false; showingSources = true } label: {
+                                Label("Session sources (\(sources.count))", systemImage: "paperclip")
+                            }
+                        }
                         SessionActions(id: id, title: session.title, folderId: session.folder?.id, canMove: canMove) {
                             typing = false
                             edit($0)
@@ -155,6 +161,13 @@ struct Conversation: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Plan") { typing = false; planFailed = false; showingPlan = true }
                 }
+            }
+        }
+        .sheet(isPresented: $showingSources) {
+            NavigationStack {
+                List(session?.lessonSources ?? []) { SourceRow(source: $0) }
+                    .navigationTitle("Session sources")
+                    .toolbar { Button("Done") { showingSources = false } }
             }
         }
         .sheet(isPresented: $showCourse) {

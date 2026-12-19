@@ -22,6 +22,7 @@ export type ChatKind = "teach" | "practice";
  * native agent history; transcript rendering groups them into a separate view.
  * Usage, images, plan state and side conversations are session-owned records. */
 export interface ChatRecord {
+	lessonSources?: import("../source-organization.ts").LessonSource[];
 	id: string;
 	course?: import("./research-course.ts").CourseBinding;
 	title: string;

@@ -1,6 +1,14 @@
 import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "./opening-prompt";
 
-interface SessionCreation {
+export interface SessionSources {
+	folderId?: string;
+	sourceRevision?: string;
+	sources?: import("@/src/core").LessonSource[];
+}
+
+export class SourceSelectionError extends Error {}
+
+interface SessionCreation extends SessionSources {
 	title: string;
 	kind?: "practice";
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
@@ -23,10 +31,19 @@ export class SessionStarter {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(body),
 			});
-			if (!res.ok) throw new Error(OPENING_PROMPT_FAILURE);
-			const result = await res.json() as { id?: unknown };
+			if (!res.ok) {
+				if ([409, 500, 503].includes(res.status) && (body.folderId || body.sources)) {
+					const reason = await res.json().catch(() => null);
+					throw new SourceSelectionError(reason?.error ?? OPENING_PROMPT_FAILURE);
+				}
+				throw new Error(OPENING_PROMPT_FAILURE);
+			}
+			const result = await res.json() as { id?: unknown; skippedSources?: string[] };
 			if (typeof result.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.id)) throw new Error(OPENING_PROMPT_FAILURE);
 			this.created = { identity, id: result.id };
+			if (typeof window !== "undefined" && result.skippedSources?.length) {
+				window.alert("These defaults became unavailable and were skipped for this session.\n\n" + result.skippedSources.join("\n"));
+			}
 		}
 		if (!stashOpeningPrompt(this.created.id, body.title)) throw new Error(OPENING_PROMPT_FAILURE);
 		return `/chat/${this.created.id}`;

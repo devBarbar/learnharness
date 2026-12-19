@@ -67,6 +67,9 @@ struct Home: View {
     @Environment(\.scenePhase) private var phase
     @State private var lessons: [Lesson]?
     @State private var folders: [SessionFolder]?
+    @State private var supportsSources = false
+    @State private var defaultsFolder: SessionFolder?
+    @State private var sourceDraft = SourceDraft()
     @State private var collapsed: Set<String> = []
     @State private var editing: SessionEdit?
     @State private var editVersion = 0
@@ -79,6 +82,7 @@ struct Home: View {
     @State private var kind = "teach"
     @State private var saving = false
     @State private var createError: String?
+    @State private var skippedSources: [String] = []
     @State private var reasoning: ReasoningQueue?
     @State private var startingReview = false
     @State private var reviewError: String?
@@ -183,21 +187,28 @@ struct Home: View {
                     .toolbar { Button("Done") { showSettings = false } }
             }
         }
+        .alert("Unavailable defaults skipped for this session", isPresented: Binding(
+            get: { !skippedSources.isEmpty }, set: { if !$0 { skippedSources = [] } }
+        )) { Button("OK") { skippedSources = [] } } message: { Text(skippedSources.joined(separator: "\n")) }
+        .sheet(item: $defaultsFolder) { folder in
+            FolderDefaults(client: client, folder: folder)
+        }
         .sheet(isPresented: $creating) {
             NavigationStack {
-                Form {
+                SourceForm(client: client, draft: $sourceDraft, folders: folders ?? [],
+                           submissionError: $createError, enabled: supportsSources) {
                     Picker("Session", selection: $kind) {
                         Text("Lesson").tag("teach")
                         Text("Practice").tag("practice")
                     }.pickerStyle(.segmented)
                     TextField("Session title", text: $title)
                     if kind == "practice" && !selection.isEmpty { Text(selection.count == 1 ? "1 concept selected" : "\(selection.count) concepts selected").foregroundStyle(.secondary) }
-                    if let createError { Text(createError).foregroundStyle(.red) }
+                } actions: {
                     Button("Create session") { Task { await create() } }
-                        .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }.navigationTitle("New session")
-                    .toolbar { Button("Cancel") { creating = false }.disabled(saving) }
-            }.interactiveDismissDisabled(saving).presentationDetents([.medium, .large])
+                        .disabled(saving || !sourceDraft.ready || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.disabled(saving).navigationTitle("New session")
+                    .toolbar { Button("Cancel") { creating = false }.disabled(saving || sourceDraft.uploading) }
+            }.interactiveDismissDisabled(saving || sourceDraft.uploading).presentationDetents([.medium, .large])
         }
     }
 
@@ -208,7 +219,8 @@ struct Home: View {
         search = ""
     }
 
-    private func begin(_ mode: String, _ ids: [String] = []) {
+    private func begin(_ mode: String, _ ids: [String] = [], folder: SessionFolder? = nil) {
+        sourceDraft = SourceDraft(folderID: folder?.id)
         kind = mode
         selection = ids
         title = ids.isEmpty ? "" : ids.count > 1 ? "Mixed practice" : String((report?.concepts.first { $0.id == ids.first }?.name ?? "Independent practice").prefix(95))
@@ -349,6 +361,10 @@ struct Home: View {
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityValue(closed ? "Collapsed" : "Expanded")
             Menu {
+                if supportsSources {
+                    Button { begin("teach", folder: folder) } label: { Label("New session", systemImage: "plus") }
+                    Button { defaultsFolder = folder } label: { Label("Default sources", systemImage: "paperclip") }
+                }
                 Button { editing = .renameFolder(folder) } label: { Label("Rename folder", systemImage: "pencil") }
                 Button { editing = .create(folder) } label: { Label("New subfolder", systemImage: "folder.badge.plus") }
             } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
@@ -403,6 +419,7 @@ struct Home: View {
             guard sequence == libraryRequest else { return }
             lessons = result.lessons
             folders = result.folders
+            if !creating { supportsSources = result.lessonSources == true }
             if reasoning?.token != result.reasoning?.token { reviewError = nil }
             reasoning = result.reasoning
             error = nil
@@ -425,10 +442,13 @@ struct Home: View {
     }
 
     private func create() async {
+        guard !saving, sourceDraft.ready else { return }
+        createError = nil
         saving = true
         defer { saving = false }
         do {
             var payload: [String: Any] = ["action": "create", "title": title, "kind": kind]
+            sourceDraft.apply(to: &payload)
             if kind == "practice" && !selection.isEmpty { payload["concepts"] = selection }
             let created = try await client.send(Created.self, payload)
             creating = false
@@ -436,6 +456,7 @@ struct Home: View {
             createError = nil
             await load()
             path.append(created.id)
+            skippedSources = created.skippedSources ?? []
         } catch { createError = error.localizedDescription }
     }
 }

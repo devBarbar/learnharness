@@ -37,6 +37,8 @@ Instead of just giving you an explanation, it uses your answers and thinking to 
 
 The agent can also research questions in the background, create visual explanations, show your own images in the lesson and mark them up with arrows and labels (including figures it crops straight out of your PDFs, such as lecture slides), and build interactive demonstrations.
 
+**[Session sources](docs/session-sources.md)** let you set default files and directories for a folder. From a paired iPhone or iPad, browse Windows or copy files from the Files app.
+
 **iPad notebook.** Pair an iPad over Tailscale and keep a handwritten notebook beside each session: sketches, mind maps and photos of paper notes. Changed pages ride along with every answer, and free-form questions can be answered from the iPad. See the [iPad companion guide](docs/ipad-companion.md).
 
 ## Knowledge that carries forward

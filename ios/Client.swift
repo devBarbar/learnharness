@@ -20,11 +20,12 @@ struct ReasoningQueue: Decodable {
     let token: String?
 }
 struct Library: Decodable {
+    let lessonSources: Bool?
     let lessons: [Lesson]
     let folders: [SessionFolder]?
     let reasoning: ReasoningQueue?
 }
-struct Created: Decodable { let id: String }
+struct Created: Decodable { let id: String; let skippedSources: [String]? }
 struct Grant: Decodable { let token: String }
 struct Receipt: Decodable { let ok: Bool }
 struct Failure: Decodable, LocalizedError {
@@ -33,6 +34,7 @@ struct Failure: Decodable, LocalizedError {
 }
 
 struct Session: Decodable {
+    let lessonSources: [LessonSource]?
     struct CourseBinding: Decodable { let courseId, lessonId: String }
     let course: CourseBinding?
     struct Entry: Codable, Equatable {
@@ -143,6 +145,14 @@ struct Client {
     }
 
     func previewCardFile<T: Decodable>(_ type: T.Type, file: URL) async throws -> T {
+        try await upload(type, file: file, query: [:])
+    }
+
+    func copySource(_ file: URL) async throws -> LessonSource {
+        try await upload(LessonSource.self, file: file, query: ["upload": "lesson"])
+    }
+
+    private func upload<T: Decodable>(_ type: T.Type, file: URL, query: [String: String]) async throws -> T {
         let boundary = UUID().uuidString
         let name = file.lastPathComponent.components(separatedBy: CharacterSet.controlCharacters
             .union(CharacterSet(charactersIn: "\"\\"))).joined(separator: "_")
@@ -161,7 +171,7 @@ struct Client {
             }
         }
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        var request = URLRequest(url: try Self.url("/api/mobile"), timeoutInterval: 150)
+        var request = URLRequest(url: try Self.url("/api/mobile", query: query), timeoutInterval: 150)
         request.httpMethod = "POST"
         request.setValue(token, forHTTPHeaderField: "X-LearnHarness-Mobile")
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
