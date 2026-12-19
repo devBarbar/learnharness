@@ -32,6 +32,7 @@ function manifest(id: string) {
 export function readCourse(id: string): CourseRecord {
 	const file = manifest(id);
 	if (!fs.existsSync(file)) throw new CourseError("Course not found.", 404);
+	if (!fs.lstatSync(courseDirectory(id)).isDirectory()) throw new CourseError("Invalid course directory.", 409);
 	const record: CourseRecord = JSON.parse(fs.readFileSync(file, "utf8"));
 	if (record.id !== id || !Array.isArray(record.history)) throw new CourseError("Invalid course record.", 409);
 	return record;
@@ -42,6 +43,19 @@ export function listCourseIds() {
 	return fs.readdirSync(PATHS.courses, { withFileTypes: true })
 		.filter(d => d.isDirectory() && validId.test(d.name) && fs.existsSync(manifest(d.name)))
 		.map(d => d.name);
+}
+
+function removeCourseContents(directory: string) {
+	for (const file of fs.readdirSync(/* turbopackIgnore: true */ directory)) {
+		if (file !== "course.json") fs.rmSync(path.join(directory, file), { recursive: true });
+	}
+}
+
+export function deleteCourseFiles(id: string) {
+	const directory = courseDirectory(id);
+	removeCourseContents(directory);
+	fs.unlinkSync(manifest(id));
+	fs.rmdirSync(directory);
 }
 
 export function saveCourse(course: CourseRecord) {

@@ -7,7 +7,10 @@ import {
 } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
-import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
+import { deleteChatTraces, deleteSourcesTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
+import type { Course } from "../core/contracts/research-course.ts";
+import { folderIsEmpty } from "../core/source-organization.ts";
+import { compactionInFlight } from "./compaction.ts";
 import { titleFromPrompt } from "../core/contracts.ts";
 import { graphRevision } from "./graph.ts";
 import { stores } from "./stores.ts";
@@ -83,6 +86,10 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 	if (stores.chatStore.getChat(chatId)?.course) {
 		return { ok: false, status: 409, code: "course_session", error: "This conversation belongs to a research course.", jobIds: [] };
 	}
+	return activeWorkBlocker(chatId);
+}
+
+function activeWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, { status: 409 }> | null {
 	if (isTurnRunning(chatId)) {
 		return {
 			ok: false,
@@ -105,6 +112,41 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 			error: "Background jobs are still running in this session — try again when they finish",
 			jobIds: runningJobs.map((job) => job.id),
 		};
+	}
+	return null;
+}
+
+export function deleteIdleSessions(target: { chatId: string } | { course: Course }) {
+	const ids = "course" in target ? stores.verifiedCourseChatIds(target.course.id) : new Set([target.chatId]);
+	for (const id of ids) {
+		const blocker = "course" in target ? activeWorkBlocker(id) : runningWorkBlocker(id);
+		if (blocker) return blocker;
+		if (compactionInFlight(id) || isChatExtractionRunning(id)) {
+			return { status: 409, error: "This session is still processing. Try again when it finishes." };
+		}
+	}
+
+	const state = stores.sourceOrganizationStore.read();
+	let changed = false;
+	deleteSourcesTraces(stores.graphStore, ids, "preserve-graph");
+	try {
+		for (const id of ids) {
+			finishChatRecordDeletion(id);
+			if (Object.hasOwn(state.placements, id)) {
+				delete state.placements[id];
+				changed = true;
+			}
+		}
+		if ("course" in target && target.course.folderId === "folder_" + target.course.id) {
+			const folder = state.folders.find(f => f.id === target.course.folderId);
+			if (folder && !folder.importPath && !folder.defaultSources?.length &&
+				folderIsEmpty(state, folder.id, new Set(Object.keys(state.placements)))) {
+				state.folders = state.folders.filter(f => f !== folder);
+				changed = true;
+			}
+		}
+	} finally {
+		if (changed) stores.sourceOrganizationStore.write(state);
 	}
 	return null;
 }
@@ -171,9 +213,6 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
 	if (blocker) return blocker;
 	if (extractionStatuses().some((run) => run.chatId === chatId)) return { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" };
 	finishChatRecordDeletion(chatId);
-	// ChatStore can swallow unlink failures. Do not tell source deletion to
-	// discard placement/folders while the conversation still exists.
-	if (stores.chatStore.getChat(chatId)) throw new Error("Could not remove the selected session record.");
 	return { ok: true };
 }
 
@@ -187,20 +226,16 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
 
 function finishChatRecordDeletion(chatId: string): number {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
-	if (stores.chatStore.deleteChat(chatId)) {
-		// Retire only our local runtime/cache. The native CLI history belongs
-		// to the user's account and is never deleted with a LearnHarness chat.
-		void closeLiveAcpSession(chatId);
-		discardChatDeliveries(chatId);
-		clearTurnFailure(chatId);
-		clearExtractionError(chatId);
-		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
-		// Read-aloud audio is session data too (speech wave, 2026-11-08).
-		try {
-			speechStore.deleteChat(chatId);
-		} catch (error) {
-			console.warn(`[speech] could not remove audio for ${chatId}:`, error);
-		}
+	if (!stores.chatStore.deleteChat(chatId)) throw new Error("Could not remove the selected session record.");
+	void closeLiveAcpSession(chatId);
+	discardChatDeliveries(chatId);
+	clearTurnFailure(chatId);
+	clearExtractionError(chatId);
+	sideChats.stopAll(chatId);
+	try {
+		speechStore.deleteChat(chatId);
+	} catch (error) {
+		console.warn(`[speech] could not remove audio for ${chatId}:`, error);
 	}
 	return jobsRemoved;
 }

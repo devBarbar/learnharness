@@ -56,8 +56,12 @@ private struct CourseResult: Decodable { let course: ResearchCourse; let chatId:
 
 struct CourseLibrary: View {
     let client: Client
+    let didDelete: (String) async -> Void
     let open: (String) -> Void
     @State private var courses: [ResearchCourse] = []
+    @State private var pendingDeletion: ResearchCourse?
+    @State private var deletionError: String?
+    @State private var listRequest = 0
     @State private var goal = ""
     @State private var limit = 20
     @State private var confirmStart = false
@@ -89,10 +93,23 @@ struct CourseLibrary: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
+                    .contextMenu { deleteButton(course) }
+                    .swipeActions(allowsFullSwipe: false) { deleteButton(course) }
                 }
             }
         }
         .navigationTitle("Research courses")
+        .alert("Delete research course?", isPresented: Binding(
+            get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+        ), presenting: pendingDeletion) { course in
+            Button("Delete", role: .destructive) { Task { await deleteCourse(course) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { course in
+            Text("“\(course.goal)” and all its linked chats, saved papers, course history and course notes will be permanently deleted on all devices. Your knowledge graph stays intact.")
+        }
+        .alert("Couldn’t delete course", isPresented: Binding(
+            get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
+        )) { Button("OK") {} } message: { Text(deletionError ?? "") }
         .refreshable { await load() }
         .task {
             while !Task.isCancelled {
@@ -102,11 +119,35 @@ struct CourseLibrary: View {
         }
     }
 
+    private func deleteButton(_ course: ResearchCourse) -> some View {
+        Button(role: .destructive) { pendingDeletion = course } label: {
+            Label("Delete", systemImage: "trash")
+        }.disabled(saving)
+    }
+
+    private func deleteCourse(_ course: ResearchCourse) async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            let result = try await client.send(Receipt.self, [
+                "action": "delete-course", "courseId": course.id, "revision": course.revision
+            ])
+            guard result.ok else { throw Failure(error: "Refresh the course list and try again.") }
+            listRequest += 1
+            courses.removeAll { $0.id == course.id }
+            await didDelete(course.id)
+        } catch { deletionError = error.localizedDescription }
+        await load()
+    }
+
     private func load() async {
+        listRequest += 1
+        let sequence = listRequest
         do {
             let result = try await client.send(CourseList.self, query: ["view": "courses"])
-            if !Task.isCancelled { courses = result.courses; issue = nil }
-        } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+            if !Task.isCancelled && sequence == listRequest { courses = result.courses; issue = nil }
+        } catch { if !Task.isCancelled && sequence == listRequest { issue = error.localizedDescription } }
     }
 
     private func create() async {
@@ -118,6 +159,7 @@ struct CourseLibrary: View {
             ])
             goal = ""
             issue = nil
+            listRequest += 1
             courses.removeAll { $0.id == response.course.id }
             courses.insert(response.course, at: 0)
             open(response.course.id)

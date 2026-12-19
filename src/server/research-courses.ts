@@ -5,7 +5,8 @@ import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { ROLE_SLOT } from "../core/settings.ts";
 import { connectionBackgroundAllowed } from "../agent/subscription-connections.ts";
 import { piEngineForSpec } from "../agent/models.ts";
-import { courseDirectory, CourseError, listCourseIds, publicCourse, readCourse, saveCourse, type CourseRecord } from "../store/research-courses.ts";
+import { courseDirectory, CourseError, deleteCourseFiles, listCourseIds, publicCourse, readCourse, saveCourse, type CourseRecord } from "../store/research-courses.ts";
+import { deleteIdleSessions } from "./chats.ts";
 import { stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { compactionInFlight } from "./compaction.ts";
@@ -127,6 +128,17 @@ interface CourseRun { controller: AbortController; firstRevision: number }
 const globalRuns = globalThis as typeof globalThis & { __lhCourseRuns?: Map<string, CourseRun> };
 const runs = globalRuns.__lhCourseRuns ??= new Map<string, CourseRun>();
 const busy = (c: Course) => c.status === "searching" || c.status === "planning";
+
+export function deleteResearchCourse(id: string, revision: number) {
+	const course = readCourse(id);
+	if (course.revision !== revision) throw new CourseError("This course changed. Refresh and review the latest version.", 409);
+	if (busy(course) || runs.has(id) || course.pendingPublication) {
+		throw new CourseError("This course is still working. Wait for it to finish or stop research first.", 409);
+	}
+	const blocker = deleteIdleSessions({ course });
+	if (blocker) throw new CourseError(blocker.error, blocker.status);
+	deleteCourseFiles(id);
+}
 
 function load(id: string) {
 	const c = readCourse(id);

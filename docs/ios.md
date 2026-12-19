@@ -17,6 +17,8 @@ Swipe left on a session or tap its title in the open lesson to **Rename session*
 
 On Windows, click the open title or press **F2** to rename it. Click the folder beside the title, right-click a session and choose **Move to folder**, or drag it in the sidebar. Folder deletion stays on Windows and can also delete the sessions inside.
 
+To delete a session, swipe left or press and hold its row in **Library**. Tap **Delete**, check the title, then confirm or cancel. Deletion is permanent across devices. Your knowledge graph stays intact.
+
 Use **Today** for the review queue, recent lessons and suggested practice. **Library** searches saved sessions. **Progress** opens the knowledge graph and attempt history. Select an idea to see related concepts, source lessons and your next exercise. **Cards** lets you create decks, add and edit cards, and review one deck or all decks. Enable Flashcards on Windows first. On iPad the sidebar keeps recent sessions within reach. Use the gear for reading size, appearance and the confidence summary.
 
 Open a saved lesson or use + to create a lesson or practice session. For new sessions, type your first prompt after creating the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review cards** uses the enabled Flashcards core plugin and reviews across all decks.
@@ -38,6 +40,8 @@ Open **Research courses** from Today or the iPad sidebar. The paired desktop run
 Tap the diagram in the opening message or **Plan** in the toolbar to expand the live map. Tell the tutor which topic to explore. Use the book button to edit your course note, review papers, or request more research. Review proposed changes before adding papers. **Cited passages** opens the saved page or section on your device. The desktop also offers the original PDF.
 
 Open the course on any paired device to continue. Older courses start with a recap if you have previous messages. Open **Course history** to read earlier lesson chats and notes.
+
+You can only delete course chats with their course. In **Research courses**, swipe left or press and hold the course, then tap **Delete**. Confirming permanently removes its linked chats, saved papers, history, and course notes across devices. Your knowledge graph stays intact. If research is running, stop it or wait for it to finish before trying again.
 
 ## Answer by hand
 
