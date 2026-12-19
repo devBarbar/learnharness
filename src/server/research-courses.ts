@@ -3,6 +3,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { Brief, Course, CourseResponse, Edition, Paper } from "../core/contracts/research-course.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { ROLE_SLOT } from "../core/settings.ts";
+import { emit } from "../core/events.ts";
 import { connectionBackgroundAllowed } from "../agent/subscription-connections.ts";
 import { piEngineForSpec } from "../agent/models.ts";
 import { courseDirectory, CourseError, deleteCourseFiles, listCourseIds, publicCourse, readCourse, saveCourse, type CourseRecord } from "../store/research-courses.ts";
@@ -129,15 +130,21 @@ const globalRuns = globalThis as typeof globalThis & { __lhCourseRuns?: Map<stri
 const runs = globalRuns.__lhCourseRuns ??= new Map<string, CourseRun>();
 const busy = (c: Course) => c.status === "searching" || c.status === "planning";
 
-export function deleteResearchCourse(id: string, revision: number) {
+export function deleteResearchCourse(id: string, revision: unknown, mode: unknown = "preserve-graph") {
+	if (typeof revision !== "number" || !Number.isSafeInteger(revision)) {
+		throw new CourseError("Select a course and its current version.");
+	}
+	if (mode !== "preserve-graph" && mode !== "delete-nodes") throw new CourseError("Invalid course deletion mode.");
 	const course = readCourse(id);
 	if (course.revision !== revision) throw new CourseError("This course changed. Refresh and review the latest version.", 409);
 	if (busy(course) || runs.has(id) || course.pendingPublication) {
 		throw new CourseError("This course is still working. Wait for it to finish or stop research first.", 409);
 	}
-	const blocker = deleteIdleSessions({ course });
-	if (blocker) throw new CourseError(blocker.error, blocker.status);
+	const result = deleteIdleSessions({ course, mode });
+	if ("error" in result) throw new CourseError(result.error, result.status);
+	emit("activity-changed", {});
 	deleteCourseFiles(id);
+	return result;
 }
 
 function load(id: string) {
@@ -405,6 +412,18 @@ export function courseRequest(operation: () => Response) {
 export function researchGet(params: URLSearchParams, id?: string) {
 	return courseRequest(() => {
 		if (id) return Response.json({ course: publicCourse(load(id)) });
+		const folderId = params.get("folderId");
+		if (folderId !== null) {
+			if (!folderId) throw new CourseError("Select a folder.");
+			let match: CourseRecord | undefined;
+			for (const key of listCourseIds()) {
+				const course = readCourse(key);
+				if (course.folderId !== folderId) continue;
+				if (match) throw new CourseError("Multiple courses use this folder. Delete a course from Saved courses.", 409);
+				match = course;
+			}
+			return Response.json({ course: match ? publicCourse(match) : null });
+		}
 		const chatId = params.get("chatId");
 		if (chatId) {
 			if (!/^[\w-]+$/.test(chatId)) throw new CourseError("Invalid chat.");
@@ -420,6 +439,13 @@ export function researchPost(body: unknown, id?: string) {
 		if (!body || typeof body !== "object" || Array.isArray(body)) throw new CourseError("Invalid course request.");
 		const input = body as Record<string, unknown>;
 		return Response.json(id ? service.act(id, input) : service.create(input.goal, input.limit));
+	});
+}
+
+export function researchDelete(id: string, body: unknown) {
+	return courseRequest(() => {
+		if (!body || typeof body !== "object" || !("revision" in body)) throw new CourseError("Invalid course request.");
+		return Response.json({ ok: true, ...deleteResearchCourse(id, body.revision, "mode" in body ? body.mode : undefined) });
 	});
 }
 

@@ -102,10 +102,15 @@ struct CourseLibrary: View {
         .alert("Delete research course?", isPresented: Binding(
             get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
         ), presenting: pendingDeletion) { course in
-            Button("Delete", role: .destructive) { Task { await deleteCourse(course) } }
+            Button("Delete course, keep graph", role: .destructive) {
+                Task { await deleteCourse(course, removeTraces: false) }
+            }
+            Button("Delete course and graph traces", role: .destructive) {
+                Task { await deleteCourse(course, removeTraces: true) }
+            }
             Button("Cancel", role: .cancel) {}
         } message: { course in
-            Text("“\(course.goal)” and all its linked chats, saved papers, course history and course notes will be permanently deleted on all devices. Your knowledge graph stays intact.")
+            Text("“\(course.goal)” and its linked chats, saved papers, history and notes will be permanently deleted on all devices. The graph stays intact unless you also delete the course’s graph traces. Topics shared with other sessions or imported notes stay.")
         }
         .alert("Couldn’t delete course", isPresented: Binding(
             get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
@@ -125,13 +130,14 @@ struct CourseLibrary: View {
         }.disabled(saving)
     }
 
-    private func deleteCourse(_ course: ResearchCourse) async {
+    private func deleteCourse(_ course: ResearchCourse, removeTraces: Bool) async {
         guard !saving else { return }
         saving = true
         defer { saving = false }
         do {
             let result = try await client.send(Receipt.self, [
-                "action": "delete-course", "courseId": course.id, "revision": course.revision
+                "action": "delete-course", "courseId": course.id, "revision": course.revision,
+                "mode": removeTraces ? "delete-nodes" : "preserve-graph"
             ])
             guard result.ok else { throw Failure(error: "Refresh the course list and try again.") }
             listRequest += 1

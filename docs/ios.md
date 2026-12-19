@@ -41,7 +41,9 @@ Tap the diagram in the opening message or **Plan** in the toolbar to expand the 
 
 Open the course on any paired device to continue. Older courses start with a recap if you have previous messages. Open **Course history** to read earlier lesson chats and notes.
 
-You can only delete course chats with their course. In **Research courses**, swipe left or press and hold the course, then tap **Delete**. Confirming permanently removes its linked chats, saved papers, history, and course notes across devices. Your knowledge graph stays intact. If research is running, stop it or wait for it to finish before trying again.
+You can only delete course chats with their course. Deletion permanently removes linked chats, saved papers, history, and course notes across devices. If research is running, stop it or wait for it to finish.
+
+In **Research courses**, swipe left or press and hold the course, then tap **Delete**. Choose **Delete course, keep graph** to keep all graph contributions. Choose **Delete course and graph traces** to remove the course’s contributions. Topics shared with other sessions or imported notes stay.
 
 ## Answer by hand
 

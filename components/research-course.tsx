@@ -3,9 +3,10 @@
 import { isCourseHistory } from "@/src/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, BookOpenIcon, LibraryBigIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, BookOpenIcon, LibraryBigIcon, Trash2Icon, XIcon } from "lucide-react";
 import type { Course, CourseAction, CourseBinding, CourseResponse } from "@/src/core";
 import { HostDialog } from "./host-dialog";
+import { DeleteGroupDialog } from "./delete-session-dialog";
 import { ConfirmSearch, Evidence, ReviewBrief, type CourseSubmit } from "./research-brief";
 import { Button } from "./ui/button";
 
@@ -53,23 +54,32 @@ function CourseDialog({ title, back, close, children }: {
 	</HostDialog>;
 }
 
-export function ResearchCourses({ topic, disabled, onSetup }: { topic: string; disabled: boolean; onSetup?: () => void }) {
+interface LibraryProps {
+	topic: string;
+	onSetup?: () => void;
+	onDeleted?: (deletedChatIds: string[]) => void;
+}
+
+export function ResearchCourses({ disabled, sidebar, ...props }: LibraryProps & { disabled: boolean; sidebar?: boolean }) {
 	const [open, setOpen] = useState(false);
 	return <>
-		<button type="button" className="flex items-center gap-2 rounded-full border bg-card px-3 py-2 font-ui text-xs font-medium shadow-sm enabled:cursor-pointer enabled:hover:bg-accent"
+		<button type="button" className={sidebar
+			? "col-span-full flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+			: "flex items-center gap-2 rounded-full border bg-card px-3 py-2 font-ui text-xs font-medium shadow-sm enabled:cursor-pointer enabled:hover:bg-accent"}
 			disabled={disabled} onClick={() => setOpen(true)} aria-haspopup="dialog">
-			<LibraryBigIcon className="size-4" aria-hidden /> Research courses
+			<LibraryBigIcon className={sidebar ? "size-3 shrink-0" : "size-4"} aria-hidden /> Research courses
 		</button>
-		{open && <Library topic={topic} close={() => setOpen(false)} onSetup={onSetup} />}
+		{open && <Library {...props} close={() => setOpen(false)} />}
 	</>;
 }
 
-function Library({ topic, close, onSetup }: { topic: string; close: () => void; onSetup?: () => void }) {
+function Library({ topic, close, onSetup, onDeleted }: LibraryProps & { close: () => void }) {
 	const [goal, setGoal] = useState(topic);
 	const [limit, setLimit] = useState("20");
 	const [confirming, setConfirming] = useState(false);
 	const [courses, setCourses] = useState<Course[]>();
 	const [selected, setSelected] = useState<Course>();
+	const [deleting, setDeleting] = useState<Course>();
 	const [error, setError] = useState("");
 	const [refresh, setRefresh] = useState(0);
 	const [pending, setPending] = useState(false);
@@ -132,12 +142,29 @@ function Library({ topic, close, onSetup }: { topic: string; close: () => void; 
 			<h3 className="mb-2 font-medium">Saved courses</h3>
 			{!courses && !error && <p role="status">Loading…</p>}
 			{courses?.length === 0 && <p className="text-muted-foreground">Your courses will appear here.</p>}
-			{courses?.map(course => <button key={course.id} disabled={pending} onClick={() => { setConfirming(false); setSelected(course); }}
-				className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-3 text-left hover:bg-accent">
-				<span className="line-clamp-2">{course.goal}</span>
-				<span className="shrink-0 text-xs text-muted-foreground">{courseStatus(course)}</span>
-			</button>)}
+			{courses?.map(course => <div key={course.id} className="flex items-center gap-2">
+				<button type="button" disabled={pending} onClick={() => { setConfirming(false); setSelected(course); }}
+					className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-2 py-3 text-left hover:bg-accent">
+					<span className="line-clamp-2">{course.goal}</span>
+					<span className="shrink-0 text-xs text-muted-foreground">{courseStatus(course)}</span>
+				</button>
+				<Button type="button" size="icon-sm" variant="ghost" disabled={pending} aria-label={`Delete course “${course.goal}”`}
+					title="Delete course" className="text-muted-foreground hover:text-destructive"
+					onClick={() => { setConfirming(false); setError(""); setDeleting(course); }}><Trash2Icon /></Button>
+			</div>)}
 		</section>
+		{deleting && <DeleteGroupDialog target={deleting} onClose={() => setDeleting(undefined)}
+			onStale={error => {
+				setDeleting(undefined);
+				setError(error);
+				setRefresh(v => v + 1);
+			}}
+			onDeleted={ids => {
+				setDeleting(undefined);
+				setCourses(list => list?.filter(c => c.id !== deleting.id));
+				setRefresh(v => v + 1);
+				onDeleted?.(ids);
+			}} />}
 	</CourseDialog>;
 }
 

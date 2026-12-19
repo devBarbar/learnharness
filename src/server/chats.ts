@@ -9,7 +9,7 @@ import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, deleteSourcesTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import type { Course } from "../core/contracts/research-course.ts";
-import { folderIsEmpty } from "../core/source-organization.ts";
+import { folderIsEmpty, type SourceOrganization } from "../core/source-organization.ts";
 import { compactionInFlight } from "./compaction.ts";
 import { titleFromPrompt } from "../core/contracts.ts";
 import { graphRevision } from "./graph.ts";
@@ -116,7 +116,19 @@ function activeWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, { status:
 	return null;
 }
 
-export function deleteIdleSessions(target: { chatId: string } | { course: Course }) {
+const LEGACY_COURSE_FOLDER = /^folder_[a-f0-9-]{36}$/;
+
+function ownedCourseFolderId(course: Course, ids: Set<string>, state: SourceOrganization) {
+	const { folderId } = course;
+	if (!folderId || folderId === "folder_" + course.id) return folderId;
+	if (!LEGACY_COURSE_FOLDER.test(folderId)) return;
+	for (const id of ids) {
+		if (state.placements[id]?.folderId === folderId) return folderId;
+	}
+}
+
+export function deleteIdleSessions(target: { chatId: string } | { course: Course; mode: ChatDeleteMode }):
+	{ status: number; error: string } | { deletedChatIds: string[]; graphRevision: number } {
 	const ids = "course" in target ? stores.verifiedCourseChatIds(target.course.id) : new Set([target.chatId]);
 	for (const id of ids) {
 		const blocker = "course" in target ? activeWorkBlocker(id) : runningWorkBlocker(id);
@@ -127,8 +139,9 @@ export function deleteIdleSessions(target: { chatId: string } | { course: Course
 	}
 
 	const state = stores.sourceOrganizationStore.read();
+	const folderId = "course" in target ? ownedCourseFolderId(target.course, ids, state) : undefined;
 	let changed = false;
-	deleteSourcesTraces(stores.graphStore, ids, "preserve-graph");
+	deleteSourcesTraces(stores.graphStore, ids, "course" in target ? target.mode : "preserve-graph");
 	try {
 		for (const id of ids) {
 			finishChatRecordDeletion(id);
@@ -137,8 +150,8 @@ export function deleteIdleSessions(target: { chatId: string } | { course: Course
 				changed = true;
 			}
 		}
-		if ("course" in target && target.course.folderId === "folder_" + target.course.id) {
-			const folder = state.folders.find(f => f.id === target.course.folderId);
+		if (folderId) {
+			const folder = state.folders.find(f => f.id === folderId);
 			if (folder && !folder.importPath && !folder.defaultSources?.length &&
 				folderIsEmpty(state, folder.id, new Set(Object.keys(state.placements)))) {
 				state.folders = state.folders.filter(f => f !== folder);
@@ -148,7 +161,7 @@ export function deleteIdleSessions(target: { chatId: string } | { course: Course
 	} finally {
 		if (changed) stores.sourceOrganizationStore.write(state);
 	}
-	return null;
+	return { deletedChatIds: [...ids], graphRevision: graphRevision() };
 }
 
 export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {

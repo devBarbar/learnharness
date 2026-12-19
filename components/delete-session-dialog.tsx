@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
-import type { ChatDeleteMode, ChatListItem, FolderDeletionScope } from "@/src/core";
+import type { ChatDeleteMode, ChatListItem, Course, FolderDeletionScope } from "@/src/core";
 
 /** The graph-traces checkbox copy (owner, 2026-09-24 flow rework — was
  *  the delete-nodes option's body in the two-button design): the
@@ -29,6 +29,17 @@ export const SESSION_DELETE_COPY: DeleteDialogCopy = {
 	heading: "Delete session?",
 	body: "This permanently removes the session — its messages, background jobs, and extraction records. Everything it added to the graph stays unless you check below. This cannot be undone.",
 	traces: TRACES_COPY,
+};
+
+const COURSE_DELETE_COPY: DeleteDialogCopy = {
+	label: "Delete research course",
+	testid: "delete-course-dialog",
+	heading: "Delete research course?",
+	body: "This permanently deletes the course, all its linked chats, papers, history and notes across devices. Other items in the folder stay. The knowledge graph stays intact unless you check below.",
+	traces: {
+		title: "Also remove its graph traces",
+		body: "Remove the course’s contributions to the graph. Topics shared with other sessions or imported notes stay.",
+	},
 };
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -179,7 +190,7 @@ export function DeleteSessionBody({
 			aria-label={copy.label}
 			data-testid={copy.testid}
 			onClick={(e) => e.stopPropagation()}
-			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
+			className="max-h-[90dvh] w-[32rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border bg-card p-5 shadow-xl [overflow-wrap:anywhere]"
 		>
 			<h2 className="text-sm font-semibold text-destructive">{copy.heading}</h2>
 			{/* The session name below the title in JetBrains Mono (owner,
@@ -255,42 +266,44 @@ export function DeleteSessionBody({
 	);
 	return renderFrame ? renderFrame(frame) : frame;
 }
-/** The sidebar's folder Delete, on the session dialog's surface: the same
- *  unchecked traces box, the same retryable-failure line. */
-export function DeleteFolderDialog({
-	folder,
+
+export type GroupDeletionTarget =
+	| { id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope }
+	| Pick<Course, "id" | "revision" | "goal">;
+
+export function DeleteGroupDialog({
+	target,
 	onClose,
 	onDeleted,
 	onStale,
 }: {
-	folder: { id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope } | null;
+	target: GroupDeletionTarget;
 	onStale: (message: string) => void;
 	onClose: () => void;
-	onDeleted: (result: { deletedChatIds: string[]; graphRevision: number }) => void;
+	onDeleted: (deletedChatIds: string[]) => void;
 }) {
 	const [traces, setTraces] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState<{ code: string; error: string } | null>(null);
-	useEffect(() => {
-		if (!folder) {
-			setTraces(false);
-			setBusy(false);
-			setFailure(null);
-		}
-	}, [folder]);
+	const course = "revision" in target;
 
 	const run = async () => {
-		if (!folder || busy) return;
+		if (busy) return;
 		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
 		setBusy(true);
 		setFailure(null);
 		try {
-			const res = await fetch(`/api/graph/sources/folders/${encodeURIComponent(folder.id)}?mode=${mode}`, {
+			const id = encodeURIComponent(target.id);
+			const res = await fetch(course ? `/api/research/${id}` : `/api/graph/sources/folders/${id}?mode=${mode}`, {
 				method: "DELETE",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(folder.scope),
+				body: JSON.stringify(course ? { revision: target.revision, mode } : target.scope),
 			});
 			const body = (await res.json()) as { error?: string; code?: string; graphRevision?: number; deletedChatIds?: string[] };
+			if (course && (res.status === 404 || res.status === 409)) {
+				onStale(body.error ?? "Refresh the course and try again.");
+				return;
+			}
 			if (body.code === "folder_scope_changed" || body.code === "not_found") {
 				onStale(body.error ?? "This folder changed. Nothing was deleted.");
 				return;
@@ -300,17 +313,17 @@ export function DeleteFolderDialog({
 				setBusy(false);
 				return;
 			}
-			onDeleted({ deletedChatIds: body.deletedChatIds ?? [], graphRevision: body.graphRevision ?? 0 });
+			window.dispatchEvent(new window.CustomEvent("lh:graph-revision", { detail: { revision: body.graphRevision } }));
+			onDeleted(body.deletedChatIds ?? []);
 		} catch {
 			setFailure({ code: "network", error: "Delete failed — network error. Try again." });
 			setBusy(false);
 		}
 	};
 
-	if (!folder) return null;
 	return <DeleteSessionBody
-				chat={{ id: folder.id, title: folder.name }}
-				copy={folder.copy}
+				chat={{ id: target.id, title: course ? target.goal : target.name }}
+				copy={course ? COURSE_DELETE_COPY : target.copy}
 				traces={traces}
 				busy={busy}
 				failure={failure}

@@ -33,12 +33,14 @@ To save a readable transcript, right-click a teaching or practice session in the
 
 ## Learn from scientific papers
 
-1. Select **Research courses** above the home composer. Enter a goal, such as “How long does retrieval practice help schoolchildren remember facts?” Choose how many papers to check per research run (1–40, initially 20), then select **Start research** and **Confirm search**. Leave the desktop app running. You can close the course window, stop the search, or retry interrupted work.
+1. Select **Research courses** in the sidebar or above the home composer. Enter a goal, such as “How long does retrieval practice help schoolchildren remember facts?” Choose how many papers to check per research run (1–40, initially 20), then select **Start research** and **Confirm search**. Leave the desktop app running. You can close the course window, stop the search, or retry interrupted work.
 2. Read the brief and inspect the findings, caveats, disagreements, and gaps. Exclude papers or refine the search if needed. Choose **Approve and start course** once you have at least one verified paper.
 3. The course opens in one Teach chat with a mind map and a question. Answer the question or tell the tutor where to start. Choose **Plan** to see how the topics connect. The tutor adapts the map as you talk. A visited topic means you discussed it.
 4. Choose **Course** for your course note, papers and research controls. Choose **Research this question** to request additional papers. Review the proposed changes. **Keep current course** declines them. **Approve changes** updates the plan and evidence in the same chat. If your plan has changed, review the refreshed proposal. Earlier citations still open the pages used for those answers.
 
 Reopen the course or its active chat to continue. If an older course had separate lesson chats, the first visit creates one course chat with a recap of earlier work. **Course history** keeps the original conversations and notes available to read.
+
+Deleting a course permanently removes its linked chats, papers, history, and notes across devices. To delete a course, select the trash icon under **Saved courses** or right-click its folder and choose **Delete**. Other items in that folder stay. The knowledge graph stays intact by default. Select **Also remove its graph traces** to remove the course’s contributions. Topics shared with other sessions or imported notes stay.
 
 Search terms go to Europe PMC (including PubMed), OpenAlex, Crossref and PLOS. The app combines matches by DOI and selects relevant titles. The limit covers full-text attempts across the whole run. **Other possible sources** shows up to 120 saved titles. The labels tell you whether the app has a likely open copy, still needs to look for one, or couldn’t locate a supported open copy. A title alone cannot support a finding.
 

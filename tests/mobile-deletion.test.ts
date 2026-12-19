@@ -16,6 +16,10 @@ const { companionStore } = await import("../src/store/companion.ts");
 const { hashCompanionToken } = await import("../src/server/companion/access.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 const { stores } = await import("../src/server/stores.ts");
+const { graphRevision } = await import("../src/server/graph.ts");
+const desktop = await import("../app/api/research/[id]/route.ts");
+const research = await import("../app/api/research/route.ts");
+const folderCourse = (folderId: string) => research.GET(new Request("http://localhost/api/research?folderId=" + folderId));
 const { courseDirectory, readCourse, saveCourse } = await import("../src/store/research-courses.ts");
 const { PATHS } = await import("../config.ts");
 const token = "n".repeat(43);
@@ -28,6 +32,9 @@ const library = async () => (await mobileGet(new Request(url, { headers }))).jso
 const removeSession = ({ id, title, updatedAt }: { id: string; title: string; updatedAt: string }) =>
 	({ action: "delete-session", id, title, updatedAt });
 const removeCourse = (c: CourseRecord) => ({ action: "delete-course", courseId: c.id, revision: c.revision });
+const desktopDelete = (course: CourseRecord, body: unknown) => desktop.DELETE(new Request("http://localhost/api/research/" + course.id, {
+	method: "DELETE", body: JSON.stringify(body),
+}), { params: Promise.resolve({ id: course.id }) });
 
 beforeEach(() => {
 	fs.rmSync(root, { recursive: true, force: true });
@@ -36,9 +43,9 @@ beforeEach(() => {
 	companionStore.writeConfig({ enabled: true, ownerLogin: "owner", mobileHashes: [hashCompanionToken(token)] });
 });
 
-function setupCourse() {
+function setupCourse(legacy = false) {
 	const id = "course_" + randomUUID();
-	const folderId = "folder_" + id;
+	const folderId = "folder_" + (legacy ? randomUUID() : id);
 	const active = stores.chatStore.createChat("Active", undefined, { courseId: id });
 	const old = stores.chatStore.createChat("Earlier lesson");
 	fs.writeFileSync(path.join(PATHS.chats, old.id + ".json"), JSON.stringify({
@@ -141,6 +148,84 @@ test("course deletion uses stored bindings, removes unlisted history and keeps u
 	assert.ok(stores.chatStore.getChat(kept.id));
 	assert.deepEqual(stores.graphStore.readCoverage(), []);
 	assert.deepEqual(stores.sourceOrganizationStore.read(), { ...state, placements: { [kept.id]: { folderId } } });
+});
+
+for (const client of ["mobile", "desktop"]) {
+	const remove = (course: CourseRecord, mode?: unknown, revision = course.revision) => client === "mobile"
+		? post({ ...removeCourse(course), revision, mode })
+		: desktopDelete(course, { revision, mode });
+
+	test(client + " rejects invalid deletion modes and stale revisions, preserving graph content by default", async () => {
+		const { course, active } = setupCourse();
+		const node = { id: "node", name: "Node", statement: "Statement", aliases: [], createdAt: "now",
+			provenance: [{ chatId: active.id, messageId: "m" }] };
+		stores.graphStore.appendNode(node);
+		for (const mode of ["delete-all", null, false]) assert.equal((await remove(course, mode)).status, 400);
+		assert.equal((await remove(course, "delete-nodes", course.revision - 1)).status, 409);
+		assert.ok(stores.chatStore.getChat(active.id));
+		assert.deepEqual(stores.graphStore.readNodes(), [node]);
+		assert.equal((await remove(course)).status, 200);
+		assert.deepEqual(stores.graphStore.readNodes(), [node]);
+		assert.equal(stores.chatStore.getChat(active.id), null);
+	});
+
+	test(client + " deletes graph traces only for verified course chats, including history", async () => {
+		const { course, active, old, folderId } = setupCourse();
+		const kept = stores.chatStore.createChat("Other");
+		course.progress = { stale: { chatId: kept.id, done: false, note: "" } };
+		saveCourse(course);
+		const state = stores.sourceOrganizationStore.read();
+		state.placements[kept.id] = { folderId };
+		stores.sourceOrganizationStore.write(state);
+		const node = (id: string, ...ids: string[]) => ({ id, name: id, statement: id, aliases: [], createdAt: "now",
+			provenance: ids.map(chatId => ({ chatId, messageId: "m" })) });
+		stores.graphStore.appendNode(node("exclusive", active.id, old.id));
+		stores.graphStore.appendNode(node("shared", active.id, kept.id));
+		stores.graphStore.appendNode(node("unrelated", kept.id));
+		const response = await remove(course, "delete-nodes");
+		assert.equal(response.status, 200);
+		if (client === "desktop") {
+			const result = await response.json();
+			assert.deepEqual(result.deletedChatIds.sort(), [active.id, old.id].sort());
+			assert.equal(result.graphRevision, graphRevision());
+		}
+		assert.deepEqual(stores.graphStore.readNodes(), [node("shared", kept.id), node("unrelated", kept.id)]);
+		assert.deepEqual(stores.sourceOrganizationStore.read(), { ...state, placements: { [kept.id]: { folderId } } });
+		assert.ok(stores.chatStore.getChat(kept.id));
+		assert.equal(fs.existsSync(courseDirectory(course.id)), false);
+	});
+}
+
+test("desktop requires a valid revision and preserves the course while a lesson is busy", async () => {
+	const { course, old } = setupCourse();
+	const lookup = await folderCourse(course.folderId!);
+	assert.equal(lookup.status, 200);
+	assert.equal((await lookup.json()).course.id, course.id);
+	for (const body of [null, {}, { revision: "1" }]) assert.equal((await desktopDelete(course, body)).status, 400);
+	beginTurn(old.id);
+	try { assert.equal((await desktopDelete(course, { revision: course.revision, mode: "delete-nodes" })).status, 409); }
+	finally { endTurn(old.id); }
+	assert.deepEqual(readCourse(course.id), course);
+	assert.ok(stores.chatStore.getChat(old.id));
+	assert.equal((await desktopDelete(course, { revision: course.revision, mode: "preserve-graph" })).status, 200);
+	assert.deepEqual(stores.sourceOrganizationStore.read().folders, []);
+});
+
+test("the saved folder association identifies legacy courses and the last linked chat leaves no empty folder", async () => {
+	const { course, folderId } = setupCourse(true);
+	assert.deepEqual(await (await folderCourse("folder_" + course.id)).json(), { course: null });
+	assert.equal((await (await folderCourse(folderId)).json()).course.id, course.id);
+	assert.equal((await desktopDelete(course, { revision: course.revision })).status, 200);
+	assert.deepEqual(stores.sourceOrganizationStore.read().folders, []);
+	assert.deepEqual(await (await folderCourse(folderId)).json(), { course: null });
+});
+
+test("ambiguous folder associations fail closed without modifying interrupted courses", async () => {
+	const { course, folderId } = setupCourse(true);
+	const other: CourseRecord = { ...course, id: "course_" + randomUUID(), status: "searching" };
+	saveCourse(other);
+	assert.equal((await folderCourse(folderId)).status, 409);
+	assert.deepEqual(readCourse(other.id), other);
 });
 
 test("deleting an unpublished course with no chats leaves unrelated folders alone", async () => {
