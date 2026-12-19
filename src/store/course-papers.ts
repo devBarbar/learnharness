@@ -15,7 +15,7 @@ export function savePaper(directory: string, details: Details, bytes: Uint8Array
 	const text = JSON.stringify(passages);
 	const id = artifactId(details, checksum, text);
 	const paper = { ...details, id, checksum };
-	if (!passages.some(p => p.page === paper.page && paper.quote.trim() && p.text.includes(paper.quote))) {
+	if (!passages.some(p => p.page === paper.page && paper.quote.trim() && p.text.replace(/\s+/g, " ").includes(paper.quote.replace(/\s+/g, " ")))) {
 		throw new Error("Missing supporting passage");
 	}
 	mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -36,7 +36,7 @@ export function savePaper(directory: string, details: Details, bytes: Uint8Array
 }
 
 function readArtifact(directory: string, paper: Paper) {
-	if (!/^[a-f0-9]{64}$/.test(paper.id) || !["pdf", "html"].includes(paper.format)) throw new Error("Invalid paper");
+	if (!/^[a-f0-9]{64}$/.test(paper.id) || !["pdf", "html", "xml"].includes(paper.format)) throw new Error("Invalid paper");
 	const folder = join(/* turbopackIgnore: true */ directory, paper.id);
 	const original = join(folder, "original." + paper.format);
 	const index = join(folder, "passages.json");

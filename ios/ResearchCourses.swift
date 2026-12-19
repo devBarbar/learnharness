@@ -4,13 +4,20 @@ private struct ResearchCourse: Decodable, Identifiable {
     struct Paper: Decodable, Identifiable {
         let id, title, journal, kind, finding, limitations, quote, format, design, population, doi: String
         let year, page: Int
+        let reviewEvidence, accessed: String?
     }
-    struct Gap: Decodable { let title, reason: String }
+    struct Gap: Decodable { let title, reason: String; let stage, url: String? }
+    struct Lead: Decodable { let title, doi: String }
     struct Brief: Decodable {
         let summary: String
         let papers: [Paper]
         let gaps: [Gap]
         let conflicts, searches: [String]
+        let checked: Int?
+        let checkWarning: String?
+        let retryCount: Int?
+        let leads: [Lead]?
+        let unavailable: [String]?
     }
     struct Topic: Decodable, Identifiable {
         let id, title, goal: String
@@ -28,9 +35,17 @@ private struct ResearchCourse: Decodable, Identifiable {
     let usage: Usage
     let current: Edition?
     let draft: Brief?
-    let changes, error, question: String?
+    let changes, error, question, emptyReason, reviewNote: String?
     let proposed: [Topic]?
     let progress: [String: Progress]
+    var resultTitle: String {
+        if status == "review", let draft {
+            if activity == "All papers excluded" { return activity }
+            if draft.papers.isEmpty { return current == nil ? "No verified papers yet" : "No new verified papers" }
+            return draft.papers.count == 1 ? "1 verified paper" : "\(draft.papers.count) verified papers"
+        }
+        return activity.isEmpty ? "\(current?.lessons.count ?? 0) lessons" : activity
+    }
     var working: Bool { status == "searching" || status == "planning" }
 }
 
@@ -42,7 +57,8 @@ struct CourseLibrary: View {
     let open: (String) -> Void
     @State private var courses: [ResearchCourse] = []
     @State private var goal = ""
-    @State private var limit = 6
+    @State private var limit = 20
+    @State private var confirmStart = false
     @State private var saving = false
     @State private var issue: String?
 
@@ -51,20 +67,23 @@ struct CourseLibrary: View {
             Section("New research course") {
                 TextField("What do you want to understand?", text: $goal, axis: .vertical)
                     .lineLimit(2...8)
-                Stepper("Check up to \(limit) papers", value: $limit, in: 1...20)
-                Text("Your PC uses its configured research model and searches selected PLOS and Frontiers journals. Model charges may apply.")
+                Stepper("Check up to \(limit) papers", value: $limit, in: 1...40)
+                Text("Your PC sends search terms to Europe PMC (including PubMed), OpenAlex, PLOS and Crossref. Only verified papers can become lessons. More checks can increase model charges.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button { Task { await create() } } label: {
+                Button { confirmStart = true } label: {
                     Label("Start research", systemImage: "magnifyingglass")
                 }.disabled(saving || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || goal.utf16.count > 2000)
+                .confirmationDialog("Check up to \(limit) papers? Model charges may apply.", isPresented: $confirmStart, titleVisibility: .visible) {
+                    Button("Confirm search") { Task { await create() } }
+                }
             }
             if let issue { Text(issue).foregroundStyle(.red) }
             Section("Your courses") {
                 ForEach(courses) { course in
                     Button { open(course.id) } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(course.goal).font(.headline).foregroundStyle(.primary)
-                            Text(course.activity.isEmpty ? "\(course.current?.lessons.count ?? 0) lessons" : course.activity)
+                            Text(course.goal).font(.headline).foregroundStyle(.primary).lineLimit(2)
+                            Text(course.resultTitle)
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
@@ -113,6 +132,10 @@ struct ResearchDetail: View {
     @State private var course: ResearchCourse?
     @State private var question = ""
     @State private var adjustment = ""
+    @State private var retryLimit: Int?
+    @State private var confirmSearch = false
+    @State private var confirmChecks = false
+    @State private var expandedLeads: Set<String> = []
     @State private var excluded: Set<String> = []
     @State private var note = ""
     @State private var saving = false
@@ -125,24 +148,56 @@ struct ResearchDetail: View {
             if let issue { Text(issue).foregroundStyle(.red) }
             if let c = course {
                 Section {
-                    Text(c.goal).font(.headline)
-                    if c.working { ProgressView(c.activity) }
-                    else if !c.activity.isEmpty { Text(c.activity) }
+                    if c.working {
+                        ProgressView(c.activity)
+                        Text("You can leave this screen while your PC works.").font(.footnote).foregroundStyle(.secondary)
+                    } else if c.status != "ready" {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(c.resultTitle).font(.title3.bold())
+                            if c.status == "review", let draft = c.draft {
+                                if draft.papers.isEmpty {
+                                    Text(c.emptyReason ?? "No eligible full texts yet. Try a broader question or search again.")
+                                    if c.current != nil { Text("Your lessons and progress are unchanged.").foregroundStyle(.secondary) }
+                                } else {
+                                    if let note = c.reviewNote { Text(note) }
+                                    else { Text("Review the findings before approving.").foregroundStyle(.secondary) }
+                                }
+                            }
+                        }
+                    }
                     if let error = c.error { Text(error).foregroundStyle(.red) }
-                    Text("\(c.usage.tokens) tokens · \(c.usage.cost, format: .currency(code: "USD").precision(.fractionLength(4))) estimated · \(c.limit) candidate limit per search").font(.caption).foregroundStyle(.secondary)
+                    DisclosureGroup {
+                        Text(c.goal)
+                        if let focus = c.question { Text(focus) }
+                        Text("\(c.usage.tokens) tokens · \(c.usage.cost, format: .currency(code: "USD").precision(.fractionLength(c.usage.cost == 0 ? 2 : 4))) estimated · Up to \(c.limit) checks per research run")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } label: {
+                        Text(c.question ?? c.goal).lineLimit(2).foregroundStyle(.primary)
+                    }
                     if c.working { Button("Stop research", role: .destructive) { send("stop") } }
                     if c.status == "failed" || c.status == "stopped" {
-                        Button("Retry") { send("retry") }
+                        Button("Retry") { confirmSearch = true }
+                            .confirmationDialog("Resume work? Model charges may apply.", isPresented: $confirmSearch, titleVisibility: .visible) {
+                                Button("Confirm retry") { send("retry") }
+                            }
                         if c.current != nil { Button("Keep current course") { send("decline") } }
+                        if let draft = c.draft, !draft.papers.isEmpty || !draft.gaps.isEmpty || !(draft.leads?.isEmpty ?? true) || !draft.searches.isEmpty {
+                            DisclosureGroup("Saved research so far") {
+                                evidenceRows(draft, version: nil, draft: c.revision)
+                            }
+                        }
                     }
                 }
                 if let edition = c.current {
                     if c.status == "ready" {
                         Section("Research this question") {
                             TextField("What's missing from the papers?", text: $question, axis: .vertical).lineLimit(2...6)
-                            Button("Find more papers") { send("expand", ["question": question]) }
+                            Button("Find more papers") { confirmSearch = true }
                                 .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || question.utf16.count > 2000)
-                            Text("Review the changes before adding any papers.").font(.footnote).foregroundStyle(.secondary)
+                                .confirmationDialog("Check up to \(c.limit) papers? Model charges may apply.", isPresented: $confirmSearch, titleVisibility: .visible) {
+                                    Button("Confirm search") { send("expand", ["question": question]) }
+                                }
+                            Text("Check up to \(c.limit) papers. Review changes before adding papers. Model charges may apply.").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     if let lessonId, let progress = c.progress[lessonId] {
@@ -160,6 +215,35 @@ struct ResearchDetail: View {
                     review(c, draft)
                 }
             } else if issue == nil { ProgressView("Opening course…") }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let c = course, c.status == "review", let draft = c.draft, !draft.papers.isEmpty {
+                VStack(spacing: 6) {
+                    if !excluded.isEmpty || !adjustment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Apply or undo your edits before approving.").font(.footnote).foregroundStyle(.secondary)
+                        let action = adjustment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Apply exclusions" : "Update and search"
+                        Button(excluded.isEmpty ? action : "\(action) (\(excluded.count))") {
+                            if adjustment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                send("adjust", ["question": "", "exclude": Array(excluded)])
+                            } else { confirmSearch = true }
+                        }
+                        .disabled(adjustment.utf16.count > 2000)
+                        .confirmationDialog("Check up to \(c.limit) papers? Model charges may apply.", isPresented: $confirmSearch, titleVisibility: .visible) {
+                            Button("Confirm search") { send("adjust", ["question": adjustment, "exclude": Array(excluded)]) }
+                        }
+                    } else {
+                        if (draft.retryCount ?? 0) > 0 {
+                            Text("Approving now ends the remaining checks. Only verified papers will be used.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Button(c.current == nil ? "Approve and build roadmap" : "Approve changes") { send("approve") }
+                            .disabled(c.current != nil && (c.proposed?.isEmpty ?? true))
+                    }
+                    if c.current != nil { Button("Keep current course") { send("decline") }.buttonStyle(.borderless) }
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .frame(maxWidth: .infinity).padding(.vertical, 8).background(.bar)
+            }
         }
         .disabled(saving)
         .navigationTitle("Research course")
@@ -191,6 +275,44 @@ struct ResearchDetail: View {
     }
 
     @ViewBuilder private func review(_ c: ResearchCourse, _ draft: ResearchCourse.Brief) -> some View {
+        if draft.papers.isEmpty {
+            Section {
+                Stepper("Check up to \(retryLimit ?? c.limit) papers",
+                        value: Binding(get: { retryLimit ?? c.limit }, set: { retryLimit = $0 }), in: 1...40)
+                VStack(alignment: .leading) {
+                    Text("Change the focus (optional)").font(.subheadline)
+                    TextField("Enter a new question", text: $adjustment, axis: .vertical).lineLimit(1...5)
+                }
+                Button { confirmSearch = true } label: {
+                    Text("Search again").frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent).disabled(adjustment.utf16.count > 2000)
+                .confirmationDialog("Check up to \(retryLimit ?? c.limit) papers? Model charges may apply.", isPresented: $confirmSearch, titleVisibility: .visible) {
+                    Button("Confirm search") { send("retry", ["limit": retryLimit ?? c.limit, "question": adjustment]) }
+                }
+                if c.current != nil { Button("Keep current course") { send("decline") } }
+            } footer: {
+                Text("More checks can increase model charges. Estimated cost so far · \(c.usage.cost, format: .currency(code: "USD").precision(.fractionLength(c.usage.cost == 0 ? 2 : 4)))")
+            }
+        }
+        if let warning = draft.checkWarning {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(warning).font(.subheadline)
+                    if let count = draft.retryCount, count > 0 {
+                        if !excluded.isEmpty || !adjustment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Apply or undo your edits before retrying.").font(.footnote)
+                        }
+                        Button("Retry incomplete checks (\(count))") { confirmChecks = true }
+                            .frame(minHeight: 44).buttonStyle(.bordered)
+                            .disabled(!excluded.isEmpty || !adjustment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .confirmationDialog("Retry up to \(count) \(count == 1 ? "paper" : "papers")? Model charges may apply.", isPresented: $confirmChecks, titleVisibility: .visible) {
+                                Button("Confirm retry") { send("retryChecks") }
+                            }
+                    }
+                }
+            }
+        }
         if let changes = c.changes {
             Section("Proposed changes") {
                 if let question = c.question { Text(question).font(.headline) }
@@ -207,50 +329,122 @@ struct ResearchDetail: View {
             }
         }
         evidence(draft, version: nil, draft: c.revision)
-        Section("Your decision") {
-            if c.current == nil {
+        if !draft.papers.isEmpty && c.current == nil {
+            Section {
                 TextField("Adjust the research focus", text: $adjustment, axis: .vertical).lineLimit(1...6)
-                Button("Update brief") { send("adjust", ["question": adjustment, "exclude": Array(excluded)]) }
-                    .disabled((excluded.isEmpty && adjustment.isEmpty) || adjustment.utf16.count > 2000)
+                Text("A new search keeps selected papers, checks up to \(c.limit) more and may incur model charges.").font(.footnote).foregroundStyle(.secondary)
+            } header: {
+                Text("Ask for another search")
+            } footer: {
+                if !draft.gaps.isEmpty { Text("Only topics supported by these papers will become lessons.") }
             }
-            Button(c.current == nil ? "Approve and build roadmap" : "Approve changes") { send("approve") }
-                .disabled(draft.papers.isEmpty || !excluded.isEmpty || !adjustment.isEmpty || (c.current != nil && c.proposed == nil))
-            if c.current != nil { Button("Keep current course") { send("decline") } }
         }
     }
 
     @ViewBuilder private func evidence(_ brief: ResearchCourse.Brief, version: Int?, draft: Int?) -> some View {
-        Section(version == nil ? "Research brief" : "Approved papers") {
-            Text(brief.summary)
-            ForEach(Array(brief.conflicts.enumerated()), id: \.offset) { _, value in
-                Label(value, systemImage: "arrow.left.arrow.right").foregroundStyle(.orange)
+        Section(version == nil ? (brief.papers.isEmpty ? "Search details" : "Research brief") : "Approved papers") {
+            evidenceRows(brief, version: version, draft: draft)
+        }
+    }
+
+    @ViewBuilder private func evidenceRows(_ brief: ResearchCourse.Brief, version: Int?, draft: Int?) -> some View {
+        if let checked = brief.checked {
+            let outcome = draft != nil && course?.activity == "All papers excluded" ? "0 included" : "\(brief.papers.count) verified"
+            Text("\(checked) checked · \(outcome)").font(.subheadline).foregroundStyle(.secondary)
+        }
+        if !brief.summary.isEmpty && !brief.papers.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Summary").font(.headline)
+                Text(brief.summary)
             }
-            ForEach(brief.papers) { paper in
-                DisclosureGroup(paper.title) {
-                    Text("\(paper.kind.capitalized) · \(paper.journal) · \(String(paper.year))").font(.caption)
-                    Text(paper.finding).bold()
-                    Text(paper.design + " · " + paper.population)
-                    Text(paper.limitations).foregroundStyle(.secondary)
-                    Text(paper.quote).italic().textSelection(.enabled)
-                    Text(paper.doi).font(.caption).textSelection(.enabled)
-                    NavigationLink("Read saved passage · \(paper.page)") {
-                        ResearchPassage(client: client, courseId: courseId, paperId: paper.id, version: version, draft: draft, page: paper.page)
-                    }
-                    if draft != nil && course?.current == nil {
-                        Button(excluded.contains(paper.id) ? "Keep paper" : "Exclude paper") {
-                            if !excluded.insert(paper.id).inserted { excluded.remove(paper.id) }
+        }
+        if !brief.papers.isEmpty {
+            let gaps = brief.gaps.filter { $0.stage == "coverage" && !$0.reason.hasPrefix("No new verified") }
+            if !gaps.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(brief.gaps.contains(where: { $0.stage == "comparison" }) ? "Earlier gaps to recheck" : draft != nil && course?.reviewNote != nil ? "Earlier unanswered questions" : "Still unanswered").font(.headline)
+                    ForEach(Array(gaps.enumerated()), id: \.offset) { _, gap in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("•").accessibilityHidden(true)
+                            Text(gap.reason)
                         }
                     }
                 }
             }
-            if !brief.gaps.isEmpty {
-                DisclosureGroup("Gaps and exclusions (\(brief.gaps.count))") {
-                    ForEach(Array(brief.gaps.enumerated()), id: \.offset) { _, gap in
-                        VStack(alignment: .leading) { Text(gap.title).bold(); Text(gap.reason).foregroundStyle(.secondary) }
+        }
+        if let comparison = brief.gaps.first(where: { $0.stage == "comparison" }) {
+            Text(comparison.reason).foregroundStyle(.secondary)
+        }
+        if draft != nil && course?.status != "review", let warning = brief.checkWarning {
+            Text(warning).foregroundStyle(.secondary)
+        }
+        if draft != nil, let missing = brief.unavailable, !missing.isEmpty {
+            Text("Some searches couldn’t reach " + missing.joined(separator: ", ") + ".").foregroundStyle(.secondary)
+        }
+        ForEach(Array(brief.conflicts.enumerated()), id: \.offset) { _, value in
+            Label(value, systemImage: "arrow.left.arrow.right").foregroundStyle(.orange)
+        }
+        ForEach(brief.papers) { paper in
+            DisclosureGroup {
+                Text("\(paper.kind.capitalized) · \(paper.journal) · \(String(paper.year))").font(.caption)
+                Text(paper.design + " · " + paper.population)
+                Text(paper.quote).italic().textSelection(.enabled)
+                if let evidence = paper.reviewEvidence { Text(evidence).font(.footnote) }
+                if let date = paper.accessed { Text("Accessed " + String(date.prefix(10))).font(.footnote).foregroundStyle(.secondary) }
+                if let url = URL(string: "https://doi.org/" + paper.doi) {
+                    Link(paper.doi, destination: url)
+                }
+                NavigationLink("Read \(paper.format == "pdf" ? "page" : "section") \(paper.page)") {
+                    ResearchPassage(client: client, courseId: courseId, paperId: paper.id, version: version, draft: draft, page: paper.page)
+                }
+                if draft != nil && course?.status == "review" && course?.current == nil {
+                    Button(excluded.contains(paper.id) ? "Keep paper" : "Exclude paper") {
+                        if !excluded.insert(paper.id).inserted { excluded.remove(paper.id) }
+                    }
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    if draft != nil && excluded.contains(paper.id) {
+                        Label("Excluded", systemImage: "minus.circle").font(.subheadline)
+                    }
+                    Text(paper.finding).font(.body)
+                    Text("Limitations · \(paper.limitations)").font(.subheadline).foregroundStyle(.secondary)
+                    Text(paper.title).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        if let leads = brief.leads, !leads.isEmpty {
+            DisclosureGroup("Other possible sources (\(leads.count))") {
+                Text("These titles are unverified. Lessons won’t use them.").foregroundStyle(.secondary)
+                let key = version.map { "v\($0)" } ?? "draft"
+                let expanded = expandedLeads.contains(key)
+                ForEach(leads.prefix(expanded ? leads.count : 10), id: \.doi) { lead in
+                    if let url = URL(string: "https://doi.org/" + lead.doi) {
+                        Link(lead.title, destination: url).frame(minHeight: 44)
+                    }
+                }
+                if leads.count > 10 {
+                    Button(expanded ? "Show fewer" : "Show all \(leads.count)") {
+                        if expanded { expandedLeads.remove(key) } else { expandedLeads.insert(key) }
                     }
                 }
             }
-            DisclosureGroup("Search history") {
+        }
+        let details = brief.papers.isEmpty ? brief.gaps : brief.gaps.filter { $0.stage != "comparison" && ($0.stage != "coverage" || $0.reason.hasPrefix("No new verified")) }
+        if !details.isEmpty {
+            DisclosureGroup("Gaps and exclusions (\(details.count))") {
+                ForEach(Array(details.enumerated()), id: \.offset) { _, gap in
+                    VStack(alignment: .leading) {
+                        if let raw = gap.url, let url = URL(string: raw), url.scheme == "https", url.host == "doi.org" {
+                            Link(gap.title, destination: url)
+                        } else { Text(gap.title).bold() }
+                        Text(gap.reason).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        if !brief.searches.isEmpty {
+            DisclosureGroup("Search history (\(brief.searches.count))") {
                 ForEach(Array(brief.searches.enumerated()), id: \.offset) { _, value in Text(value).font(.footnote) }
             }
         }
@@ -267,8 +461,12 @@ struct ResearchDetail: View {
             let result = try await client.send(CourseResult.self, query: ["view": "courses", "courseId": courseId])
             guard !Task.isCancelled, generation == ticket else { return }
             if let previous = course, result.course.revision != previous.revision {
+                confirmSearch = false
+                confirmChecks = false
                 if previous.status == "review" {
                     excluded.removeAll()
+                    retryLimit = nil
+                    adjustment = ""
                     issue = "This review changed on another device. Check the latest papers before approving."
                 }
                 if let lessonId, previous.progress[lessonId]?.note != result.course.progress[lessonId]?.note {
@@ -298,7 +496,7 @@ struct ResearchDetail: View {
                 let result = try await client.send(CourseResult.self, ["action": "research", "courseId": courseId, "request": body])
                 self.course = result.course
                 issue = nil
-                if action == "adjust" { adjustment = ""; excluded.removeAll() }
+                if action == "adjust" || action == "retryChecks" || action == "retry" || action == "decline" || action == "approve" { adjustment = ""; excluded.removeAll(); retryLimit = nil }
                 if action == "expand" { question = "" }
                 if let chat = result.chatId { open(chat) }
             } catch {
@@ -330,7 +528,7 @@ struct CourseReferences: View {
                     if let url = URLComponents(string: link), let args = url.queryItems,
                        let v = Int(args.first(where: { $0.name == "v" })?.value ?? ""),
                        let page = Int(args.first(where: { $0.name == "page" })?.value ?? "") {
-                        NavigationLink("Paper \(url.path.prefix(6)) · page \(page) · version \(v)") {
+                        NavigationLink("Paper \(url.path.prefix(6)) · passage \(page) · version \(v)") {
                             ResearchPassage(client: client, courseId: courseId, paperId: url.path, version: v, draft: nil, page: page)
                         }.padding(.vertical, 6)
                     }
@@ -341,7 +539,7 @@ struct CourseReferences: View {
 }
 
 private struct ResearchPassage: View {
-    struct Page: Decodable { let title, text: String; let page, pages: Int; let label: String? }
+    struct Page: Decodable { let title, text: String; let page, pages: Int; let label, format: String? }
     let client: Client
     let courseId, paperId: String
     let version, draft: Int?
@@ -355,7 +553,8 @@ private struct ResearchPassage: View {
             else if let result {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(result.title).font(.headline)
-                    Text(result.label ?? "Page \(result.page) of \(result.pages)").foregroundStyle(.secondary)
+                    Text("\(result.format == "pdf" ? "Page" : "Section") \(result.page) of \(result.pages)").foregroundStyle(.secondary)
+                    if let label = result.label, !label.isEmpty { Text(label).font(.headline) }
                     Text(result.text).textSelection(.enabled)
                 }.frame(maxWidth: 700, alignment: .leading).padding()
             } else { ProgressView() }

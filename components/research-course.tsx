@@ -6,7 +6,7 @@ import { ArrowLeftIcon, BookOpenIcon, LibraryBigIcon, XIcon } from "lucide-react
 import type { Course, CourseAction, CourseBinding, CourseResponse } from "@/src/core";
 import { HostDialog } from "./host-dialog";
 import { stashOpeningPrompt } from "./opening-prompt";
-import { Evidence, ReviewBrief, Roadmap, type CourseSubmit } from "./research-brief";
+import { ConfirmSearch, Evidence, ReviewBrief, Roadmap, type CourseSubmit } from "./research-brief";
 import { Button } from "./ui/button";
 
 const statusTitle = {
@@ -17,6 +17,12 @@ const statusTitle = {
 	stopped: "Stopped",
 	failed: "Needs attention",
 };
+
+function courseStatus(course: Course) {
+	if (course.status === "review" && course.activity === "All papers excluded") return course.activity;
+	if (course.status === "review" && !course.draft?.papers.length) return course.current ? "No new verified papers" : "No verified papers yet";
+	return statusTitle[course.status];
+}
 
 function message(error: unknown) {
 	return error instanceof Error ? error.message : "Couldn’t load the course.";
@@ -43,7 +49,7 @@ function CourseDialog({ title, back, close, children }: {
 			<h2 className="mr-auto font-medium">{title}</h2>
 			<Button size="icon-sm" variant="ghost" aria-label="Close course" onClick={close}><XIcon /></Button>
 		</header>
-		<div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-5 [overflow-wrap:anywhere] sm:px-7">{children}</div>
+		<div className="min-h-0 overflow-y-auto overscroll-contain px-5 pt-5 pb-0 [&>*:last-child:not(fieldset)]:mb-5 [overflow-wrap:anywhere] sm:px-7">{children}</div>
 	</HostDialog>;
 }
 
@@ -60,7 +66,8 @@ export function ResearchCourses({ topic, disabled, onSetup }: { topic: string; d
 
 function Library({ topic, close, onSetup }: { topic: string; close: () => void; onSetup?: () => void }) {
 	const [goal, setGoal] = useState(topic);
-	const [limit, setLimit] = useState("6");
+	const [limit, setLimit] = useState("20");
+	const [confirming, setConfirming] = useState(false);
 	const [courses, setCourses] = useState<Course[]>();
 	const [selected, setSelected] = useState<Course>();
 	const [error, setError] = useState("");
@@ -101,33 +108,34 @@ function Library({ topic, close, onSetup }: { topic: string; close: () => void; 
 		setError("");
 	}} />;
 	return <CourseDialog title="Research courses" close={close}>
-		<form className="space-y-4" onSubmit={event => { event.preventDefault(); void start(); }}>
+		<form className="space-y-4" onSubmit={event => { event.preventDefault(); if (onSetup) void start(); else setConfirming(true); }}>
 			<label className="block text-lg font-semibold">What do you want to understand?
-				<textarea value={goal} onChange={event => setGoal(event.target.value)} required maxLength={2000}
+				<textarea value={goal} onChange={event => { setConfirming(false); setGoal(event.target.value); }} required maxLength={2000}
 					className="mt-2 block w-full resize-y rounded-md border bg-background p-3 text-sm font-normal"
 					placeholder="How long do the benefits of retrieval practice last?" rows={3} />
 			</label>
-			<p>Search selected PLOS and Frontiers journals for peer-reviewed studies and reviews. Check the full texts and gaps before building your roadmap.</p>
+			<p>Search Europe PMC (including PubMed), OpenAlex, PLOS and Crossref. Only verified papers can become lessons.</p>
 			<div className="flex flex-wrap items-center justify-between gap-3">
-				<label className="flex items-center gap-2">Candidate limit per search
-					<input type="number" min={1} max={20} step={1} required value={limit} onChange={event => setLimit(event.target.value)}
+				<label className="flex items-center gap-2">Full texts to check (up to 40)
+					<input type="number" min={1} max={40} step={1} required value={limit} onChange={event => { setConfirming(false); setLimit(event.target.value); }}
 						className="w-16 rounded border bg-background px-2 py-1" />
 				</label>
-				<Button type="submit" disabled={!goal.trim() || goal.length > 2000 || pending}>
+				{confirming ? <ConfirmSearch limit={Number(limit)} cancel={() => setConfirming(false)}
+					confirm={() => { setConfirming(false); void start(); }} /> : <Button type="submit" disabled={!goal.trim() || goal.length > 2000 || pending}>
 					{pending ? "Starting…" : onSetup ? "Set up models" : "Start research"}
-				</Button>
+				</Button>}
 			</div>
-			<p className="text-xs text-muted-foreground">Searches share your topic with scholarly services and your configured model provider. Provider charges may apply. The limit applies to candidate downloads. Costs vary by provider.</p>
+			<p className="text-xs text-muted-foreground">Searches share your topic with scholarly services and your configured model provider. More checks can increase model charges. The limit applies to full-text attempts across the run.</p>
 		</form>
 		{error && <Failure error={error} reload={() => { setError(""); setRefresh(v => v + 1); }} />}
 		<section className="mt-6 border-t pt-4">
 			<h3 className="mb-2 font-medium">Saved courses</h3>
 			{!courses && !error && <p role="status">Loading…</p>}
 			{courses?.length === 0 && <p className="text-muted-foreground">Your briefs and lessons will appear here.</p>}
-			{courses?.map(course => <button key={course.id} disabled={pending} onClick={() => setSelected(course)}
+			{courses?.map(course => <button key={course.id} disabled={pending} onClick={() => { setConfirming(false); setSelected(course); }}
 				className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-3 text-left hover:bg-accent">
 				<span className="line-clamp-2">{course.goal}</span>
-				<span className="shrink-0 text-xs text-muted-foreground">{statusTitle[course.status]}</span>
+				<span className="shrink-0 text-xs text-muted-foreground">{courseStatus(course)}</span>
 			</button>)}
 		</section>
 	</CourseDialog>;
@@ -154,6 +162,7 @@ export function CoursePanel({ id, initial, back, close, lesson, question, show }
 	const router = useRouter();
 	const [course, setCourse] = useState(initial);
 	const [notice, setNotice] = useState("");
+	const [retryRevision, setRetryRevision] = useState<number>();
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	const [refresh, setRefresh] = useState(0);
@@ -208,18 +217,19 @@ export function CoursePanel({ id, initial, back, close, lesson, question, show }
 		{lesson && <button type="button" onClick={show} aria-haspopup="dialog" title="Roadmap, papers and progress"
 			className="lh-no-drag flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide hover:bg-accent">
 			<BookOpenIcon aria-hidden className="size-3.5 text-primary" />
-			{error || course?.status === "failed" || course?.status === "stopped" ? "Check course" : busy ? "Researching…" : course?.status === "review" ? "Review papers" : "Course"}
+			{error || course?.status === "failed" || course?.status === "stopped" ? "Check course" : busy ? "Researching…" : course?.status === "review" ? (course.draft?.papers.length ? "Review papers" : "Check search") : "Course"}
 		</button>}
 		{visible && <CourseDialog title={lesson ? "Lesson and course" : "Research course"} close={close} back={back}>
 			{notice && <p role="status" className="mb-3 rounded-md bg-muted px-3 py-2">{notice}</p>}
 			{error && <div className="sticky top-0 bg-card"><Failure error={error} reload={() => { setError(""); setRefresh(v => v + 1); }} /></div>}
 			{!course && !error && <p role="status">Loading course…</p>}
-			{course && <fieldset disabled={pending || !!error} className="min-w-0 space-y-5">
-				<div className="space-y-1">
-					<h3 className="text-lg font-semibold">{course.goal}</h3>
-					<p role="status" className="text-xs text-muted-foreground">{statusTitle[course.status]} · Up to {course.limit} candidates per search · {course.usage.tokens.toLocaleString()} tokens · ${course.usage.cost.toFixed(4)} estimated</p>
-					{course.question && course.status !== "ready" && <p>{course.question}</p>}
-				</div>
+			{course && <fieldset disabled={pending || !!error} className={course.status === "review" && course.draft?.papers.length && !course.current ? "min-w-0 space-y-5" : "min-w-0 space-y-5 pb-5"}>
+				<details className="text-sm">
+					<summary className="cursor-pointer truncate font-medium">{course.question || course.goal}</summary>
+					<p className="mt-2">{course.goal}</p>
+					{course.question && <p>{course.question}</p>}
+					<p className="text-xs text-muted-foreground">Up to {course.limit} checks per research run · {course.usage.tokens.toLocaleString()} tokens · ${course.usage.cost.toFixed(course.usage.cost === 0 ? 2 : 4)} estimated</p>
+				</details>
 				{busy && <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
 					<div role="status"><p>{course.activity || statusTitle[course.status]}</p>
 						<p className="text-xs text-muted-foreground">You can close this window while work continues.</p></div>
@@ -228,11 +238,17 @@ export function CoursePanel({ id, initial, back, close, lesson, question, show }
 				{(course.status === "failed" || course.status === "stopped") && <section className="space-y-3">
 					<p role="alert">{course.error || course.activity || "Research stopped."}</p>
 					<div className="flex flex-wrap gap-2">
-						<Button onClick={() => submit({ action: "retry" })}>Retry</Button>
+						{retryRevision === course.revision ? <div className="flex flex-wrap items-center gap-2">
+							<p role="status">Resume work? Model charges may apply.</p>
+							<Button variant="outline" onClick={() => setRetryRevision(undefined)}>Cancel</Button>
+							<Button onClick={() => { setRetryRevision(undefined); submit({ action: "retry" }); }}>Confirm retry</Button>
+						</div> : <Button onClick={() => setRetryRevision(course.revision)}>Retry</Button>}
 						{course.current && <Button variant="outline" onClick={() => submit({ action: "decline" })}>Keep current course</Button>}
 					</div>
 				</section>}
-				{(course.status === "failed" || course.status === "stopped") && course.draft && <details className="rounded-lg border p-3">
+				{(course.status === "failed" || course.status === "stopped") && course.draft &&
+					!!(course.draft.papers.length || course.draft.gaps.length || course.draft.leads?.length || course.draft.searches.length) &&
+					<details className="rounded-lg border p-3">
 					<summary className="cursor-pointer font-medium">Saved research so far</summary>
 					<div className="mt-3"><Evidence course={course} brief={course.draft} draft /></div>
 				</details>}
@@ -248,6 +264,7 @@ export function ApprovedCourse({ course, submit, lesson, question }: {
 }) {
 	const edition = course.current!;
 	const [followUp, setFollowUp] = useState(question);
+	const [confirming, setConfirming] = useState(false);
 	const progress = lesson && course.progress[lesson.lessonId];
 	const complete = edition.lessons.filter(l => course.progress[l.id]?.done).length;
 	return <>
@@ -256,16 +273,18 @@ export function ApprovedCourse({ course, submit, lesson, question }: {
 			<summary className="cursor-pointer font-medium">Research this question</summary>
 			<form className="mt-2 space-y-2" onSubmit={event => {
 			event.preventDefault();
-			if (followUp.trim()) submit({ action: "expand", question: followUp.trim() });
+			if (followUp.trim()) setConfirming(true);
 		}}>
 			<label className="block font-medium"><span className="sr-only">Follow-up question</span>
-				<textarea name="question" required maxLength={2000} value={followUp} onChange={event => setFollowUp(event.target.value)} rows={2}
+				<textarea name="question" required maxLength={2000} value={followUp} onChange={event => { setConfirming(false); setFollowUp(event.target.value); }} rows={2}
 					placeholder="Would this work for adults learning a language?"
 					className="mt-2 block w-full resize-y rounded-md border bg-background p-2 font-normal" />
 			</label>
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<p className="max-w-sm text-xs text-muted-foreground">Review additions before they affect lessons. Provider charges may apply.</p>
-				<Button type="submit" disabled={!followUp.trim()} variant="outline" size="sm">Search for papers</Button>
+				<p className="max-w-sm text-xs text-muted-foreground">Check up to {course.limit} papers. Review additions before they affect lessons. Model charges may apply.</p>
+				{confirming ? <ConfirmSearch limit={course.limit} cancel={() => setConfirming(false)}
+					confirm={() => { setConfirming(false); submit({ action: "expand", question: followUp.trim() }); }} /> :
+					<Button type="submit" disabled={!followUp.trim()} variant="outline" size="sm">Search for papers</Button>}
 			</div>
 		</form></details>}
 		{lesson && <form key={JSON.stringify([progress?.note, progress?.done])} className="space-y-2" onSubmit={event => {

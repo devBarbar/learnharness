@@ -13,7 +13,7 @@ export interface Paper {
 	journal: string;
 	kind: "study" | "review";
 	reviewEvidence: string;
-	format: "pdf" | "html";
+	format: "pdf" | "html" | "xml";
 	checksum: string;
 	accessed: string;
 	finding: string;
@@ -28,9 +28,37 @@ export interface Gap {
 	title: string;
 	reason: string;
 	url?: string;
+	stage?: "verification" | "search" | "selection" | "access" | "deferred" | "rejected" | "coverage" | "comparison";
+	pmcid?: string;
+	attempts?: number;
+	question?: string;
+}
+
+export function isVerificationFailure(gap: Gap) {
+	return gap.stage === "verification" || gap.reason === "Invalid independent evidence checker response";
+}
+
+export function isTemporaryAccessFailure(gap: Gap) {
+	return gap.stage === "access" && /HTTP (429|5\d\d)|timed? ?out|fetch failed|couldn[’']t reach|ECONNRESET|EAI_AGAIN/i.test(gap.reason);
+}
+
+// Use one decision for the next run's queue and the advice shown on both clients.
+export function canRetryCheck(gap: Gap) {
+	if ((gap.attempts ?? 1) >= 2) return false;
+	return gap.stage === "deferred" || isVerificationFailure(gap) || isTemporaryAccessFailure(gap);
+}
+
+export interface Lead {
+	doi: string;
+	title: string;
 }
 
 export interface Brief {
+	checkWarning?: string;
+	retryCount?: number;
+	leads?: Lead[];
+	checked?: number;
+	unavailable?: string[];
 	summary: string;
 	papers: Paper[];
 	gaps: Gap[];
@@ -59,6 +87,8 @@ export interface Progress {
 }
 
 export interface Course {
+	emptyReason?: string;
+	reviewNote?: string;
 	id: string;
 	goal: string;
 	revision: number;
@@ -93,7 +123,8 @@ export interface LessonContext {
 }
 
 export type CourseAction =
-	| { action: "stop" | "retry" | "approve" | "decline" }
+	| { action: "stop" | "approve" | "decline" | "retryChecks" }
+	| { action: "retry"; limit?: number; question?: string }
 	| { action: "adjust"; question: string; exclude: string[] }
 	| { action: "expand"; question: string }
 	| { action: "open"; lessonId: string }

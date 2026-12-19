@@ -38,7 +38,12 @@ test("a partial brief distinguishes coverage, conflicts and gaps and only links 
 	assert.doesNotMatch(html, /javascript:|Start lesson/);
 	const empty = renderToStaticMarkup(<ReviewBrief course={{ ...draft, draft: { ...brief, papers: [] } }} submit={() => assert.fail()} />);
 	assert.match(empty, /No eligible full texts/);
-	assert.match(empty, /<button[^>]*disabled[^>]*>Approve and build roadmap/);
+	assert.doesNotMatch(empty, /Approve and build roadmap/);
+	const interrupted = renderToStaticMarkup(<ReviewBrief course={{ ...draft, emptyReason: "We couldn’t verify the evidence.", draft: { ...brief, papers: [],
+		gaps: [{ title: "Study", reason: "Invalid independent evidence checker response" }] } }} submit={() => assert.fail()} />);
+	assert.match(interrupted, /couldn.t verify/i);
+	assert.match(interrupted, /Search again/);
+	assert.doesNotMatch(interrupted, /No eligible full texts/);
 });
 
 test("roadmap resumes linked lessons and keeps approved page locators and learner progress", () => {
@@ -170,9 +175,106 @@ test("researching from a lesson waits for an explicit submit and keeps current c
 		assert.deepEqual(writes, []);
 		const { act } = React;
 		await act(async () => { form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		assert.deepEqual(writes, []);
+		const confirm = Array.from(ui.document.querySelectorAll("button")).find(b => b.textContent === "Confirm search");
+		assert.ok(confirm);
+		await ui.click(confirm);
 		assert.deepEqual(writes, [{ revision: 3, action: "expand", question: "What about adults?" }]);
 		assert.match(ui.document.body.textContent!, /Searching for adult samples/);
 		assert.match(ui.document.body.textContent!, /Stop/);
 		assert.ok(ui.document.querySelector('a[href$="paper_1?v=1&page=6"]'));
+	} finally { await ui.close(); }
+});
+
+test("an empty follow-up offers a new focus, keeps approved lessons and limits visible leads", async () => {
+	const course: Course = { ...ready, status: "review", draft: { ...brief, checked: 5, papers: [],
+		leads: Array.from({ length: 14 }, (_, i) => ({ title: "Lead " + i, doi: "10.1234/" + i })) } };
+	const html = renderToStaticMarkup(<ReviewBrief course={course} submit={() => assert.fail()} />);
+	assert.match(html, /No new verified papers/);
+	assert.match(html, /5 checked/);
+	assert.match(html, /Change the focus/);
+	assert.match(html, /Keep current course/);
+	assert.match(html, /Show all 14/);
+	assert.doesNotMatch(html, /Approve changes|Lead 12/);
+});
+
+test("repeat search waits for explicit confirmation and allows cancellation", async () => {
+	const writes: unknown[] = [];
+	const course = { ...draft, draft: { ...brief, papers: [] } };
+	const ui = await mountPluginChrome({ activate() {} }, <ReviewBrief course={course} submit={action => { writes.push(action); }} />);
+	try {
+		const form = ui.document.querySelector("form")!;
+		const request = () => React.act(async () => { form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		const button = (label: string) => Array.from(ui.document.querySelectorAll("button")).find(b => b.textContent === label)!;
+		await request();
+		assert.match(ui.document.body.textContent!, /Check up to 6 papers.*Model charges/);
+		await ui.click(button("Cancel"));
+		await request();
+		assert.deepEqual(writes, []);
+		await ui.click(button("Confirm search"));
+		assert.deepEqual(writes, [{ action: "retry", question: "", limit: 6 }]);
+	} finally { await ui.close(); }
+});
+
+test("a search with no additions shows the earlier finding without claiming it is unanswered", () => {
+	const course = { ...draft, reviewNote: "This search added no new verified papers. Your earlier findings are shown below.",
+		draft: { ...brief, gaps: [{ title: "Recall after five weeks", stage: "coverage" as const, reason: "No new verified finding within this search limit" }] } };
+	const html = renderToStaticMarkup(<ReviewBrief course={course} submit={() => assert.fail()} />);
+	assert.match(html, /no new verified papers/);
+	assert.match(html, /Better recall/);
+	assert.doesNotMatch(html, /Still unanswered/);
+});
+
+test("starting a course requires confirmation before the first paid request", async () => {
+	const writes: unknown[] = [];
+	const ui = await mountPluginChrome({ activate() {} }, <ResearchCourses topic="Memory" disabled={false} />, {
+		fetch: async (_url, init) => {
+			if (!init?.body) return Response.json({ courses: [] });
+			writes.push(JSON.parse(String(init.body)));
+			return Response.json({ course: draft });
+		},
+	});
+	try {
+		await ui.click(ui.document.querySelector("button")!);
+		const form = ui.document.querySelector("form")!;
+		await React.act(async () => { form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		assert.deepEqual(writes, []);
+		const confirm = Array.from(ui.document.querySelectorAll("button")).find(b => b.textContent === "Confirm search");
+		assert.ok(confirm);
+		await ui.click(confirm);
+		assert.deepEqual(writes, [{ goal: "Memory", limit: 20 }]);
+	} finally { await ui.close(); }
+});
+
+test("a stopped run resumes only after confirmation", async () => {
+	const writes: unknown[] = [];
+	const course = { ...draft, status: "stopped" as const };
+	const ui = await mountPluginChrome({ activate() {} }, <CoursePanel id={course.id} close={() => {}} />, {
+		fetch: async (_url, init) => {
+			if (init?.body) writes.push(JSON.parse(String(init.body)));
+			return Response.json({ course });
+		},
+	});
+	try {
+		const button = (label: string) => Array.from(ui.document.querySelectorAll("button")).find(b => b.textContent === label)!;
+		await ui.click(button("Retry"));
+		assert.deepEqual(writes, []);
+		await ui.click(button("Confirm retry"));
+		assert.deepEqual(writes, [{ revision: 3, action: "retry" }]);
+	} finally { await ui.close(); }
+});
+
+test("partial evidence provides a confirmed, targeted retry without a focus change", async () => {
+	const writes: unknown[] = [];
+	const course = { ...draft, draft: { ...brief, checkWarning: "OpenAlex was unavailable.", retryCount: 1 } };
+	const ui = await mountPluginChrome({ activate() {} }, <ReviewBrief course={course} submit={action => { writes.push(action); }} />);
+	try {
+		const button = (label: string) => Array.from(ui.document.querySelectorAll("button")).find(b => b.textContent === label)!;
+		assert.match(ui.document.body.textContent!, /Approving now ends the remaining checks/);
+		await ui.click(button("Retry incomplete checks (1)"));
+		assert.deepEqual(writes, []);
+		assert.match(ui.document.body.textContent!, /Retry up to 1 paper.*Model charges/);
+		await ui.click(button("Confirm retry"));
+		assert.deepEqual(writes, [{ action: "retryChecks" }]);
 	} finally { await ui.close(); }
 });

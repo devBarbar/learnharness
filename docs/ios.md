@@ -33,7 +33,7 @@ The + beside the draft opens dictation, handwriting and text import. On-device d
 
 ## Research courses
 
-Open **Research courses** from Today or the iPad sidebar. The paired desktop runs the [research and teaching workflow](getting-started.md#learn-from-scientific-papers). You can leave the phone or tablet while it searches. Return to the course to review gaps, exclude papers, adjust the search, and approve the roadmap.
+Open **Research courses** from Today or the iPad sidebar. The paired desktop runs the [research and teaching workflow](getting-started.md#learn-from-scientific-papers). You can leave the phone or tablet while it searches. Return to the course to review the findings. Tap a finding to inspect its evidence or exclude the paper. Other possible sources are unverified and stay out of lessons. For a partial result, use **Retry incomplete checks** to keep your findings and retry interrupted papers. If nothing was verified, use **Search again** to adjust the limit and retry. Approve the roadmap when you are ready.
 
 Tap a lesson to start or resume it. Use the book button to save a note, mark the lesson complete, or request more research. Review proposed changes before adding the papers. **Cited passages** opens the saved page or section on your device. The desktop also offers the original PDF. If another device has changed a review, refresh and check the new version before approving.
 

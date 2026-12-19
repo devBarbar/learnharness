@@ -8,7 +8,7 @@ import { Button } from "./ui/button";
 
 interface PaperPage {
 	title: string;
-	format: "pdf" | "html";
+	format: "pdf" | "html" | "xml";
 	text: string;
 	label?: string;
 	page: number;

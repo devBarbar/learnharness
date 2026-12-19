@@ -48,6 +48,8 @@ function publisher(fault = "") {
 	const requests: string[] = [];
 	safeFetchOverride.current = async url => {
 		requests.push(url);
+		if (url.includes("europepmc")) return Response.json({ resultList: { result: [] } });
+		if (url.includes("api.crossref.org/works?")) return Response.json({ message: { items: [] } });
 		if (url.includes("api.openalex")) return fault === "fallback" ? new Response(null, { status: 429 }) :
 			Response.json({ results: [review, study, study].map(p => ({ ...p, doi: "https://doi.org/" + p.doi.toUpperCase(), is_retracted: false, type: "article" })) });
 		if (url.includes("api.plos")) return Response.json({ response: { docs: [{ id: study.doi, title: study.title }] } });
@@ -88,6 +90,7 @@ test("overlapping searches download each DOI once, record overlap, preserve evid
 	assert.match(Buffer.from(readOriginal(directory, saved)).toString(), /Research Article/);
 	const retry = await runCourseResearch(input([plan], brief.papers));
 	assert.equal(retry.papers.length, 0);
+	assert.ok(!retry.gaps.some(g => g.stage === "coverage"));
 	assert.equal(requests.filter(u => u.includes("type=printable")).length, 2);
 	assert.throws(() => readOriginal(directory, { ...saved, id: "../outside" }));
 	assert.throws(() => readOriginal(directory, { ...saved, doi: "other" }));
@@ -128,7 +131,7 @@ test("cancel after selection prevents new model requests and downloads", async (
 	run.checkpoint = () => run.controller.abort();
 	await assert.rejects(runCourseResearch(run), { name: "AbortError" });
 	assert.equal(run.fake.state.callCount, 2);
-	assert.ok(!requests.some(u => u.includes("api.crossref")));
+	assert.ok(!requests.some(u => u.includes("api.crossref.org/works/")));
 });
 
 test("a missing quote or negative second reading excludes the paper", async () => {
@@ -179,4 +182,237 @@ test("live PLOS paper and Frontiers review retain original pages in a fresh read
 	}, signal);
 	assert.match(frontiers.info.reviewEvidence, /Mini Review/);
 	assert.equal(frontiers.info.format, "pdf");
+});
+
+test("an invalid checker response gets one retry, never implicit approval", async () => {
+	publisher();
+	const prefix = [plan, { indices: [1, 888] }, reading, { supported: true }];
+	const invalid = await runCourseResearch(input([...prefix, {}]));
+	assert.equal(invalid.papers.length, 0);
+	assert.equal(invalid.gaps[0]?.stage, "verification");
+	const recovered = await runCourseResearch({ ...input([...prefix, check, comparison]), directory: join(directory, "recovery") });
+	assert.equal(recovered.papers.length, 1);
+	const rejected = await runCourseResearch(input([...prefix, { supported: false, reason: "Wrong sample" }, check]));
+	assert.equal(rejected.papers.length, 0);
+	assert.equal(rejected.gaps[0]?.reason, "Wrong sample");
+});
+
+test("broad search keeps distinct leads, prefers PMC, and tolerates a failed index", async () => {
+	const doi = "10.1234/valid";
+	safeFetchOverride.current = async url => {
+		if (url.includes("openalex")) return Response.json({ results: [{ doi, title: "Result", type: "article", is_retracted: false }] });
+		if (url.includes("europepmc")) return Response.json({ resultList: { result: [
+			{ doi: doi.toUpperCase(), source: "MED", title: "Result", pmcid: "PMC12", isOpenAccess: "Y" },
+			{ doi: "10.1234/bad", source: "MED", title: "Study", pmcid: "PMC13", pubType: "retracted publication", isOpenAccess: "Y" },
+		] } });
+		if (url.includes("crossref")) return Response.json({ message: { items: [
+			{ DOI: "10.5678/updated", title: ["Updated title"], "updated-by": [{ type: "retraction" }] },
+			{ DOI: "10.5678/notice", title: [" <i>Retraction</i>: study"] },
+			{ DOI: "https://doi.org/10.5678/other", title: ["Other title"] }, { DOI: "10.1234/abc/../bad", title: ["Unsafe"] },
+		] } });
+		return new Response(null, { status: 503 });
+	};
+	const found = await discover("test search", new AbortController().signal);
+	assert.deepEqual(found.unavailable, ["PLOS"]);
+	assert.deepEqual(found.candidates, [{ title: "Result", doi, pmcid: "PMC12" }, { doi: "10.5678/other", title: "Other title" }]);
+	const brief = await runCourseResearch(input([plan, { indices: [1] }]));
+	assert.equal(brief.papers.length, 0);
+	assert.deepEqual(brief.leads, [{ doi: "10.5678/other", title: "Other title" }]);
+});
+
+test("PMC full text needs matching publication, latest version, open licence, and journal review checks", async () => {
+	const candidate = { doi: "10.1234/example", pmcid: "PMC42", title: "Full study" };
+	const { doi, pmcid, title } = candidate;
+	const signal = new AbortController().signal;
+	let fault = "";
+	safeFetchOverride.current = async url => {
+		if (url.includes("crossref")) return Response.json({ message: {
+			DOI: doi, ISSN: ["1234-5678"], title: ["<i>Full</i>"], subtitle: ["study"], type: "journal-article", published: { "date-parts": [[2024]] },
+		} });
+		if (url.includes("openalex") && fault === "blip") {
+			fault = "";
+			return new Response(null, { status: 503 });
+		}
+		if (url.includes("openalex") && fault === "unindexed") return new Response(null, { status: 404 });
+		if (url.includes("openalex")) return Response.json({ doi, is_retracted: false, type: "article", primary_location: {
+			source: { display_name: "New journal", issn: ["1234-5678"], is_in_doaj: fault !== "journal" },
+		} });
+		if (url.includes("list-type")) return new Response("<List><IsTruncated>" + (fault === "truncated") + "</IsTruncated><CommonPrefixes><Prefix>PMC42.1/</Prefix><Prefix>PMC42.2/</Prefix></CommonPrefixes></List>", { headers: { "content-type": "application/xml" } });
+		assert.match(url, /PMC42\.2\/PMC42\.2/);
+		const headers = { "content-type": "binary/octet-stream" };
+		if (url.endsWith(".json")) return new Response(JSON.stringify({ pmcid, doi: fault === "malformed" ? null : doi, title, version: 2,
+			is_pmc_openaccess: fault !== "closed", is_manuscript: false, is_historical_ocr: false, is_retracted: fault === "retracted" }), { headers });
+		if (fault === "empty") return new Response("", { headers });
+		return new Response('<article article-type="research-article"><front><journal-meta><issn>1234-5678</issn></journal-meta><article-meta>' +
+			'<article-id pub-id-type="doi">' + (fault === "identity" ? "10.1234/other" : doi) + '</article-id><article-id pub-id-type="pmcid-ver">PMC42.2</article-id>' +
+			'<title-group><article-title>Full</article-title><subtitle>study</subtitle></title-group><history><date date-type="accepted">2024</date></history></article-meta></front>' +
+			'<body><sec><title>Methods</title><p>' + "Randomized. ".repeat(170) + '</p></sec><sec><title>Results</title><p>' + quote + '</p></sec></body></article>', { headers });
+	};
+	const result = await obtainPaper(candidate, signal);
+	assert.equal(result.info.format, "xml");
+	assert.equal(result.passages[1]?.text, quote);
+	const paper = savePaper(directory, { ...result.info, ...reading, kind: "study" }, result.bytes, result.passages);
+	const split = result.passages.map(p => ({ ...p, text: p.text.replace("more facts", "more\n\nfacts") }));
+	assert.doesNotThrow(() => savePaper(directory, { ...result.info, ...reading, kind: "study" }, result.bytes, split));
+	assert.deepEqual(readPassages(directory, paper), result.passages);
+	fault = "blip";
+	assert.equal((await obtainPaper(candidate, signal)).info.format, "xml");
+	fault = "unindexed";
+	await assert.rejects(obtainPaper(candidate, signal), /no record for this DOI/);
+	fault = "empty";
+	await assert.rejects(obtainPaper(candidate, signal), /Archive article identity, type or acceptance unconfirmed/);
+	fault = "malformed";
+	await assert.rejects(obtainPaper(candidate, signal), /Archive identity, access or publication status unconfirmed/);
+	for (fault of ["closed", "identity", "retracted", "journal", "truncated"]) await assert.rejects(obtainPaper(candidate, signal));
+});
+
+test("an unchanged empty search prioritizes the legacy failed check even when not reselected", async () => {
+	publisher();
+	const run = input([plan, { indices: [] }, reading, check, comparison]);
+	const brief = await runCourseResearch({ ...run, directory: join(directory, "legacy-retry"),
+		retryGaps: [{ title: study.title, url: "https://doi.org/" + study.doi, reason: "Invalid independent evidence checker response" }] });
+	assert.equal(brief.papers[0]?.doi, study.doi);
+	assert.equal(brief.checked, 1);
+});
+
+test("OpenAlex can locate archive articles on its own and preserves ordinary titles about correction", async () => {
+	safeFetchOverride.current = async url => {
+		if (url.includes("openalex")) return Response.json({ results: [
+			{ doi: "10.1234/learn", title: "Error correction in learning", type: "article", is_retracted: false,
+				ids: { pmcid: "https://www.ncbi.nlm.nih.gov/pmc/articles/42" } },
+			{ doi: "10.1234/feedback", title: "Correction of errors in learning", type: "article", is_retracted: false },
+			{ doi: "10.1234/notice", title: "Correction: Error correction in learning", type: "article", is_retracted: false },
+		] });
+		if (url.includes("api.plos")) return Response.json({ response: { docs: [{ id: study.doi + "/title", title: "Section" }] } });
+		return new Response(null, { status: 503 });
+	};
+	const found = await discover("correction learning", new AbortController().signal);
+	assert.deepEqual(found.candidates, [{ doi: "10.1234/learn", title: "Error correction in learning", pmcid: "PMC42" },
+		{ doi: "10.1234/feedback", title: "Correction of errors in learning" }]);
+});
+
+test("repeated checker failures and permanent access errors stop consuming slots", async () => {
+	const requests = publisher();
+	const failed: Brief["gaps"] = [
+		{ title: study.title, url: "https://doi.org/" + study.doi, stage: "verification", reason: "Missing quote" },
+		{ title: review.title, url: "https://doi.org/" + review.doi, stage: "access", reason: "Crossref identity mismatch" },
+	];
+	const result = await runCourseResearch({ ...input([plan, { indices: [] }, reading, {}, {}]), retryGaps: failed });
+	assert.equal(result.checked, 1);
+	const second = result.gaps.find(g => g.stage === "verification")!;
+	assert.equal(second.attempts, 2);
+	requests.length = 0;
+	const next = await runCourseResearch({ ...input([plan]), retryGaps: [second, failed[1]!] });
+	assert.equal(next.checked, 0);
+	assert.ok(!requests.some(url => url.includes("/works/") || url.includes("journals.plos.org")));
+});
+
+test("live discovery reaches each index and retrieves an open PMC publication", { skip: process.env.LH_LIVE_PAPERS !== "1" }, async () => {
+	const signal = AbortSignal.timeout(90_000);
+	const result = await discover("retrieval practice memory", signal);
+	assert.deepEqual(result.unavailable, [], result.source);
+	for (const name of ["OpenAlex", "Europe PMC", "PLOS", "Crossref"]) {
+		assert.match(result.source, new RegExp(name + " [1-9]"), result.source);
+	}
+	assert.ok(result.candidates.some(p => p.pmcid));
+	// Pin the archive fixture independently of the changing search ranking.
+	const paper = await obtainPaper({
+		doi: "10.1186/s12888-025-06530-y", pmcid: "PMC11889829",
+		title: "Effects of transcranial direct current stimulation combined with retrieval practice on semantic memory in patients with schizophrenia.",
+	}, signal);
+	assert.equal(paper.info.format, "xml");
+	assert.equal(paper.info.doi, "10.1186/s12888-025-06530-y");
+	assert.ok(paper.passages.length >= 2);
+	assert.match(paper.info.reviewEvidence, /DOAJ/);
+});
+
+test("a Crossref 503 retries before the selected paper and uses just one slot", async () => {
+	publisher();
+	const result = await runCourseResearch({ ...input([plan, { indices: [0] }, reading, check, comparison]),
+		directory: join(directory, "temporary-retry"), limit: 1,
+		retryGaps: [{ title: study.title, stage: "access", reason: "api.crossref.org returned HTTP 503", url: "https://doi.org/" + study.doi }] });
+	assert.deepEqual(result.papers.map(p => p.doi), [study.doi]);
+	assert.equal(result.checked, 1);
+});
+
+test("retrying incomplete checks skips discovery and references, marking checkpoints before synthesis", async () => {
+	const requests = publisher();
+	const run = input([{ ...reading, kind: "review" }, check, comparison]);
+	const progress: string[] = [];
+	const result = await runCourseResearch({ ...run, checksOnly: true, activity: s => progress.push(s), directory: join(directory, "checks-only"),
+		retryGaps: [{ title: review.title, url: "https://doi.org/" + review.doi, stage: "verification", reason: "Missing quote" }] });
+	assert.deepEqual(result.papers.map(p => p.doi), [review.doi]);
+	assert.ok(progress.some(s => s.startsWith("Retrying check 1 of 1")));
+	assert.equal(result.checked, 1);
+	assert.ok(!requests.some(url => url.includes("api.plos") || url.includes("europepmc") || url.includes("works?") || url.includes(study.doi)));
+	assert.ok(run.checkpoints.some(b => b.papers.length && b.gaps.some(g => g.stage === "comparison")));
+	assert.ok(!result.gaps.some(g => g.stage === "comparison"));
+});
+
+test("an interrupted comparison resumes even when there are no new papers", async () => {
+	publisher();
+	const initial = await runCourseResearch({ ...input([plan, { indices: [1] }, reading, check, comparison]),
+		directory: join(directory, "resume-comparison") });
+	const result = await runCourseResearch({ ...input([comparison], initial.papers), checksOnly: true,
+		retryGaps: [{ title: "Comparison pending", stage: "comparison", reason: "New papers have not been compared yet." }] });
+	assert.equal(result.checked, 0);
+	assert.equal(result.summary, comparison.summary);
+	assert.ok(!result.gaps.some(g => g.stage === "comparison"));
+});
+
+test("one unavailable journal service leaves the remaining archive attempts untouched", async () => {
+	let lookups = 0;
+	safeFetchOverride.current = async url => {
+		if (url.includes("crossref")) return Response.json({ message: { DOI: "10.1234/first", type: "journal-article",
+			ISSN: ["1234-5678"], title: ["Study"], published: { "date-parts": [[2023]] } } });
+		assert.match(url, /openalex/);
+		lookups++;
+		return new Response(null, { status: 503 });
+	};
+	const result = await runCourseResearch({ ...input([]), checksOnly: true, retryGaps: ["first", "second"].map((id, i) => ({
+		title: "Study", stage: "access", reason: "HTTP 503", url: "https://doi.org/10.1234/" + id, pmcid: "PMC" + (i + 1),
+	})) });
+	assert.equal(lookups, 2);
+	assert.equal(result.checked, 0);
+	assert.deepEqual(result.gaps.map(g => [g.stage, g.attempts]), [["deferred", 1], ["deferred", 1]]);
+});
+
+test("an outage queues new archive selections for direct recovery without counting them as checked", async () => {
+	const lookedUp: string[] = [];
+	let offline = true;
+	safeFetchOverride.current = async url => {
+		if (url.includes("openalex.org/works?")) return Response.json({ results: ["first", "second", ...Array.from({ length: 58 }, (_, i) => "other" + i)].map((id, i) => ({
+			doi: "10.1234/" + id, title: "Study " + id, type: "article", is_retracted: false, ids: { pmcid: "PMC" + (i + 1) },
+		})) });
+		if (url.includes("crossref.org/works/")) {
+			const id = url.includes("second") ? "second" : "first";
+			return Response.json({ message: { DOI: "10.1234/" + id, type: "journal-article",
+				ISSN: ["1234-5678"], title: ["Study " + id], published: { "date-parts": [[2023]] } } });
+		}
+		if (url.includes("openalex.org/works/")) {
+			lookedUp.push(url.includes("second") ? "second" : "first");
+			return new Response(null, { status: offline ? 503 : 404 });
+		}
+		return new Response(null, { status: 503 });
+	};
+	const run = input([plan, { indices: Array.from({ length: 60 }, (_, i) => i) }]);
+	const initial = await runCourseResearch(run);
+	assert.equal(initial.checked, 0);
+	assert.equal(initial.leads?.length, 58);
+	assert.equal(initial.leads?.[0]?.doi, "10.1234/other0");
+	const waiting = initial.gaps.filter(g => g.stage === "deferred");
+	assert.equal(waiting.length, 2);
+	assert.equal(waiting[0]?.attempts, 0);
+	assert.equal(waiting[1]?.pmcid, "PMC2");
+	assert.equal(waiting[0]?.question, goal);
+	assert.deepEqual(lookedUp, ["first", "first"]);
+	const again = await runCourseResearch({ ...input([plan, { indices: Array.from({ length: 60 }, (_, i) => i) }]), retryGaps: initial.gaps });
+	assert.deepEqual(again.gaps, waiting);
+	assert.deepEqual(again.leads, initial.leads);
+	lookedUp.length = 0;
+	offline = false;
+	const next = await runCourseResearch({ ...input([]), checksOnly: true, retryGaps: initial.gaps });
+	assert.deepEqual(lookedUp, ["first", "second"]);
+	assert.equal(next.checked, 2);
+	assert.deepEqual(next.gaps.map(g => g.attempts), [1, 1]);
 });

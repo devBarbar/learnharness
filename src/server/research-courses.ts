@@ -23,16 +23,37 @@ function researchEngine() {
 	return piEngineForSpec(spec, true, undefined, () => stores.settingsStore.readSettings()?.models?.[ROLE_SLOT.researcher]?.cacheRetention);
 }
 
-function mergeBrief(base: Brief | undefined, additions: Brief): Brief {
+function mergeBrief(base: Brief | undefined, additions: Brief, excluded: string[] = []): Brief {
 	if (!base) return additions;
 	const seen = new Set(base.papers.flatMap(p => [p.id, p.doi.toLowerCase(), p.checksum]).filter(Boolean));
-	const papers = additions.papers.filter(p => !seen.has(p.id) && !seen.has(p.doi.toLowerCase()) && !seen.has(p.checksum));
+	const incoming = additions.papers.filter(p => !seen.has(p.id) && !seen.has(p.doi.toLowerCase()) && !seen.has(p.checksum));
+	const papers = [...base.papers, ...incoming];
+	const included = new Set([...papers.map(p => p.doi), ...excluded].map(doi => doi.toLowerCase()));
+
+	// Replace each DOI's last outcome, retaining checks that didn't fit a smaller retry budget.
+	const outcomes = new Map<string, Brief["gaps"][number]>();
+	const retained = base.gaps.filter(g => g.url || (base.papers.length && !additions.summary && (
+		g.stage === "coverage" || (g.stage === "comparison" && !additions.gaps.some(next => next.stage === "comparison"))
+	)));
+	const details = [];
+	for (const gap of [...retained, ...additions.gaps]) {
+		if (gap.url?.startsWith("https://doi.org/")) {
+			const doi = gap.url.slice("https://doi.org/".length).toLowerCase();
+			if (!included.has(doi)) outcomes.set(doi, gap);
+		} else {
+			details.push(gap);
+		}
+	}
+	const checked = included.size + [...outcomes.values()].filter(g => g.stage !== "deferred" || g.attempts).length;
+	const leads = new Map([...(additions.leads ?? []), ...(base.leads ?? [])]
+		.filter(p => !included.has(p.doi.toLowerCase()) && !outcomes.has(p.doi.toLowerCase())).map(p => [p.doi.toLowerCase(), p]));
 	return {
-		summary: [base.summary, additions.summary].filter(Boolean).join("\n\n"),
-		papers: [...base.papers, ...papers],
+		checked, papers, gaps: [...outcomes.values(), ...details],
+		leads: [...leads.values()].slice(0, 120),
+		unavailable: additions.unavailable,
+		summary: additions.summary || (base.papers.length ? base.summary : ""),
 		conflicts: [...new Set([...base.conflicts, ...additions.conflicts])],
-		searches: [...new Set([...base.searches, ...additions.searches])],
-		gaps: [...base.gaps, ...additions.gaps].filter(g => !g.url || !papers.some(p => p.url === g.url)),
+		searches: base.papers.length ? [...new Set([...base.searches, ...additions.searches])] : additions.searches,
 	};
 }
 
@@ -56,6 +77,12 @@ function publish(c: CourseRecord, lessons: Edition["lessons"]) {
 	if (!lessons.length || lessons.some(l => !l.paperIds.length || l.paperIds.some(id => !refs.has(id)))) {
 		throw new CourseError("The roadmap has missing evidence.", 409);
 	}
+	// A published edition has no active queue. Retain the unchecked titles as unverified links.
+	const waiting = brief.gaps.filter(g => g.stage === "deferred");
+	if (waiting.length) {
+		brief.leads = [...waiting.map(g => ({ title: g.title, doi: g.url!.slice("https://doi.org/".length) })), ...(brief.leads ?? [])].slice(0, 120);
+		brief.gaps = brief.gaps.filter(g => g.stage !== "deferred");
+	}
 	if (c.current) c.history.push(c.current);
 	c.current = { version: (c.current?.version ?? 0) + 1, brief, lessons };
 	finishReview(c);
@@ -70,6 +97,7 @@ function finishReview(c: CourseRecord) {
 	delete c.proposed;
 	delete c.question;
 	delete c.changes;
+	delete c.reviewNote;
 	delete c.task;
 }
 
@@ -126,12 +154,13 @@ function load(id: string) {
 export function createCourseService(deps = {
 	research: runCourseResearch, plan: planCourse, engine: researchEngine,
 }) {
-	function start(c: CourseRecord, task: "research" | "plan") {
+	function start(c: CourseRecord, task: NonNullable<CourseRecord["task"]>) {
 		if (runs.has(c.id)) throw new CourseError("This course is already working.", 409);
 		const controller = new AbortController();
+		delete c.reviewNote;
 		c.task = task;
-		c.status = task === "research" ? "searching" : "planning";
-		c.activity = task === "research" ? "Preparing research…" : "Preparing the roadmap…";
+		c.status = task === "plan" ? "planning" : "searching";
+		c.activity = task === "plan" ? "Preparing the roadmap…" : task === "checks" ? "Retrying incomplete checks…" : "Preparing research…";
 		delete c.error;
 		saveCourse(c);
 		runs.set(c.id, { controller, firstRevision: c.revision });
@@ -157,24 +186,37 @@ export function createCourseService(deps = {
 		});
 		try {
 			const engine = deps.engine();
-			if (task === "research") {
+			if (task === "research" || task === "checks") {
 				const base = initial.draft;
 				const existing = [...(current?.brief.papers ?? []), ...(base?.papers ?? [])];
 				const checkpoint = (brief: Brief) => update(c => {
 					const incoming = brief.papers.filter(p => !c.excluded.includes(p.doi) && !existing.some(old =>
 						p.checksum === old.checksum || p.id === old.id || (p.doi && p.doi.toLowerCase() === old.doi.toLowerCase())));
-					c.draft = mergeBrief(base, { ...brief, papers: incoming });
+					if (incoming.length) {
+						delete c.proposed;
+						delete c.changes;
+					}
+					c.draft = mergeBrief(base, { ...brief, papers: incoming }, c.excluded);
+					if (task === "checks") c.draft.unavailable = base?.unavailable;
 				});
-				const brief = await deps.research({ goal, question, limit, existing, excludedDois: initial.excluded, signal, engine, usage, checkpoint,
+				const priorCoverage = [...(current?.brief.gaps ?? []), ...(base?.gaps ?? [])]
+					.filter(g => g.stage === "coverage" && !g.reason.startsWith("No new verified")).map(g => g.reason);
+				const brief = await deps.research({ goal, question, limit, existing, excludedDois: initial.excluded,
+					checksOnly: task === "checks", retryGaps: base?.gaps, priorCoverage: [...new Set(priorCoverage)], signal, engine, usage, checkpoint,
 					directory: courseDirectory(id), activity: value => update(c => { c.activity = value; }) });
 				signal.throwIfAborted();
 				checkpoint(brief);
 				const draft = readCourse(id).draft!;
 				verifyPapers(id, draft.papers);
-				if (!current || !draft.papers.length) {
+				const unchanged = draft.papers.length === base?.papers.length;
+				if (!current || !draft.papers.length || (task === "checks" && unchanged && initial.proposed?.length)) {
 					update(c => {
 						c.status = "review";
-						c.activity = draft.papers.length ? "Research ready for review" : "No new eligible papers found";
+						if (draft.papers.length && unchanged) {
+							c.reviewNote = task === "checks" ? "The retry added no new verified papers. Your earlier findings are shown below."
+								: "This search added no new verified papers. Your earlier findings are shown below.";
+						}
+						c.activity = draft.papers.length ? "Research ready for review" : current ? "No new verified papers" : "No verified papers yet";
 						delete c.task;
 					});
 					return;
@@ -204,8 +246,8 @@ export function createCourseService(deps = {
 	}
 
 	function create(goal: unknown, limit: unknown): CourseResponse {
-		if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 20) {
-			throw new CourseError("Choose a limit between 1 and 20 papers.");
+		if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 40) {
+			throw new CourseError("Choose a limit between 1 and 40 papers.");
 		}
 		const c: CourseRecord = { id: "course_" + randomUUID(), goal: field(goal), limit, status: "searching",
 			revision: 0, updated: "", progress: {}, usage: { tokens: 0, cost: 0 }, history: [], excluded: [], activity: "" };
@@ -235,6 +277,25 @@ export function createCourseService(deps = {
 			runs.delete(id);
 			c.status = "stopped";
 			c.activity = "Stopped. Retry to use saved work.";
+		} else if (action === "retryChecks" && c.status === "review" && publicCourse(c).draft?.retryCount) {
+			start(c, "checks");
+			return { course: publicCourse(readCourse(id)) };
+		} else if (action === "retry" && c.status === "review" && c.draft?.papers.length === 0) {
+			if (body.question !== undefined) {
+				const focus = field(body.question, true);
+				if (focus && focus !== c.question) {
+					c.question = focus;
+					delete c.draft;
+				}
+			}
+			if (body.limit !== undefined) {
+				if (typeof body.limit !== "number" || !Number.isInteger(body.limit) || body.limit < 1 || body.limit > 40) {
+					throw new CourseError("Choose a limit between 1 and 40 papers.");
+				}
+				c.limit = body.limit;
+			}
+			start(c, "research");
+			return { course: publicCourse(readCourse(id)) };
 		} else if (action === "retry" && (c.status === "failed" || c.status === "stopped") && c.task) {
 			start(c, c.task);
 			return { course: publicCourse(readCourse(id)) };
@@ -253,9 +314,21 @@ export function createCourseService(deps = {
 				draft.papers = draft.papers.filter(p => !exclude.includes(p.id));
 				draft.summary = draft.papers.map(p => p.finding).join("\n");
 				draft.conflicts = [];
+				draft.gaps = draft.gaps.filter(g => g.stage !== "coverage" && g.stage !== "comparison");
+				delete c.reviewNote;
+				if (!draft.papers.length) c.activity = "All papers excluded";
 			}
 			const question = field(body.question, true);
 			if (question) {
+				if (question !== c.question) {
+					// A new focus may change relevance. Keep adopted findings, not old selection decisions.
+					if (!draft.papers.length) delete c.draft;
+					else {
+						draft.gaps = draft.gaps.filter(g => g.stage === "coverage" || g.stage === "comparison");
+						draft.leads = [];
+						draft.checked = draft.papers.length;
+					}
+				}
 				c.question = question;
 				start(c, "research");
 				return { course: publicCourse(readCourse(id)) };
