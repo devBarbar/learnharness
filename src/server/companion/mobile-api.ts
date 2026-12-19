@@ -21,6 +21,7 @@ import { projectNativePoseMessages } from "../antigravity-pose.ts";
 import { buildSessionTree, flattenSessionTree, folderLabels } from "../../core/session-folders.ts";
 import { placementOf, type SourceOrganization } from "../../core/source-organization.ts";
 import { sourceDirectory, SourceOrganizationInputError } from "../source-organization.ts";
+import { researchGet, researchPost, researchPaper } from "../research-courses.ts";
 
 function lesson(id: unknown) {
 	return typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? stores.chatStore.getChat(id) : null;
@@ -29,6 +30,11 @@ function lesson(id: unknown) {
 export async function mobileGet(req: Request) {
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
 	const params = new URL(req.url).searchParams;
+	if (params.get("view") === "courses") return researchGet(params, params.get("courseId") ?? undefined);
+	if (params.get("view") === "passage") {
+		params.set("view", "text");
+		return researchPaper(params.get("courseId") ?? "", params.get("paperId") ?? "", params);
+	}
 	if (params.get("view") === "study") return mobileJson(await todayHistory());
 	if (!params.has("id")) {
 		// Incompatible graph data must not prevent opening existing lessons.
@@ -67,7 +73,9 @@ export async function mobileGet(req: Request) {
 	}
 	// A live settlement error can add a synthetic display-only message.
 	// Polling and writes always use the durable record's revision.
-	return mobileJson({ ...mobileSession({ ...chat, messages: projectNativePoseMessages(chat) }), revision: revision(chat), busy, failed, metadata, folder });
+	const session = mobileSession({ ...chat, messages: projectNativePoseMessages(chat) });
+	return mobileJson({ ...session, course: chat.course, starter: chat.course && !chat.messages.length
+		? "Start this research lesson: " + chat.title : session.starter, revision: revision(chat), busy, failed, metadata, folder });
 }
 
 type CardLibrary = {
@@ -230,6 +238,10 @@ export async function mobilePost(req: Request) {
 	if (/^multipart\/form-data\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) return previewCardFile(req);
 	const body: MobileRequest | null = await req.json().catch(() => null);
 	if (!body || typeof body.action !== "string") return mobileError("Invalid request.");
+	if (body.action === "research") {
+		if (body.courseId !== undefined && (typeof body.courseId !== "string" || !body.courseId)) return mobileError("Invalid course.");
+		return researchPost(body.request, body.courseId);
+	}
 	if (["rename-session", "move-session", "create-folder", "rename-folder"].includes(body.action)) return organize(body);
 	if (body.action === "start-reasoning" || body.action === "defer-reasoning") {
 		const result = await startReasoning(body.token, undefined, body.action === "defer-reasoning");

@@ -1,4 +1,7 @@
 import { createAppAgent } from "./app-agent.ts";
+import { courseMessages, courseTeaching, type CourseTurn } from "./course-evidence.ts";
+import { planTools } from "./tools/plan.ts";
+import { probeDoneTool } from "./tools/probe.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
@@ -18,6 +21,11 @@ import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
 import { effectivePromptSegments, SAVED_SESSION_EVIDENCE_SEGMENT } from "./prompt-segments.ts";
 import {
 	askUserQuestionTool,
+	probeExplainTool,
+	probeQuizTool,
+	quizMechanics,
+	teachExplainToolFor,
+	teachQuizToolFor,
 	createProberTools,
 	createTeacherTools,
 	type ProbeDoneContext,
@@ -317,7 +325,7 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 }
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
+	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }, course?: ReturnType<typeof courseTeaching>) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
@@ -339,7 +347,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			: []),
 		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
-	const composedPrompt = opts.promptSwitches || memory
+	const composedPrompt = course ? course.prompt : opts.promptSwitches || memory
 		? composeInstructions(kind, opts.promptSwitches, !!memory)
 		: composedInstructions[kind]!;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
@@ -379,7 +387,7 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
-	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
+	const providerEvents = opts.chatId && !course ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const agent = createAppAgent({
@@ -392,7 +400,7 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: guardEmptyLengthStream(engine.streamFn),
+		streamFn: course?.streamFn ?? guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
@@ -425,7 +433,7 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 		// UI-only markers (plan-block) drop, the app's id fields strip, and
 		// an abort's dangling question call gets its INTERRUPTED result. It
 		// must never throw (pi's convertToLlm contract).
-		convertToLlm: (messages) => toLlmMessages(messages, opts.notebookImage
+		convertToLlm: course ? messages => courseMessages(messages, course.reference) : (messages) => toLlmMessages(messages, opts.notebookImage
 			? { image: opts.notebookImage, vision: engine.model.input.includes("image") }
 			: undefined),
 		...(opts.contextUpdates ? { prepareNextTurnWithContext: ({ context }: { context: { messages: AgentMessage[] } }) => {
@@ -493,6 +501,23 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
  */
 export function createProberAgent(ctx: ProberToolContext, opts: AgentBuildOptions = {}) {
 	return baseAgentOptions("prober", opts, Object.values(createProberTools(ctx, opts.toolToggles)));
+}
+
+export function createCourseAgent(kind: "teacher" | "prober", ctx: ProbeDoneContext, turn: CourseTurn, opts: AgentBuildOptions) {
+	const engine = opts.engine;
+	if (!engine?.streamFn || [engine.model.provider, turn.reader.model.provider].includes(ANTIGRAVITY_PROVIDER))
+		throw new Error("Paper lessons require a verifiable provider stream.");
+	const free = quizMechanics(opts.toolToggles) === "free";
+	const check = kind === "teacher"
+		? free ? teachExplainToolFor(ctx) : teachQuizToolFor(ctx)
+		: free ? probeExplainTool : probeQuizTool;
+	const tools = healToolRecord({
+		[check.name]: check,
+		ask_user_question: askUserQuestionTool,
+		...(kind === "teacher" ? planTools(ctx) : probeDoneTool(ctx)),
+	});
+	const course = courseTeaching(kind, turn, opts.messages ?? [], new Set(Object.keys(tools)), engine.streamFn, opts.onUsage);
+	return baseAgentOptions(kind, { ...opts, tools, contextUpdates: undefined }, Object.values(tools), undefined, undefined, course);
 }
 
 /**

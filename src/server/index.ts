@@ -5,6 +5,7 @@
  */
 
 export * from "./chat-handler.ts";
+export { researchGet, researchPost, researchPaper } from "./research-courses.ts";
 export { todayHistory } from "./study.ts";
 export { reasoningLibrary, startReasoning } from "./spaced-reasoning.ts";
 export * from "./events-stream.ts";

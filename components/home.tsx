@@ -20,6 +20,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
+import { ResearchCourses } from "./research-course";
 import { StudyToday } from "./study-today";
 import { SpacedReasoning } from "@/components/spaced-reasoning";
 import type { TurnUsage } from "@/src/core";
@@ -229,6 +230,7 @@ export function Home({
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
 					<div className="mb-2 flex flex-wrap items-start justify-center gap-2">
+						<ResearchCourses topic={topic} disabled={busy || dictation.active} onSetup={configured && !zeroKeys ? undefined : () => setSetupOpen(true)} />
 						<StudyToday disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length}
 							prepare={(picks, draft) => {
 								setMode("practice");

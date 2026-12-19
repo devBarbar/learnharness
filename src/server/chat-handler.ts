@@ -1,5 +1,8 @@
 import type { Usage } from "@earendil-works/pi-ai";
+import { lessonContext } from "./course-context.ts";
+import type { CourseTurn } from "../agent/course-evidence.ts";
 import {
+	createCourseAgent,
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
@@ -311,12 +314,20 @@ export async function handleChatInput(
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 	notebookVia?: "ipad",
 ): Promise<Response> {
-	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
+	if (!stores.chatStore.getChat(chatId)?.course) await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
 	}
 	let record = initialRecord;
+	const binding = record.course;
+	if (binding) {
+		const permitted = input.type === "text" ? !input.images?.length
+			: input.type === "answer" ? !Object.values(input.answer.images ?? {}).some(images => images?.length)
+			: input.type === "steers" ? input.steers.every(m => m.role === "custom" && m.customType === "probe-handoff")
+			: input.type === "continue" || input.type === "retry" || input.type === "retry-question";
+		if (!permitted || record.kind === "practice") return Response.json({ error: "Paper lessons accept only text and lesson answers." }, { status: 400 });
+	}
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
@@ -403,12 +414,16 @@ export async function handleChatInput(
 	// persist (nothing durable changes); wake-pipeline turns ride the same
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
+	if (binding && conversation.provider === ANTIGRAVITY_PROVIDER)
+		return Response.json({ error: "Choose a model that supports verified paper lessons." }, { status: 400 });
 	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
 	const refreshed = stores.chatStore.getChat(chatId);
 	if (!refreshed) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	const poseError = nativePoseAdmission(refreshed);
 	if (poseError) return Response.json({ error: poseError }, { status: 409 });
 	if (isSubscriptionProvider(conversation.provider)) {
+		if (binding && !connectionBackgroundAllowed(conversation.provider))
+			return Response.json({ error: "Paper lessons require background access for the independent evidence check." }, { status: 403 });
 		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
 			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		}
@@ -504,7 +519,7 @@ export async function handleChatInput(
 	};
 	const sideBudgetError = () => new Error(nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
-	await ensureCompacted(
+	if (!binding) await ensureCompacted(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
@@ -549,7 +564,7 @@ export async function handleChatInput(
 		chatId,
 	);
 	let pluginContributions: AgentBuildOptions["pluginContributions"];
-	if (!buildAgent) {
+	if (!buildAgent && !binding) {
 		try { pluginContributions = await getPluginAgentContributions(); }
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
@@ -583,7 +598,16 @@ export async function handleChatInput(
 		} catch { return false; }
 		return true;
 	};
-	if (!submissionIsCurrent()) return staleSubmission();
+	if (!submissionIsCurrent() || JSON.stringify(record.course) !== JSON.stringify(binding)) return staleSubmission();
+	let course: CourseTurn | undefined;
+	if (binding) {
+		const current = () => lessonContext(binding, chatId);
+		try {
+			course = { lesson: current(), current, reader: compactionEngine };
+		} catch {
+			return Response.json({ error: "The approved papers for this lesson are unavailable or have changed. Reopen the course to check the collection." }, { status: 409 });
+		}
+	}
 	// Recompute Retry eligibility on current truth, still before beginTurn.
 	// A compaction marker or another writer may have landed during awaits.
 	// These omissions affect ONLY the agent context, never the saved record.
@@ -608,7 +632,7 @@ export async function handleChatInput(
 	// carry the notebook pages that changed since the previous answer.
 	// Read here, synchronously before the write-ahead persist, and marked
 	// sent only after it lands — a refused input attaches nothing.
-	const notebookStamp = input.type === "answer" || input.type === "thinking"
+	const notebookStamp = !binding && (input.type === "answer" || input.type === "thinking")
 		? notebookStampFor(chatId, conversationEngine.model.input.includes("image"), notebookVia)
 		: undefined;
 	let preparation: TurnPreparation | undefined;
@@ -704,7 +728,7 @@ export async function handleChatInput(
 	// Prospectively check new exchanges from ALL threads for early automatic
 	// refusal. This snapshot does not authorize the final assembled request;
 	// SDK preparation re-collects live text and validates queued steering too.
-	const sideContextSnapshots = sideContext.snapshot(chatId);
+	const sideContextSnapshots = binding ? [] : sideContext.snapshot(chatId);
 	const afterInput = [...record.messages, ...appends];
 	const sideQuestions = hasUnresolvedQuestion(afterInput) ? [] : sideConversationEntries({
 		messages: record.messages, sideChats: sideContextSnapshots,
@@ -862,6 +886,7 @@ export async function handleChatInput(
 			if (!requestCycle && !nativeAcp) admitSideContext();
 		},
 		contextUpdates: (messages) => {
+			if (binding) return [];
 			pendingSideBudgetError = undefined;
 			const current = stores.chatStore.getChat(chatId);
 			if (!current) return [];
@@ -907,7 +932,11 @@ export async function handleChatInput(
 	// split, no plan/question tools; problem + conclude and the practice
 	// side-tool registry. buildAgent stays honored (the test seam is
 	// uniform across kinds).
-	const constructed: TeachingAgent = buildAgent
+	const constructed: TeachingAgent = course
+		? createCourseAgent(teaching ? "teacher" : "prober", {
+			chatId, chatStore: stores.chatStore, deliver: steer => void deliverJobResult(steer),
+		}, course, agentOpts)
+		: buildAgent
 		? buildAgent({ ...agentOpts, teaching })
 		: record.kind === "practice"
 			? createPracticeAgent(
@@ -1075,7 +1104,7 @@ export async function handleChatInput(
 				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
+				if (!binding && (!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
@@ -1119,7 +1148,7 @@ export async function handleChatInput(
 				// beneath-threshold record is a silent no-op. Skipped under
 				// tests (the extraction precedent — scripted chats are
 				// fixtures; the service itself is pinned directly).
-				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
+				if (!binding && process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);

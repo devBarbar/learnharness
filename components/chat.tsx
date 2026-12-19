@@ -3,6 +3,10 @@
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
+import { CoursePanel } from "./research-course";
+import { PaperCitation } from "./paper-citation";
+import { mdComponents } from "./md-blocks";
+import type { CourseBinding } from "@/src/core";
 import { SessionLocation } from "@/components/session-location";
 import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
@@ -280,6 +284,7 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
  */
 export function Chat({
 	chatId,
+	course,
 	title,
 	initialMessages,
 	initialError,
@@ -290,6 +295,7 @@ export function Chat({
 	kind = "teach",
 }: {
 	chatId: string;
+	course?: CourseBinding;
 	title: string;
 	initialMessages: LhMessage[];
 	/** Memory-only settlement notice supplied on reopening. */
@@ -326,6 +332,8 @@ export function Chat({
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 
+	const [courseQuestion, setCourseQuestion] = useState<string | null>(null);
+	const courseMarkdown = useMemo(() => course ? { components: { ...mdComponents, a: PaperCitation } } : {}, [course]);
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
 	const pageFrameRef = useRef<HTMLDivElement>(null);
@@ -1130,7 +1138,7 @@ export function Chat({
 			finish: () => recording.finishFor(destinationId) };
 	};
 	const renderSideEntry = (sourceMessageId?: string) => {
-		if (!sourceMessageId) return null;
+		if (course || !sourceMessageId) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
 		return <div className="mt-1 flex justify-end">
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
@@ -1147,17 +1155,17 @@ export function Chat({
 	const closeSideThreadRef = useRef(closeSideThread);
 	closeSideThreadRef.current = closeSideThread;
 	const toggleQuestionThread = useCallback(() => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+		if (course || !isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 		if (revealDockedSideThread()) return;
 		if (sideThreadOpenRef.current) closeSideThreadRef.current();
 		else openSideThread({ anchor: { kind: "composer" }, questionCallId: pendingRef.current?.toolCallId });
-	}, [controller, openSideThread, revealDockedSideThread]);
+	}, [controller, course, openSideThread, revealDockedSideThread]);
 	useEffect(() => {
 		window.addEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 		return () => window.removeEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 	}, [toggleQuestionThread]);
 	// Advancing the lesson does not close or disable an old conversation.
-	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
+	const sideActions = useMemo(() => course ? [] : createSideQuestionActions({ open: openSideThread }), [course, openSideThread]);
 	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
 		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
 	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
@@ -1894,6 +1902,8 @@ export function Chat({
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
+					{course && <CoursePanel id={course.courseId} lesson={course} question={courseQuestion}
+						close={() => setCourseQuestion(null)} show={() => setCourseQuestion("")} />}
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
@@ -2114,9 +2124,15 @@ export function Chat({
 													case "text": {
 														const sourceId = textPartMessageId(part.id);
 														const jumpId = sourceTextJumpId(part, sourceTextParts);
+														const gap = course && !streamingMarkdown && /evidence gap/i.test(part.text ?? "");
+														const ask = gap && messages.slice(0, mi).findLast(previous => previous.role === "user" && !isSubagentSteer(previous) && previous.parts.some(p => p.type === "text"));
 														return (
 															<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+																<MessageResponse streaming={streamingMarkdown} {...courseMarkdown}>{part.text}</MessageResponse>
+																{gap && <Button className="mt-2" size="sm" variant="outline" type="button"
+																	onClick={() => setCourseQuestion(ask ? ask.parts.filter(p => p.type === "text").map(p => p.text).join("\n").slice(0, 2000) : "")}>
+																	Research this question
+																</Button>}
 																{part.text ? <ListenAgain chatId={chatId} text={part.text} /> : null}
 															</div>
 														);

@@ -8,6 +8,8 @@ struct Conversation: View {
     let editVersion: Int
     let edit: (SessionEdit) -> Void
     let reload: () async -> Void
+    let openLesson: (String) -> Void
+    @State private var showCourse = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @State private var showingPlan = false
@@ -32,12 +34,23 @@ struct Conversation: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let s = session {
+                        if let course = s.course {
+                            Button { typing = false; showCourse = true } label: {
+                                Label("Course and papers", systemImage: "books.vertical")
+                            }.buttonStyle(.bordered)
+                            if !s.items.isEmpty {
+                                CourseReferences(client: client, courseId: course.courseId, entries: s.items)
+                            }
+                        }
                         if s.items.isEmpty && !s.busy && s.question == nil && s.problem == nil && s.reasoning == nil {
                             ContentUnavailableView(practice ? "What would you like to practice?" : "What would you like to learn?",
                                                    systemImage: practice ? "pencil" : "book")
                         }
                         if !s.items.isEmpty {
                             Prose(entries: s.items)
+                            if s.course != nil && s.items.last?.text.localizedCaseInsensitiveContains("evidence gap") == true {
+                                Button("Research this question") { typing = false; showCourse = true }.buttonStyle(.bordered)
+                            }
                         }
                         if s.failed { Text("The tutor stopped early. Check the desktop for details.").foregroundStyle(.orange) }
                         if s.busy { ProgressView("Tutor is working…") }
@@ -97,7 +110,7 @@ struct Conversation: View {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
                     if let s = session, !s.desktopOnly && !s.busy {
-                        if changedPages > 0 && (s.question != nil || s.problem != nil) {
+                        if changedPages > 0 && s.course == nil && (s.question != nil || s.problem != nil) {
                             Label(changedPages == 1 ? "1 notebook page will go with your answer" :
                                   "\(changedPages) notebook pages will go with your answer", systemImage: "paperclip")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -141,6 +154,18 @@ struct Conversation: View {
             if session?.plan != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Plan") { typing = false; planFailed = false; showingPlan = true }
+                }
+            }
+        }
+        .sheet(isPresented: $showCourse) {
+            if let binding = session?.course {
+                NavigationStack {
+                    ResearchDetail(client: client, courseId: binding.courseId, lessonId: binding.lessonId,
+                                   initialQuestion: session?.items.last(where: { $0.role == "user" })?.text ?? "") { next in
+                        showCourse = false
+                        openLesson(next)
+                    }
+                    .toolbar { Button("Done") { showCourse = false } }
                 }
             }
         }
@@ -216,6 +241,11 @@ struct Conversation: View {
         let label = options ? "Reasoning (optional)" : s.question != nil ? "Your answer" : s.problem != nil ? "Show your work" : "Message your tutor"
         return HStack(alignment: .bottom, spacing: 6) {
             DraftTools(draft: $text, working: $composing, preview: $voicePreview, issue: $issue) { typing = false; writing = true }
+            if s.course != nil {
+                Button { typing = false; showCourse = true } label: {
+                    Label("Research this question", systemImage: "books.vertical").labelStyle(.iconOnly)
+                }
+            }
             TextField(label, text: $text, axis: .vertical)
                 .lineLimit(1...6).disabled(composing).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.background, in: RoundedRectangle(cornerRadius: 19))

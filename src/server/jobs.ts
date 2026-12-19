@@ -335,7 +335,7 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 	if (!agent) return "settled";
 	const model = agent.state.model;
 	const session = stores.chatStore.getChat(chatId);
-	if (!model || !session) return "stale";
+	if (!model || !session || (session.course && input.images?.length)) return "stale";
 	const policy = submissionImagePolicyKey({ model });
 	const { text, id } = input;
 	const images = await prepareSubmissionImages(input.images, { model });

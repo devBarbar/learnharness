@@ -23,6 +23,7 @@ export type ChatKind = "teach" | "practice";
  * Usage, images, plan state and side conversations are session-owned records. */
 export interface ChatRecord {
 	id: string;
+	course?: import("./research-course.ts").CourseBinding;
 	title: string;
 	createdAt: string;
 	updatedAt: string;
