@@ -104,6 +104,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		if (failures?.delete(threadId) && !failures.size) unsavedSettlementErrors.delete(chatId);
 	}
 	function projectThreads(record: ChatRecord): SideChatThread[] {
+		if (record.course) return [];
 		const threads = record.sideChats ?? [];
 		const failures = unsavedSettlementErrors.get(record.id);
 		if (!failures) return threads;
@@ -190,11 +191,13 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		await deps.beforeAsk?.(chatId);
 		const initial = read(chatId);
 		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		if (initial.course) return Response.json({ error: "Ask in the main lesson so the tutor can check the approved papers." }, { status: 403 });
 		const engine = await deps.engineFor(initial);
 		if (engine instanceof Response) return engine;
 		// No awaits between reading, deduplicating, saving and registration.
 		const record = read(chatId);
 		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		if (record.course) return Response.json({ error: "Ask in the main lesson so the tutor can check the approved papers." }, { status: 403 });
 		const threads = record.sideChats ?? [];
 		const publicThreads = projectThreads(record);
 		let target = input.threadId ? threads.find((thread) => thread.id === input.threadId) : undefined;
@@ -373,6 +376,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 
 	function snapshot(chatId: string): SideChatThread[] {
 		const record = deps.chatStore.getChat(chatId);
+		if (record?.course) return [];
 		return (record?.sideChats ?? []).map((thread) => {
 			const run = runs.get(runKey(chatId, thread.id));
 			const messages = run ? [...thread.messages, {
