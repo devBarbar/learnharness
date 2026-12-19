@@ -108,6 +108,21 @@ function getChat(id: string): StoredChatRecord | null {
 	return record && publicChat(record);
 }
 
+export function verifiedCourseChatIds(courseId: string): Set<string> {
+	const ids = new Set<string>();
+	const directory = fs.lstatSync(PATHS.chats, { throwIfNoEntry: false });
+	if (!directory) return ids;
+	if (!directory.isDirectory()) throw new Error("Invalid sessions directory.");
+	for (const file of fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats)) {
+		if (!file.endsWith(".json")) continue;
+		const id = file.slice(0, -5);
+		const chat = getStoredChat(id);
+		if (!chat || chat.id !== id) throw new Error("Could not verify session ownership.");
+		if (chat.course?.courseId === courseId) ids.add(id);
+	}
+	return ids;
+}
+
 /** Read canonical saved records for session evidence, without the list view's
  * mkdir, UI folds, or second read. Null is a coverage gap, not an empty chat.
  * Do not follow links to other files or read anything named in a record. */

@@ -24,7 +24,9 @@ import { projectNativePoseMessages } from "../antigravity-pose.ts";
 import { buildSessionTree, flattenSessionTree, folderLabels } from "../../core/session-folders.ts";
 import { placementOf, type SourceOrganization } from "../../core/source-organization.ts";
 import { sourceDirectory, SourceOrganizationInputError } from "../source-organization.ts";
-import { researchGet, researchPost, researchPaper } from "../research-courses.ts";
+import { deleteResearchCourse, researchGet, researchPost, researchPaper } from "../research-courses.ts";
+import { CourseError } from "../../store/research-courses.ts";
+import { deleteIdleSessions } from "../chats.ts";
 
 function lesson(id: unknown) {
 	return typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? stores.chatStore.getChat(id) : null;
@@ -53,8 +55,8 @@ export async function mobileGet(req: Request) {
 		const labels = new Map(organization && folderLabels(organization).map(f => [f.id, f]));
 		const folders = organization && flattenSessionTree(buildSessionTree(chats, organization, { query: "" }), () => true)
 			.flatMap(row => row.type === "folder" ? [labels.get(row.folder.id)!] : []);
-		return mobileJson({ lessonSources: true, reasoning: library?.status, folders, lessons: chats.map(({ id, title, kind, updatedAt, pendingQuestion, pendingProblem }) =>
-			({ id, title, kind, updatedAt, pending: pendingQuestion || pendingProblem, busy: isTurnRunning(id),
+		return mobileJson({ lessonSources: true, reasoning: library?.status, folders, lessons: chats.map(({ id, title, kind, course, updatedAt, pendingQuestion, pendingProblem }) =>
+			({ id, title, kind, courseId: course?.courseId, updatedAt, pending: pendingQuestion || pendingProblem, busy: isTurnRunning(id),
 				folderId: organization && placementOf(organization, id)?.folderId })) });
 	}
 	const chat = lesson(params.get("id"));
@@ -242,6 +244,31 @@ function organize(body: MobileRequest) {
 	}
 }
 
+function remove(body: MobileRequest) {
+	try {
+		if (body.action === "delete-course") {
+			if (typeof body.courseId !== "string" || typeof body.revision !== "number" || !Number.isSafeInteger(body.revision)) {
+				return mobileError("Select a course and its current version.");
+			}
+			deleteResearchCourse(body.courseId, body.revision);
+		} else {
+			const chat = lesson(body.id);
+			if (!chat || chat.id !== body.id) return mobileError("Lesson not found.", 404);
+			if (typeof body.title !== "string" || typeof body.updatedAt !== "string") return mobileError("Select the current session.");
+			if (chat.title !== body.title || chat.updatedAt !== body.updatedAt) {
+				return mobileError("This session changed. Refresh the library and try again.", 409);
+			}
+			const blocker = deleteIdleSessions({ chatId: chat.id });
+			if (blocker) return mobileError(blocker.error, blocker.status);
+		}
+		return mobileJson({ ok: true });
+	} catch (error) {
+		if (error instanceof CourseError) return mobileError(error.message, error.status);
+		console.error("Mobile deletion failed", error);
+		return mobileError("Couldn’t finish deleting. Check the Windows app and try again.", 500);
+	}
+}
+
 export async function mobilePost(req: Request) {
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
 	if (/^multipart\/form-data\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) {
@@ -249,6 +276,7 @@ export async function mobilePost(req: Request) {
 	}
 	const body: MobileRequest | null = await req.json().catch(() => null);
 	if (!body || typeof body.action !== "string") return mobileError("Invalid request.");
+	if (body.action === "delete-session" || body.action === "delete-course") return remove(body);
 	if (body.action === "browse-sources") return browseSources(body);
 	if (body.action === "folder-sources" || body.action === "save-folder-sources") return folderSources(body);
 	if (body.action === "research") {
