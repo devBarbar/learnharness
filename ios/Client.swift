@@ -4,7 +4,7 @@ import Security
 struct Lesson: Decodable, Identifiable {
     let id, title, kind, updatedAt: String
     let busy, pending: Bool
-    let folderId: String?
+    let folderId, courseId: String?
 }
 
 struct SessionFolder: Decodable, Identifiable {

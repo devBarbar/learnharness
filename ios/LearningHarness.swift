@@ -72,6 +72,9 @@ struct Home: View {
     @State private var sourceDraft = SourceDraft()
     @State private var collapsed: Set<String> = []
     @State private var editing: SessionEdit?
+    @State private var pendingDeletion: Lesson?
+    @State private var deleting = false
+    @State private var deletionError: String?
     @State private var editVersion = 0
     @State private var path: [String] = []
     @State private var error: String?
@@ -253,7 +256,9 @@ struct Home: View {
                 }
             }
             .navigationDestination(for: String.self) { id in
-                if id == "research" { CourseLibrary(client: client) { path.append("course:" + $0) } }
+                if id == "research" {
+                    CourseLibrary(client: client, didDelete: courseDeleted) { path.append("course:" + $0) }
+                }
                 else if id.hasPrefix("course:") {
                     ResearchDetail(client: client, courseId: String(id.dropFirst(7))) { chat in
                         guard path.last == id else { return }
@@ -338,15 +343,21 @@ struct Home: View {
         folders?.first { $0.id == item.folderId }
     }
 
-    private func actions(_ item: Lesson) -> some View {
+    @ViewBuilder private func actions(_ item: Lesson, allowDelete: Bool = false) -> some View {
         SessionActions(id: item.id, title: item.title, folderId: item.folderId, canMove: folders != nil) { editing = $0 }
+        if allowDelete && item.courseId == nil {
+            Button(role: .destructive) { pendingDeletion = item } label: {
+                Label("Delete", systemImage: "trash")
+            }.disabled(deleting)
+        }
     }
 
     private func lessonLink(_ item: Lesson, depth: Int, showPath: Bool = false) -> some View {
         NavigationLink(value: item.id) {
             LessonRow(item: item, folder: showPath ? folder(for: item) : nil)
                 .padding(.leading, CGFloat(min(depth, 4)) * 14)
-        }.contextMenu { actions(item) }.swipeActions(allowsFullSwipe: false) { actions(item) }
+        }.contextMenu { actions(item, allowDelete: true) }
+            .swipeActions(allowsFullSwipe: false) { actions(item, allowDelete: true) }
     }
 
     private func folderRow(_ folder: SessionFolder, depth: Int, count: Int) -> some View {
@@ -402,6 +413,43 @@ struct Home: View {
                 }
             } else if error == nil { ProgressView() }
         }.searchable(text: $search, prompt: "Search sessions or folders").refreshable { await load() }
+        .alert("Delete session?", isPresented: Binding(
+            get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+        ), presenting: pendingDeletion) { item in
+            Button("Delete", role: .destructive) { Task { await deleteSession(item) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text("“\(item.title)” and its conversation will be permanently deleted on all devices. Your knowledge graph stays intact.")
+        }
+        .alert("Couldn’t delete session", isPresented: Binding(
+            get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
+        )) { Button("OK") {} } message: { Text(deletionError ?? "") }
+    }
+
+    private func deleteSession(_ item: Lesson) async {
+        guard !deleting else { return }
+        deleting = true
+        defer { deleting = false }
+        do {
+            let result = try await client.send(Receipt.self, [
+                "action": "delete-session", "id": item.id, "updatedAt": item.updatedAt, "title": item.title
+            ])
+            guard result.ok else { throw Failure(error: "Refresh the library and try again.") }
+            lessons?.removeAll { $0.id == item.id }
+            if let index = path.firstIndex(of: item.id) { path.removeSubrange(index...) }
+        } catch { deletionError = error.localizedDescription }
+        await load()
+        await loadStudy()
+    }
+
+    private func courseDeleted(_ id: String) async {
+        let linked = Set((lessons ?? []).filter { $0.courseId == id }.map(\.id))
+        lessons?.removeAll { $0.courseId == id }
+        if let index = path.firstIndex(where: { linked.contains($0) || $0 == "course:" + id }) {
+            path.removeSubrange(index...)
+        }
+        await load()
+        await loadStudy()
     }
 
     private func loadStudy() async {
