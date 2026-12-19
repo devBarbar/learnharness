@@ -5,8 +5,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DefaultSources } from "./lesson-sources";
-import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
-import type { ChatDeleteMode, ThemeMode } from "@/src/core";
+import { DeleteGroupDialog, DeleteSessionDialog, folderDeleteCopy, type GroupDeletionTarget } from "@/components/delete-session-dialog";
+import { ResearchCourses } from "./research-course";
+import { useModelSetup } from "./setup-cta";
+import { SetupDialog } from "./setup-dialog";
+import type { ChatDeleteMode, Course, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
@@ -18,7 +21,7 @@ import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { buildSessionTree, flattenSessionTree, folderDeletionScope, folderLabels, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
+import { buildSessionTree, flattenSessionTree, folderDeletionScope, folderLabels, placementOf, type SessionTreeNode } from "@/src/core";
 import { useSourceDirectory } from "@/components/source-directory";
 import { SessionLocation } from "@/components/session-location";
 import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
@@ -443,6 +446,8 @@ function SessionsSidebar() {
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
+	const { configured, zeroKeys } = useModelSetup(false);
+	const [setupOpen, setSetupOpen] = useState(false);
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -702,7 +707,8 @@ function SessionsSidebar() {
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [sourceFolder, setSourceFolder] = useState<{ id: string; path: string }>();
 	const [ctxFolderId, setCtxFolderId] = useState<string | null>(null);
-	const [deletingFolder, setDeletingFolder] = useState<{ id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope } | null>(null);
+	const [deletingGroup, setDeletingGroup] = useState<GroupDeletionTarget>();
+	const [checkingFolder, setCheckingFolder] = useState(false);
 	const folderAnchorRef = useRef<HTMLElement | null>(null);
 	const openFolderContext = (e: React.MouseEvent<HTMLButtonElement>, id: string) => {
 		e.preventDefault();
@@ -722,28 +728,36 @@ function SessionsSidebar() {
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [ctxFolderId, interactions]);
-	// A folder deletion's success: the session Delete's, for every session
-	// that went (list patch, home if the open one died, graph refetch).
-	const onFolderDeleted = useCallback(({ deletedChatIds, graphRevision }: { deletedChatIds: string[]; graphRevision: number }) => {
-		setDeletingFolder(null);
+	const onGroupDeleted = useCallback((deletedChatIds: string[]) => {
+		setDeletingGroup(undefined);
 		const gone = new Set(deletedChatIds);
 		setChats((prev) => (prev ? prev.filter((c) => !gone.has(c.id)) : prev));
 		const openId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : null;
 		if (openId !== null && gone.has(openId)) router.push("/");
-		window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: graphRevision } }));
 	}, [pathname, router]);
-	// The folder Delete (owner, 2026-11-18): the folder, its subfolders and
-	// every session inside go — practice sessions hidden by the type filter
-	// included — after the session dialog's confirmation; imported notes
-	// inside move to the parent. A folder without sessions goes at once.
-	const deleteFolder = (id: string) => {
-		if (!directory) return;
+	const deleteFolder = async (id: string) => {
+		if (!directory || checkingFolder) return;
 		const organization = directory.organization;
 		const folder = organization.folders.find((f) => f.id === id);
 		const scope = folderDeletionScope(directory, id);
 		if (!folder || !scope) return;
 		setCtxFolderId(null);
 		clearFolderFailure();
+		setCheckingFolder(true);
+		try {
+			const response = await fetch(`/api/research?folderId=${encodeURIComponent(id)}`, { cache: "no-store" });
+			const body = await response.json() as { course?: Course | null; error?: string };
+			if (!response.ok) return reportFolderFailure(body.error || "Could not check the course folder. Try again.");
+			if (body.course !== null) {
+				if (body.course?.folderId !== id) return reportFolderFailure("Could not verify the course folder. Try again.");
+				setDeletingGroup(body.course);
+				return;
+			}
+		} catch {
+			return reportFolderFailure("Could not check the course folder. Try again.");
+		} finally {
+			setCheckingFolder(false);
+		}
 		if (scope.chatIds.length === 0) {
 			void fetch(`/api/graph/sources/folders/${encodeURIComponent(id)}?mode=preserve-graph`, {
 				method: "DELETE",
@@ -760,7 +774,7 @@ function SessionsSidebar() {
 			notes: scope.noteIds.length,
 			parentName: folder.parentId === null ? null : organization.folders.find((f) => f.id === folder.parentId)?.name ?? null,
 		});
-		setDeletingFolder({ id, name: folder.name, copy, scope });
+		setDeletingGroup({ id, name: folder.name, copy, scope });
 	};
 
 	const renderTree = (nodes: SessionTreeNode<ChatListItem>[], depth: number): React.ReactNode => nodes.map((node, index) => {
@@ -903,7 +917,10 @@ function SessionsSidebar() {
 						<span className="min-w-0 truncate">Practice</span>
 						<span className="sr-only">create a new practice session</span>
 					</button>
+					<ResearchCourses sidebar topic="" disabled={false} onDeleted={onGroupDeleted}
+						onSetup={configured && !zeroKeys ? undefined : () => setSetupOpen(true)} />
 				</PluginSidebarActions>
+				<SetupDialog open={setupOpen} onClose={() => setSetupOpen(false)} onDone={() => setSetupOpen(false)} />
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
 					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
@@ -1194,7 +1211,8 @@ function SessionsSidebar() {
 						<button
 							type="button"
 							data-testid="folder-ctx-delete"
-							onClick={() => deleteFolder(ctxFolderId)}
+							disabled={checkingFolder}
+							onClick={() => void deleteFolder(ctxFolderId)}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 						>
 							Delete
@@ -1210,15 +1228,15 @@ function SessionsSidebar() {
 					onClose={() => setDeleting(null)}
 					onDeleted={onDeleted}
 				/>
-				<DeleteFolderDialog
-					folder={deletingFolder}
-					onClose={() => setDeletingFolder(null)}
+				{deletingGroup && <DeleteGroupDialog
+					target={deletingGroup}
+					onClose={() => setDeletingGroup(undefined)}
 					onStale={(message) => {
-						setDeletingFolder(null);
+						setDeletingGroup(undefined);
 						reportFolderFailure(message);
 					}}
-					onDeleted={onFolderDeleted}
-				/>
+					onDeleted={onGroupDeleted}
+				/>}
 			</aside>
 	);
 }

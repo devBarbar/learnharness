@@ -247,10 +247,8 @@ function organize(body: MobileRequest) {
 function remove(body: MobileRequest) {
 	try {
 		if (body.action === "delete-course") {
-			if (typeof body.courseId !== "string" || typeof body.revision !== "number" || !Number.isSafeInteger(body.revision)) {
-				return mobileError("Select a course and its current version.");
-			}
-			deleteResearchCourse(body.courseId, body.revision);
+			if (typeof body.courseId !== "string") return mobileError("Select a course and its current version.");
+			deleteResearchCourse(body.courseId, body.revision, body.mode);
 		} else {
 			const chat = lesson(body.id);
 			if (!chat || chat.id !== body.id) return mobileError("Lesson not found.", 404);
@@ -258,8 +256,8 @@ function remove(body: MobileRequest) {
 			if (chat.title !== body.title || chat.updatedAt !== body.updatedAt) {
 				return mobileError("This session changed. Refresh the library and try again.", 409);
 			}
-			const blocker = deleteIdleSessions({ chatId: chat.id });
-			if (blocker) return mobileError(blocker.error, blocker.status);
+			const result = deleteIdleSessions({ chatId: chat.id });
+			if ("error" in result) return mobileError(result.error, result.status);
 		}
 		return mobileJson({ ok: true });
 	} catch (error) {
