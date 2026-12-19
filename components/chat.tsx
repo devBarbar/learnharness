@@ -1,5 +1,6 @@
 "use client";
 
+import { isCourseHistory, questionDataFromCall, type QuizToolInput, unansweredQuestionText } from "@/src/core";
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
@@ -335,6 +336,7 @@ export function Chat({
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 
+	const archived = isCourseHistory(course);
 	const [courseQuestion, setCourseQuestion] = useState<string | null>(null);
 	const courseMarkdown = useMemo(() => course ? { components: { ...mdComponents, a: PaperCitation } } : {}, [course]);
 	const controller = useOptionalInteractionLayers();
@@ -608,7 +610,8 @@ export function Chat({
 	useServerEvent("plugins-changed", () => {
 		if ((pluginOwnsDock || pluginProblemIdentity) && status !== "submitted" && status !== "streaming") void reconcile();
 	});
-	const pending = findPendingToolCall(messages, pendingQuestionOf(nativeMessages));
+	const pending = archived ? null : findPendingToolCall(messages, pendingQuestionOf(nativeMessages));
+	const archivedQuestion = archived ? pendingQuestionOf(nativeMessages) : null;
 	const malformedQuestions = malformedQuestionsOf(nativeMessages);
 	// The abort handler reads the pending question from a ref (the window
 	// listener is mount-scoped; the value it needs is render-scoped).
@@ -1224,7 +1227,7 @@ export function Chat({
 	// recovers from it. Later compaction requires new input instead.
 	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
-	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
+	const sendAllowed = !archived && !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -1907,7 +1910,7 @@ export function Chat({
 					</>
 					)}
 					{course && <CoursePanel id={course.courseId} lesson={course} question={courseQuestion}
-						close={() => setCourseQuestion(null)} show={() => setCourseQuestion("")} />}
+						onUpdated={syncFromServer} close={() => setCourseQuestion(null)} show={() => setCourseQuestion("")} />}
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
@@ -2132,7 +2135,7 @@ export function Chat({
 													case "text": {
 														const sourceId = textPartMessageId(part.id);
 														const jumpId = sourceTextJumpId(part, sourceTextParts);
-														const answer = course && !streamingMarkdown && m.role === "assistant" ? part.text ?? "" : "";
+														const answer = course && !archived && !streamingMarkdown && m.role === "assistant" ? part.text ?? "" : "";
 														const retry = isCourseNotice(answer);
 														if (retry && mi !== messages.length - 1) return null;
 														const gap = !retry && /evidence gap|Forschungslücke/i.test(answer);
@@ -2184,7 +2187,7 @@ export function Chat({
 													case "tool-explain":
 													case "tool-recall": {
 														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
-														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
+														if (malformed && !archived) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
 															reason={pending ? "Answer or discard the remaining question first." : undefined}
 															onRetry={() => {
 																draftRef.current = null;
@@ -2246,6 +2249,11 @@ export function Chat({
 							{(status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />
 							)}
+							{archivedQuestion && (
+								<MessageResponse {...courseMarkdown}>{unansweredQuestionText(toClientQuestion(questionDataFromCall(
+									toolQuestionKind(archivedQuestion.tool), archivedQuestion.toolCallId, archivedQuestion.input as QuizToolInput,
+								)))}</MessageResponse>
+							)}
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 							{error && (
 								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
@@ -2272,7 +2280,12 @@ export function Chat({
 				    anchored to the dock block's top edge, so it rides every
 				    height morph (typing, a question growing the band, the
 				    fold) and NEVER overlaps the composer. */}
-				<DockOverlay
+				{archived ? (
+					<div className="flex items-center justify-center gap-3 border-t bg-background p-3 text-sm">
+						Course history · Read only
+						<Button variant="outline" size="sm" onClick={() => setCourseQuestion("")}>Continue course</Button>
+					</div>
+				) : <DockOverlay
 					statsPortalHostRef={sessionFindScopeRef}
 					viewReader={inputViewReader}
 					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
@@ -2402,7 +2415,7 @@ export function Chat({
 						// raw side updates with this main answer.
 						send();
 					}}
-				/>
+				/>}
 				</Conversation>
 
 				{sideThread.state?.mode === "popover" && (

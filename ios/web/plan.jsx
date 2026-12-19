@@ -62,7 +62,8 @@ viewport.onpointermove = event => {
 	draw();
 };
 
-window.render = ({ nodes, edges }, fontSize) => {
+window.render = ({ nodes, edges }, fontSize, compact) => {
+	document.querySelector("nav").hidden = compact;
 	document.documentElement.style.fontSize = fontSize + "px";
 	const current = nodes.find(n => n.status === "current");
 	const statuses = new Map(nodes.map(n => [n.id, n.status]));

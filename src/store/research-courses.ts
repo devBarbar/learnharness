@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PATHS } from "../../config.ts";
+import type { PlanTree } from "../core/contracts/plan.ts";
 import { canRetryCheck, isTemporaryAccessFailure, isVerificationFailure, type Brief, type Course, type Edition } from "../core/contracts/research-course.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -9,6 +10,8 @@ export class CourseError extends Error {
 }
 
 export interface CourseRecord extends Course {
+	preview?: { version: number; tree: PlanTree };
+	pendingPublication?: { tree: PlanTree; text: string };
 	history: Edition[];
 	task?: "research" | "checks" | "plan" | "leads";
 	leadBatch?: { dois: string[]; limit: number };
@@ -90,7 +93,7 @@ function emptyReason(record: CourseRecord) {
 }
 
 export function publicCourse(record: CourseRecord): Course {
-	const { history, task, excluded, leadBatch, ...course } = record;
+	const { history, task, excluded, leadBatch, preview, pendingPublication, ...course } = record;
 	if (course.status === "review" && course.draft?.papers.length === 0) {
 		course.emptyReason = emptyReason(record);
 		const checked = new Set(course.draft.gaps.filter(g => (g.stage !== "deferred" || g.attempts) && g.url?.startsWith("https://doi.org/")).map(g => g.url!.toLowerCase())).size;

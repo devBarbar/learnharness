@@ -42,16 +42,16 @@ struct Conversation: View {
     @ViewBuilder private func transcript(_ s: Session) -> some View {
         let answer = s.course != nil && s.items.last?.role == "assistant" ? s.items.last?.text ?? "" : ""
         let legacy = answer.hasPrefix("Evidence gap. I couldn't verify an answer")
-        let retry = legacy || answer.hasSuffix("with the same papers.") || answer.hasSuffix("mit denselben Quellen erneut.")
+        let retry = s.readOnly != true && (legacy || answer.hasSuffix("with the same papers.") || answer.hasSuffix("mit denselben Quellen erneut."))
         let explanation = german ? "Deine Antwort ist gespeichert. Wir können hier weitermachen." : "Your answer is saved. We can continue from here."
         let entries = retry ? Array(s.items.dropLast()) + [Session.Entry(role: "assistant", text: explanation)] : s.items
-        Prose(entries: entries) { url in
+        Prose(entries: s.course != nil && s.readOnly != true && s.plan != nil ? entries.filter { $0.role != "plan" } : entries) { url in
             if let binding = s.course, url.path.hasPrefix("/api/research/" + binding.courseId + "/papers/"),
                s.items.contains(where: { $0.role == "assistant" && $0.text.contains("](" + url.path + "?" + (url.query ?? "") + ")") }) {
                 passage = url
             }
         }
-        if !s.busy && s.question == nil && s.problem == nil {
+        if s.readOnly != true && !s.busy && s.question == nil && s.problem == nil {
             if retry && !lastQuestion.isEmpty {
                 Button(german ? "Mit meiner Antwort weiter" : "Continue from my answer") {
                     submit("resume-lesson")
@@ -69,6 +69,21 @@ struct Conversation: View {
                     if let s = session {
                         if let course = s.course {
                             Text(s.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                            if s.readOnly != true, let plan = s.plan {
+                                Button {
+                                    typing = false
+                                    planFailed = false
+                                    showingPlan = true
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        LessonContent(document: .plan(plan), compact: true)
+                                            .frame(height: 208).allowsHitTesting(false)
+                                        Label(german ? "Plan vergrößern" : "Expand plan", systemImage: "arrow.up.left.and.arrow.down.right")
+                                            .font(.subheadline)
+                                    }.padding(.vertical, 10).frame(maxWidth: .infinity)
+                                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
+                                }.buttonStyle(.plain)
+                            }
                             if !s.items.isEmpty {
                                 CourseReferences(client: client, courseId: course.courseId, entries: s.items)
                             }
@@ -81,7 +96,9 @@ struct Conversation: View {
                             transcript(s)
                         }
                         if s.failed { Text("The tutor stopped early. Check the desktop for details.").foregroundStyle(.orange) }
-                        if s.busy { ProgressView("Tutor is working…") }
+                        if s.readOnly == true {
+                            Label(german ? "Kursverlauf · Nur lesen" : "Course history · Read only", systemImage: "clock")
+                        } else if s.busy { ProgressView("Tutor is working…") }
                         else if s.desktopOnly { Label("Continue this plugin activity on the desktop.", systemImage: "desktopcomputer") }
                         else {
                             if let p = s.problem {
@@ -121,9 +138,11 @@ struct Conversation: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onPreferenceChange(ContentHeight.self) { _ in
+                if session?.course != nil && session?.items.contains(where: { $0.role == "user" }) == false { return }
                 DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: session?.revision) { _, _ in
+                if session?.course != nil && session?.items.contains(where: { $0.role == "user" }) == false { return }
                 DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: typing) { _, focused in
@@ -137,7 +156,9 @@ struct Conversation: View {
                     if let error = offline ?? issue {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
-                    if let s = session, !s.desktopOnly && !s.busy {
+                    if session?.readOnly == true {
+                        Button(german ? "Kurs fortsetzen" : "Continue course") { showCourse = true }
+                    } else if let s = session, !s.desktopOnly && !s.busy {
                         if changedPages > 0 && s.course == nil && (s.question != nil || s.problem != nil) {
                             Label(changedPages == 1 ? "1 notebook page will go with your answer" :
                                   "\(changedPages) notebook pages will go with your answer", systemImage: "paperclip")
@@ -172,12 +193,12 @@ struct Conversation: View {
                     } label: {
                         VStack(spacing: 1) {
                             HStack(spacing: 4) {
-                                Text(session.course == nil ? session.title : (german ? "Lektion" : "Lesson")).font(.headline).lineLimit(1).truncationMode(.tail)
+                                Text(session.course == nil ? session.title : (german ? "Kurs" : "Course")).font(.headline).lineLimit(1).truncationMode(.tail)
                                 Image(systemName: "chevron.down").font(.caption2.bold())
                             }
                             if session.course == nil, let folder = session.folder { FolderLabel(folder: folder) }
                         }.frame(minHeight: 44)
-                    }.disabled(offline != nil).accessibilityHint("Rename or move this session")
+                    }.disabled(offline != nil || session.readOnly == true).accessibilityHint("Rename or move this session")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -217,7 +238,7 @@ struct Conversation: View {
         .sheet(isPresented: $showCourse) {
             if let binding = session?.course {
                 NavigationStack {
-                    ResearchDetail(client: client, courseId: binding.courseId, lessonId: binding.lessonId,
+                    ResearchDetail(client: client, courseId: binding.courseId, inChat: session?.readOnly != true,
                                    initialQuestion: lastQuestion == session?.title ? "" : lastQuestion) { next in
                         showCourse = false
                         openLesson(next)
@@ -320,7 +341,8 @@ struct Conversation: View {
         do {
             let next = try await client.session(id, previous: session)
             guard sequence == request, !Task.isCancelled else { return }
-            if let previous = session, previous.revision != next.revision && !sending {
+            if let previous = session, previous.revision != next.revision && !sending,
+               !(next.course != nil && next.question != nil && previous.question?.id == next.question?.id) {
                 changedPages = 0
                 choices = []
                 confidence = 50

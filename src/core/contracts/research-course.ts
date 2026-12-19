@@ -76,7 +76,13 @@ export interface Lesson {
 	requires: string[];
 }
 
+interface ApprovedComparison {
+	text: string;
+	paperIds: string[];
+}
+
 export interface Edition {
+	comparison?: ApprovedComparison;
 	version: number;
 	brief: Brief;
 	lessons: Lesson[];
@@ -89,6 +95,8 @@ export interface Progress {
 }
 
 export interface Course {
+	chatId?: string;
+	note?: string;
 	emptyReason?: string;
 	costPerCheck?: number;
 	reviewNote?: string;
@@ -104,6 +112,7 @@ export interface Course {
 	folderId?: string;
 	current?: Edition;
 	draft?: Brief;
+	planTopics?: Lesson[];
 	proposed?: Lesson[];
 	changes?: string;
 	question?: string;
@@ -113,13 +122,20 @@ export interface Course {
 
 export interface CourseBinding {
 	courseId: string;
-	lessonId: string;
+	lessonId?: string;
 }
 
-export interface LessonContext {
+export function isCourseHistory(binding?: CourseBinding): boolean {
+	return binding?.lessonId !== undefined;
+}
+
+export interface CourseContext {
+	comparison?: ApprovedComparison;
 	courseId: string;
 	version: number;
-	lesson: Lesson;
+	goal: string;
+	topics: Lesson[];
+	activeId?: string;
 	papers: Paper[];
 	handoff: string;
 	passages: Record<string, Passage[]>;
@@ -131,11 +147,10 @@ export type CourseAction =
 	| { action: "retry"; limit?: number; question?: string }
 	| { action: "adjust"; limit?: number; question: string; exclude: string[] }
 	| { action: "expand"; limit?: number; question: string }
-	| { action: "open"; lessonId: string }
-	| { action: "progress"; lessonId: string; done: boolean; note: string };
+	| { action: "open" }
+	| { action: "note"; note: string };
 
 export interface CourseResponse {
 	course: Course;
 	chatId?: string;
-	opening?: string;
 }

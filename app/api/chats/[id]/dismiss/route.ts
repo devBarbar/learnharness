@@ -20,6 +20,7 @@
  * dismissals retain the client-abort contract; plugin dismissals validate
  * the current saved occurrence, then park and abort the owner here.
  */
+import { isCourseHistory } from "@/src/core";
 import { assertPluginQuestionInputAllowed, ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
 import { abortTurn, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility } from "@/src/server";
 
@@ -27,6 +28,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	const { id } = await ctx.params;
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
+	if (isCourseHistory(chat?.course)) return Response.json({ error: "Course history is read-only." }, { status: 409 });
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
 
 	let input;

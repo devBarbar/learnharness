@@ -17,6 +17,8 @@ export interface PlanNode {
 	title: string;
 	/** 1-2 sentences: what this node covers. */
 	summary?: string;
+	/** Approved source IDs for a research course topic. */
+	paperIds?: string[];
 }
 
 export interface PlanEdge {

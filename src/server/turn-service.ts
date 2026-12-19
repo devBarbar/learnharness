@@ -21,6 +21,7 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { newMessageId } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
+import type { PlanToolResult } from "../core/contracts/plan.ts";
 import { coverageOf } from "../core/coverage.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
@@ -31,6 +32,15 @@ export class TurnPersistenceError extends Error {
 	constructor(cause: unknown) {
 		super("The reply could not be saved.", { cause });
 		this.name = "TurnPersistenceError";
+	}
+}
+
+function verifiedCourseTree(messages: LhMessage[]) {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const message = messages[i]!;
+		if (message.role !== "toolResult" || message.toolName !== "plan_init" || message.isError) continue;
+		const result = message.details as PlanToolResult | undefined;
+		if (result?.ok) return result.tree;
 	}
 }
 
@@ -79,12 +89,13 @@ export function persistTurn(
 			}
 			stamped.push(message.id ? message : ({ ...message, id: newMessageId() } as LhMessage));
 		}
-		const tree = record.tree;
+		const courseTree = record.course ? verifiedCourseTree(stamped) : undefined;
+		const tree = courseTree ?? record.tree;
 		const blocks = planBlocksFor(record.messages, stamped, tree, [
 			...record.messages,
 			...stamped,
 		]);
-		chatStore.saveMessages(chatId, [...record.messages, ...stamped, ...blocks]);
+		chatStore.saveMessages(chatId, [...record.messages, ...stamped, ...blocks], courseTree);
 		return stamped;
 	} catch (err) {
 		console.error(`[chat ${chatId}] persist failed:`, err, { isAborted });

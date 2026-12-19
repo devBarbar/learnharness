@@ -8,8 +8,11 @@ import { piEngineForSpec } from "../agent/models.ts";
 import { courseDirectory, CourseError, listCourseIds, publicCourse, readCourse, saveCourse, type CourseRecord } from "../store/research-courses.ts";
 import { stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
+import { compactionInFlight } from "./compaction.ts";
+import { isTurnRunning } from "./turn-liveness.ts";
+import { activeChat, citation, convertCourse, saveCourseWithPlan } from "./course-session.ts";
 import { checkedPages, coursePaper } from "./course-context.ts";
-import { planCourse } from "./course-roadmap.ts";
+import { courseTopics, courseTree, planCourse } from "./course-roadmap.ts";
 import { runCourseResearch } from "./course-research.ts";
 
 function researchEngine() {
@@ -75,7 +78,7 @@ function publish(c: CourseRecord, lessons: Edition["lessons"]) {
 	verifyPapers(c.id, brief.papers);
 	const refs = new Set(brief.papers.map(p => p.id));
 	if (!lessons.length || lessons.some(l => !l.paperIds.length || l.paperIds.some(id => !refs.has(id)))) {
-		throw new CourseError("The roadmap has missing evidence.", 409);
+		throw new CourseError("The plan has missing evidence.", 409);
 	}
 	// A published edition has no active queue. Retain the unchecked titles as unverified links.
 	const waiting = brief.gaps.filter(g => g.stage === "deferred");
@@ -84,7 +87,7 @@ function publish(c: CourseRecord, lessons: Edition["lessons"]) {
 		brief.gaps = brief.gaps.filter(g => g.stage !== "deferred");
 	}
 	if (c.current) c.history.push(c.current);
-	c.current = { version: (c.current?.version ?? 0) + 1, brief, lessons };
+	c.current = { version: (c.current?.version ?? 0) + 1, brief, lessons: c.current?.lessons ?? [] };
 	finishReview(c);
 }
 
@@ -96,6 +99,8 @@ function finishReview(c: CourseRecord) {
 	delete c.error;
 	delete c.draft;
 	delete c.proposed;
+	delete c.preview;
+	delete c.planTopics;
 	delete c.question;
 	delete c.changes;
 	delete c.reviewNote;
@@ -109,32 +114,13 @@ function field(value: unknown, optional = false) {
 	return value.trim();
 }
 
-function openLesson(c: CourseRecord, lessonId: unknown) {
-	const lesson = c.current?.lessons.find(item => item.id === lessonId);
-	if (!lesson) throw new CourseError("Choose an approved lesson.", 409);
-	const previous = c.progress[lesson.id];
-	let chat = previous && stores.chatStore.getChat(previous.chatId);
-	if (chat && (chat.course?.courseId !== c.id || chat.course.lessonId !== lesson.id)) {
-		throw new CourseError("This lesson belongs to a different course.", 409);
-	}
-	if (!chat) {
-		const org = stores.sourceOrganizationStore.read();
-		const folder = org.folders.find(f => f.id === c.folderId);
-		if (!folder) {
-			c.folderId = "folder_" + randomUUID();
-			org.folders.push({ id: c.folderId, parentId: null, name: c.goal.slice(0, 100), createdAt: new Date().toISOString() });
-		}
-		chat = stores.chatStore.createChat(lesson.title, undefined, { courseId: c.id, lessonId: lesson.id });
-		const strong = stores.settingsStore.readSettings()?.models?.strong;
-		if (strong?.model) stores.chatStore.saveSettings(chat.id, {
-			model: { provider: strong.model.provider, id: strong.model.id }, thinkingLevel: strong.thinkingLevel,
-		});
-		org.placements[chat.id] = { folderId: c.folderId! };
-		stores.sourceOrganizationStore.write(org);
-		c.progress[lesson.id] = { chatId: chat.id, done: false, note: "" };
-	}
-	c.lastLesson = lesson.id;
-	return { chatId: chat.id, opening: chat.messages.length ? undefined : lesson.goal };
+function ensureCourseSession(c: CourseRecord) {
+	if (!c.current) throw new CourseError("Approve the papers before opening this course.", 409);
+	if (c.chatId) return activeChat(c);
+	verifyPapers(c.id, c.current.brief.papers);
+	convertCourse(c);
+	saveCourseWithPlan(c);
+	return activeChat(c);
 }
 
 interface CourseRun { controller: AbortController; firstRevision: number }
@@ -144,6 +130,7 @@ const busy = (c: Course) => c.status === "searching" || c.status === "planning";
 
 function load(id: string) {
 	const c = readCourse(id);
+	if (c.pendingPublication) saveCourseWithPlan(c);
 	if (busy(c) && !runs.has(id)) {
 		c.status = "stopped";
 		c.activity = "Research was interrupted. Retry to use saved work.";
@@ -161,7 +148,7 @@ export function createCourseService(deps = {
 		delete c.reviewNote;
 		c.task = task;
 		c.status = task === "plan" ? "planning" : "searching";
-		c.activity = task === "plan" ? "Preparing the roadmap…" : task === "checks" ? "Retrying incomplete checks…" : "Preparing research…";
+		c.activity = task === "plan" ? "Preparing the course plan…" : task === "checks" ? "Retrying incomplete checks…" : "Preparing research…";
 		delete c.error;
 		saveCourse(c);
 		runs.set(c.id, { controller, firstRevision: c.revision });
@@ -179,7 +166,7 @@ export function createCourseService(deps = {
 			if (signal.aborted || runs.get(id)?.controller !== controller) return;
 			const c = readCourse(id);
 			change(c);
-			saveCourse(c);
+			saveCourseWithPlan(c);
 		};
 		const usage = (u: Usage) => update(c => {
 			c.usage.tokens += u.totalTokens;
@@ -198,6 +185,8 @@ export function createCourseService(deps = {
 						p.checksum === old.checksum || p.id === old.id || (p.doi && p.doi.toLowerCase() === old.doi.toLowerCase())));
 					if (incoming.length) {
 						delete c.proposed;
+						delete c.planTopics;
+						delete c.preview;
 						delete c.changes;
 					}
 					c.draft = mergeBrief(base, { ...brief, papers: incoming }, c.excluded);
@@ -229,16 +218,25 @@ export function createCourseService(deps = {
 				}
 				update(c => { delete c.leadBatch; c.task = "plan"; c.status = "planning"; c.activity = "Comparing new evidence…"; });
 			}
-			const brief = readCourse(id).draft!;
-			const plan = await deps.plan({ goal, question, current, brief, engine, signal, usage });
+			const latest = readCourse(id);
+			const brief = latest.draft!;
+			const tree = current && ensureCourseSession(latest).tree;
+			const base = current && tree && { ...current, lessons: courseTopics(tree) };
+			const plan = await deps.plan({ goal, question, current: base, brief, engine, signal, usage });
 			signal.throwIfAborted();
 			update(c => {
-				if (!current) publish(c, plan.lessons);
-				else {
+				if (!base || !tree) {
+					const paper = brief.papers.find(p => p.id === plan.openingPaperId);
+					if (!paper || !plan.opening) throw new CourseError("The opening question has no supporting passage.", 409);
+					publish(c, plan.topics);
+					c.pendingPublication = { tree: courseTree(plan.topics), text: plan.opening + " " + citation(c, paper) };
+				} else {
 					c.status = "review";
 					c.activity = "Review proposed changes";
 					c.changes = plan.changes;
-					c.proposed = plan.lessons;
+					c.proposed = plan.topics;
+					c.preview = { version: base.version, tree };
+					c.planTopics = base.lessons;
 					delete c.task;
 				}
 			});
@@ -263,7 +261,12 @@ export function createCourseService(deps = {
 
 	function act(id: string, body: Record<string, unknown>): CourseResponse {
 		const c = load(id);
-		const { action, lessonId } = body;
+		const { action } = body;
+		if (action === "open" && body.lessonId === undefined && typeof body.revision === "number" &&
+			Number.isSafeInteger(body.revision) && body.revision >= 0 && body.revision <= c.revision) {
+			const chat = ensureCourseSession(c);
+			return { course: publicCourse(c), chatId: chat.id };
+		}
 		const run = runs.get(id);
 		const stoppingCurrentRun = action === "stop" && busy(c) && run && typeof body.revision === "number"
 			&& Number.isSafeInteger(body.revision) && body.revision >= run.firstRevision && body.revision <= c.revision;
@@ -275,14 +278,8 @@ export function createCourseService(deps = {
 				throw new CourseError("Choose a limit between 1 and 40 papers.");
 			c.limit = body.limit;
 		}
-		let opened;
-		if (action === "open") opened = openLesson(c, lessonId);
-		else if (action === "progress") {
-			const lesson = c.current?.lessons.find(l => l.id === lessonId);
-			const entry = lesson && c.progress[lesson.id];
-			if (!entry || typeof body.done !== "boolean") throw new CourseError("Open the lesson before saving progress.");
-			entry.note = field(body.note, true);
-			entry.done = body.done;
+		if (action === "note" && c.current) {
+			c.note = field(body.note, true);
 		} else if (action === "stop" && busy(c)) {
 			run?.controller.abort();
 			runs.delete(id);
@@ -356,15 +353,28 @@ export function createCourseService(deps = {
 			}
 		} else if (action === "approve" && c.status === "review" && c.draft?.papers.length) {
 			verifyPapers(id, c.draft.papers);
-			if (c.current && c.proposed) publish(c, c.proposed);
-			else if (!c.current) {
+			if (c.current && c.proposed) {
+				const chat = ensureCourseSession(c);
+				if (isTurnRunning(chat.id) || compactionInFlight(chat.id)) throw new CourseError("Wait for the tutor to finish, then approve.", 409);
+				if (c.preview?.version !== c.current.version || JSON.stringify(c.preview.tree) !== JSON.stringify(chat.tree)) {
+					start(c, "plan");
+					return { course: publicCourse(readCourse(id)) };
+				}
+				const tree = courseTree(c.proposed, chat.tree.version + 1);
+				const additions = c.draft.papers;
+				const changes = c.changes;
+				if (!changes) throw new CourseError("The comparison is incomplete.", 409);
+				publish(c, c.proposed);
+				c.current.comparison = { text: changes, paperIds: additions.map(p => p.id) };
+				c.pendingPublication = { tree, text: changes + " " + additions.map(p => citation(c, p)).join(" ") };
+			} else if (!c.current) {
 				start(c, "plan");
 				return { course: publicCourse(readCourse(id)) };
 			} else throw new CourseError("The comparison is incomplete.", 409);
 		} else if (action === "decline" && c.current && !busy(c)) finishReview(c);
 		else throw new CourseError("This action isn't available. Refresh the course.", 409);
-		saveCourse(c);
-		return { course: publicCourse(c), ...opened };
+		saveCourseWithPlan(c);
+		return { course: publicCourse(c) };
 	}
 	return { create, act };
 }

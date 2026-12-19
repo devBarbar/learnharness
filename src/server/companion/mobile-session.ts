@@ -1,10 +1,11 @@
+import { isCourseHistory } from "../../core/contracts/research-course.ts";
 import type { ChatRecord, PlanBlockData } from "../../core/contracts/chat.ts";
 import { derivedNodeStatus, derivePlanStatuses, latestTree } from "../../core/contracts/plan.ts";
 import { canParseTex, readContentSpans } from "../../core/content-reader.ts";
 import { isCourseNotice, repeatedCourseReply, retryDrops, type ChatInput } from "../../core/input-events.ts";
 import { activeProblemOf, activeProblemOccurrenceOf, pendingPluginQuestionOf, pendingQuestionOf } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "../../core/pending.ts";
-import { buildAnswer, questionDataFromCall, toClientQuestion, type QuestionAnswerData, type QuizToolInput } from "../../core/question-core.ts";
+import { buildAnswer, unansweredQuestionText, questionDataFromCall, toClientQuestion, type QuestionAnswerData, type QuizToolInput } from "../../core/question-core.ts";
 import { projectView } from "../../core/view.ts";
 import { practiceStarter, reasoningAttempt, reasoningTarget } from "../../core/spaced-reasoning.ts";
 
@@ -44,6 +45,7 @@ export function mobileMath(text: string) {
 
 /** Emit only student-facing material. Raw tool inputs include unrevealed answers. */
 export function mobileSession(chat: ChatRecord) {
+	const readOnly = isCourseHistory(chat.course);
 	const items: { role: string; text: string; image?: string }[] = [];
 	function add(role: string, text: unknown) {
 		if (typeof text === "string" && text.trim()) items.push({ role, text: mobileMath(text) });
@@ -63,7 +65,8 @@ export function mobileSession(chat: ChatRecord) {
 					items.push({ role: "figure", text: mobileMath(shown?.caption ?? ""), image: "data:" + snapshot.mimeType + ";base64," + snapshot.data });
 				}
 			}
-			if (part.type === "data-plan-block") add("plan", (part.data as PlanBlockData).nodes.map(n => "• " + n.title).join("\n"));
+			if (part.type === "data-plan-block" && (!chat.course || !items.some(i => i.role === "plan")))
+				add("plan", (part.data as PlanBlockData).nodes.map(n => "• " + n.title).join("\n"));
 			if (part.type === "data-practice-thinking") add("user", (part.data as { text?: string }).text);
 			if (part.type === "data-practice-next") add("user", "Next problem");
 			if (part.type === "tool-problem" && part.toolCallId !== problem?.toolCallId) {
@@ -97,12 +100,14 @@ export function mobileSession(chat: ChatRecord) {
 		}
 	}
 	const starter = practiceStarter(chat.messages);
+	if (readOnly && current) add("question", unansweredQuestionText(toClientQuestion(current.question)));
 	const review = reasoningAttempt(chat.id, chat.messages);
 	return {
 		title: chat.title, revision: revision(chat), items, starter, plan: livePlan(messages),
 		reasoning: review ? review.result?.outcome ?? "active" : reasoningTarget(chat.messages) ? "blocked" : undefined,
 		desktopOnly: Boolean(pendingPluginQuestionOf(chat.messages) || problem?.pluginProblem),
-		question: current && toClientQuestion(current.question),
+		readOnly: readOnly || undefined,
+		question: !readOnly && current ? toClientQuestion(current.question) : undefined,
 		problem: problem && !problem.pluginProblem ? { id: problem.toolCallId, statement: (problem.input as { statement: string }).statement } : undefined,
 	};
 }
@@ -111,6 +116,7 @@ export type MobileRequest = Record<string, unknown>;
 
 /** Rebuild the answer from the exact saved call. Never accept a client grade or a tool request. */
 export function mobileInput(chat: ChatRecord, body: MobileRequest): ChatInput | undefined {
+	if (isCourseHistory(chat.course)) return;
 	if (body.revision !== revision(chat) || pendingPluginQuestionOf(chat.messages)) return;
 	const text = typeof body.text === "string" ? body.text.trim() : "";
 	if (text.length > 32_000) return;
@@ -140,7 +146,7 @@ export function mobileInput(chat: ChatRecord, body: MobileRequest): ChatInput | 
 		return { type: "thinking", problemCallId: problem.toolCallId, text, occurrence };
 	}
 	if (body.action === "resume-lesson" && chat.course && !text) {
-		const last = chat.messages.at(-1);
+		const last = chat.messages.findLast(m => m.role !== "custom" || m.customType !== "plan-block");
 		if (last?.role !== "assistant" || last.content[0]?.type !== "text" || !isCourseNotice(last.content[0].text)) return;
 		try { retryDrops(chat.messages, true); } catch { return; }
 		return { type: "retry" };

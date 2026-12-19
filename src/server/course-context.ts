@@ -1,26 +1,36 @@
-import type { Course, CourseBinding, Edition, LessonContext, Paper } from "../core/contracts/research-course.ts";
-import { userFacingTextOf } from "../core/native-messages.ts";
+import { isCourseHistory } from "../core/contracts/research-course.ts";
+import type { Course, CourseBinding, CourseContext, Paper } from "../core/contracts/research-course.ts";
+import { derivePlanStatusesLh } from "../core/contracts/plan.ts";
+import { pendingQuestionOf, userFacingTextOf } from "../core/native-messages.ts";
+import type { QuestionAnswerData } from "../core/question-core.ts";
 import { courseDirectory, CourseError, readCourse } from "../store/research-courses.ts";
 import { readOriginal, readPassages } from "../store/course-papers.ts";
 import { stores } from "./stores.ts";
+import { courseTopics } from "./course-roadmap.ts";
 
-function lessonHistory(edition: Edition, binding: CourseBinding, progress: Course["progress"]) {
-	const history = [];
-	let remaining = 6000;
-	for (const lesson of [...edition.lessons].reverse()) {
-		const entry = progress[lesson.id];
-		if (!entry || lesson.id === binding.lessonId) continue;
+export function courseHistory(course: Course) {
+	const entries = [];
+	for (const lesson of course.current?.lessons ?? []) {
+		const entry = course.progress[lesson.id];
+		if (!entry) continue;
 		const chat = stores.chatStore.getChat(entry.chatId);
-		if (chat?.course?.courseId !== binding.courseId || chat.course.lessonId !== lesson.id) continue;
-		const answers = chat.messages.filter(m => m.role === "user" ||
-			(m.role === "toolResult" && ["probe", "recall", "quiz", "explain", "ask_user_question"].includes(m.toolName)))
-			.slice(-3).map(m => userFacingTextOf(m.content).join(" ").slice(0, 450));
-		const entryText = JSON.stringify({ title: lesson.title, completed: entry.done, learnerNote: entry.note, answers });
-		if (entryText.length > remaining) break;
-		history.unshift(entryText);
-		remaining -= entryText.length;
+		if (chat?.course?.courseId !== course.id || chat.course.lessonId !== lesson.id || !chat.messages.length) continue;
+		const answers = chat.messages.flatMap(m => {
+			if (m.role === "user") {
+				const text = userFacingTextOf(m.content).join(" ");
+				return [lesson.title, lesson.goal, "Start this research lesson: " + lesson.title].includes(text) ? [] : [text];
+			}
+			if (m.role !== "toolResult" || m.isError) return [];
+			const answer = m.details as Partial<QuestionAnswerData> | undefined;
+			if (!answer?.questionText || answer.dismissed) return [];
+			return [[...(answer.answers ?? []).map(a => a.label), answer.text, answer.other, answer.thinking].filter(Boolean).join(" ")];
+		}).filter(Boolean).slice(-2).map(text => text.slice(0, 300));
+		const pending = pendingQuestionOf(chat.messages);
+		const question = (pending?.input as { question?: string } | undefined)?.question;
+		entries.push({ id: lesson.id, title: lesson.title, completed: entry.done, learnerNote: entry.note.slice(0, 300),
+			answers, unanswered: question?.slice(0, 500), updated: chat.updatedAt });
 	}
-	return "[" + history.join(",") + "]";
+	return entries.sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
 export function checkedPages(directory: string, paper: Paper) {
@@ -37,21 +47,26 @@ export function checkedPages(directory: string, paper: Paper) {
 	}
 }
 
-export function lessonContext(binding: CourseBinding, chatId: string): LessonContext {
-	const { courseId, lessonId } = binding;
+export function courseContext(binding: CourseBinding, chatId: string): CourseContext {
+	const { courseId } = binding;
 	const record = readCourse(courseId);
-	if (record.progress[lessonId]?.chatId !== chatId) throw new CourseError("This lesson session has changed.", 409);
-	const edition = record.current;
-	const lesson = edition?.lessons.find(item => item.id === lessonId);
-	if (!edition || !lesson) throw new CourseError("This lesson has no approved evidence.", 409);
-	const directory = courseDirectory(courseId);
-	const primary = new Set(lesson.paperIds);
-	const papers = [...edition.brief.papers].sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)));
-	if (!primary.size || lesson.paperIds.some(id => !papers.some(p => p.id === id))) {
-		throw new CourseError("A lesson reference is missing.", 409);
+	const chat = stores.chatStore.getChat(chatId);
+	if (isCourseHistory(binding) || record.chatId !== chatId || chat?.course?.courseId !== courseId || isCourseHistory(chat.course) ||
+		!chat.tree || record.pendingPublication || !record.current) throw new CourseError("Reopen the active course.", 409);
+	const { version, brief: { papers } } = record.current;
+	const topics = courseTopics(chat.tree);
+	if (!topics.length || topics.some(t => !t.paperIds.length || t.paperIds.some(id => !papers.some(p => p.id === id)))) {
+		throw new CourseError("A topic reference is missing.", 409);
 	}
+	const directory = courseDirectory(courseId);
 	const passages = Object.fromEntries(papers.map(p => [p.id, checkedPages(directory, p)]));
-	return { courseId, lesson, version: edition.version, papers, passages, handoff: lessonHistory(edition, binding, record.progress) };
+	const activeId = derivePlanStatusesLh(chat.tree, chat.messages).current ?? undefined;
+	const history = courseHistory(record);
+	const priorWork = history.slice(0, 6);
+	const pending = history.find(entry => entry.unanswered);
+	if (pending && !priorWork.includes(pending)) priorWork[priorWork.length - 1] = pending;
+	const handoff = JSON.stringify({ courseNote: record.note, priorWork });
+	return { courseId, version, comparison: record.current.comparison, goal: record.goal, topics, activeId, papers, passages, handoff };
 }
 
 export function coursePaper(courseId: string, paperId: string, params: URLSearchParams) {

@@ -518,13 +518,14 @@ export function createCourseAgent(kind: "teacher" | "prober", ctx: ProbeDoneCont
 	if (!engine?.streamFn || [engine.model.provider, turn.reader.model.provider].includes(ANTIGRAVITY_PROVIDER))
 		throw new Error("Paper lessons require a verifiable provider stream.");
 	const free = quizMechanics(opts.toolToggles) === "free";
+	const context = { ...ctx, coursePlan: { paperIds: (): string[] => course.citedPaperIds() } };
 	const check = kind === "teacher"
-		? free ? teachExplainToolFor(ctx) : teachQuizToolFor(ctx)
+		? free ? teachExplainToolFor(context) : teachQuizToolFor(context)
 		: free ? probeExplainTool : probeQuizTool;
 	const tools = healToolRecord({
 		[check.name]: check,
 		ask_user_question: askUserQuestionTool,
-		...(kind === "teacher" ? planTools(ctx) : probeDoneTool(ctx)),
+		...(kind === "teacher" ? planTools(context) : probeDoneTool(ctx)),
 	});
 	const course = courseTeaching(kind, turn, opts.messages ?? [], new Set(Object.keys(tools)), engine.streamFn, opts.onUsage);
 	return baseAgentOptions(kind, { ...opts, tools, contextUpdates: undefined }, Object.values(tools), undefined, undefined, course);

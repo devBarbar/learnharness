@@ -255,14 +255,20 @@ struct Home: View {
             .navigationDestination(for: String.self) { id in
                 if id == "research" { CourseLibrary(client: client) { path.append("course:" + $0) } }
                 else if id.hasPrefix("course:") {
-                    ResearchDetail(client: client, courseId: String(id.dropFirst(7))) { path.append($0) }
+                    ResearchDetail(client: client, courseId: String(id.dropFirst(7))) { chat in
+                        guard path.last == id else { return }
+                        path[path.count - 1] = chat
+                    }
                 }
                 else if id == "review" { Flashcards(client: client) }
                 else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5))) }
                 else {
                     Conversation(client: client, id: id, practice: lessons?.first { $0.id == id }?.kind == "practice",
                                  canMove: folders != nil, editVersion: editVersion, edit: { editing = $0 }, reload: load,
-                                 openLesson: { if $0 != id { path.append($0) } }).id(id)
+                                 openLesson: { next in
+                                     if let index = path.lastIndex(of: next) { path.removeSubrange((index + 1)...) }
+                                     else { path.append(next) }
+                                 }).id(id)
                 }
             }
         }

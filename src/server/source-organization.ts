@@ -1,3 +1,4 @@
+import { isCourseHistory } from "../core/contracts/research-course.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { stores } from "./stores.ts";
 import type { ChatStore, GraphStore, SourceOrganizationStore } from "../core/ports.ts";
@@ -35,8 +36,10 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		if (action.action === "rename-source") {
 			const entry = directory.sources.find((s) => s.id === action.id);
 			if (!entry || entry.kind === "missing") throw new SourceOrganizationInputError("Source no longer exists.");
-			if (entry.kind === "chat") deps.chatStore.renameChat(entry.id, action.name);
-			else {
+			if (entry.kind === "chat") {
+				if (isCourseHistory(deps.chatStore.getChat(entry.id)?.course)) throw new SourceOrganizationInputError("Course history is read-only.");
+				deps.chatStore.renameChat(entry.id, action.name);
+			} else {
 				const state = directory.organization;
 				state.placements = { ...state.placements, [entry.id]: { folderId: null, ...placementOf(state, entry.id), name: action.name } };
 				deps.sourceOrganizationStore.write(state);

@@ -41,6 +41,7 @@ import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
+import type { PlanTree } from "./contracts/plan.ts";
 
 /** One projected transcript part consumed by host renderers and phase/input
  * scanners. type selects the part vocabulary; common fields are optional
@@ -407,6 +408,16 @@ function applyResultTo(part: LhViewPart | undefined, result: ToolResultMessage):
 	// rendered nothing) is dropped from the view — the record keeps it.
 }
 
+function projectCourseUpdate(marker: LhMarkerMessage): LhViewMessage | undefined {
+	const update = marker.details as { courseUpdate?: PlanTree; planCallId: string; text?: string };
+	if (!update.courseUpdate) return;
+	return { id: marker.id, role: "assistant", parts: [
+		{ type: "tool-plan_init", state: "output-available", toolCallId: update.planCallId,
+			output: { ok: true, tree: update.courseUpdate } },
+		textPart(update.text ?? ""),
+	] };
+}
+
 /** A marker's projected message (handoff/steers) or splice (plan block). */
 function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 	switch (marker.customType) {
@@ -520,6 +531,11 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "plan-block": {
+			const update = projectCourseUpdate(marker);
+			if (update) {
+				out.push(update);
+				return;
+			}
 			// No message of its own: splice into the preceding assistant
 			// group, IN FLOW after the last successful plan_init call.
 			const group = out[out.length - 1];

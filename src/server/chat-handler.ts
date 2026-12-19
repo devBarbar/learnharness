@@ -1,5 +1,6 @@
+import { isCourseHistory } from "../core/contracts/research-course.ts";
 import type { Usage } from "@earendil-works/pi-ai";
-import { lessonContext } from "./course-context.ts";
+import { courseContext } from "./course-context.ts";
 import type { CourseTurn } from "../agent/course-evidence.ts";
 import {
 	createCourseAgent,
@@ -321,6 +322,7 @@ export async function handleChatInput(
 	}
 	let record = initialRecord;
 	const binding = record.course;
+	if (isCourseHistory(binding)) return Response.json({ error: "Course history is read-only. Open the active course." }, { status: 409 });
 	if (binding) {
 		const permitted = input.type === "text" ? !input.images?.length
 			: input.type === "answer" ? !Object.values(input.answer.images ?? {}).some(images => images?.length)
@@ -601,9 +603,9 @@ export async function handleChatInput(
 	if (!submissionIsCurrent() || JSON.stringify(record.course) !== JSON.stringify(binding)) return staleSubmission();
 	let course: CourseTurn | undefined;
 	if (binding) {
-		const current = () => lessonContext(binding, chatId);
+		const current = () => courseContext(binding, chatId);
 		try {
-			course = { lesson: current(), current, reader: compactionEngine };
+			course = { context: current(), current, reader: compactionEngine };
 		} catch {
 			return Response.json({ error: "The approved papers for this lesson are unavailable or have changed. Reopen the course to check the collection." }, { status: 409 });
 		}

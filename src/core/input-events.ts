@@ -450,8 +450,12 @@ export function retryDrops(messages: readonly LhMessage[], course = false): Set<
 			if (notice.role !== "assistant" || notice.stopReason !== "stop" || notice.content.length !== 1 ||
 				notice.content[0]?.type !== "text" || !isCourseNotice(notice.content[0].text)) break;
 			ids.add(notice.id);
-			const input = messages[i - 1]!;
-			if (input.role === "user" || input.role === "toolResult") return ids;
+			while (i > 0) {
+				const input = messages[i - 1]!;
+				if (input.role === "user" || input.role === "toolResult") return ids;
+				if (input.role !== "custom" || input.customType !== "plan-block") break;
+				i--;
+			}
 		}
 	}
 	if (ids.size === 0) {

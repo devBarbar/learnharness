@@ -752,6 +752,12 @@ export function toClientQuestion(qd: QuestionData): ClientQuestion {
 	};
 }
 
+export function unansweredQuestionText(question: ClientQuestion) {
+	return [question.context, question.question,
+		...question.options.map(option => "• " + [option.label, option.description].filter(Boolean).join(" · "))]
+		.filter(Boolean).join("\n\n");
+}
+
 function formatOptionRef(options: QuizOption[], index: number): string {
 	const opt = options.find((o, i) => i + 1 === index);
 	return `${index}. ${opt ? opt.label : "(unknown)"}`;

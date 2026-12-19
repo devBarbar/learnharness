@@ -218,7 +218,7 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
-	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
+	ctx: PlanToolContext,
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
@@ -350,9 +350,9 @@ export function createProberTools(
 
 /** The nodeId-against-live-tree check the teacher's quiz chains after the
  *  shared authoring contract (the old superRefine, verbatim). */
-function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeId: string): string | null {
+function nodeIdProblem(ctx: PlanToolContext, nodeId: string): string | null {
 	const record = ctx.chatStore.getChat(ctx.chatId);
-	const known = record?.tree?.nodes.map((n) => n.id) ?? [];
+	const known = (ctx.coursePlan?.tree ?? record?.tree)?.nodes.map((n) => n.id) ?? [];
 	if (!known.includes(nodeId)) {
 		return (
 			`nodeId "${nodeId}" matches no node in this session's plan map. ` +
@@ -371,7 +371,7 @@ function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeI
  *  nodeId is REQUIRED (owner ruling 2026-09-26): the untagged ad-hoc quiz is
  *  gone — off-map checks route through ask_user_question, and the teach
  *  seam (first tagged quiz) is structurally guaranteed. */
-export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof quizInputObject> {
+export function teachQuizToolFor(ctx: PlanToolContext): AgentTool<typeof quizInputObject> {
 	return {
 		name: "quiz",
 		label: "quiz",

@@ -33,9 +33,11 @@ The + beside the draft opens dictation, handwriting and text import. On-device d
 
 ## Research courses
 
-Open **Research courses** from Today or the iPad sidebar. The paired desktop runs the [research and teaching workflow](getting-started.md#learn-from-scientific-papers). You can leave the phone or tablet while it searches. Return to the course to review the findings. Tap a finding to inspect its evidence or exclude the paper. Other possible sources are unverified and stay out of lessons. For a partial result, use **Retry incomplete checks** to keep your findings and retry interrupted papers. If nothing was verified, use **Search again** to adjust the limit and retry. Approve the roadmap when you are ready.
+Open **Research courses** from Today or the iPad sidebar. The paired desktop runs the [research and teaching workflow](getting-started.md#learn-from-scientific-papers). You can leave the phone or tablet while it searches. Return to the course to review the findings. Tap a finding to inspect its evidence or exclude the paper. The tutor uses only verified, approved papers. For a partial result, use **Retry incomplete checks** to keep your findings and retry interrupted papers. If nothing was verified, use **Search again** to adjust the limit and retry. Choose **Approve and start course** to open one continuous Teach chat.
 
-Tap a lesson to start or resume it. Use the book button to save a note, mark the lesson complete, or request more research. Review proposed changes before adding the papers. **Cited passages** opens the saved page or section on your device. The desktop also offers the original PDF. If another device has changed a review, refresh and check the new version before approving.
+Tap the diagram in the opening message or **Plan** in the toolbar to expand the live map. Tell the tutor which topic to explore. Use the book button to edit your course note, review papers, or request more research. Review proposed changes before adding papers. **Cited passages** opens the saved page or section on your device. The desktop also offers the original PDF.
+
+Open the course on any paired device to continue. Older courses start with a recap if you have previous messages. Open **Course history** to read earlier lesson chats and notes.
 
 ## Answer by hand
 

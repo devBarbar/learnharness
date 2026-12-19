@@ -1,17 +1,17 @@
 "use client";
 
+import { isCourseHistory } from "@/src/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeftIcon, BookOpenIcon, LibraryBigIcon, XIcon } from "lucide-react";
 import type { Course, CourseAction, CourseBinding, CourseResponse } from "@/src/core";
 import { HostDialog } from "./host-dialog";
-import { stashOpeningPrompt } from "./opening-prompt";
-import { ConfirmSearch, Evidence, ReviewBrief, Roadmap, type CourseSubmit } from "./research-brief";
+import { ConfirmSearch, Evidence, ReviewBrief, type CourseSubmit } from "./research-brief";
 import { Button } from "./ui/button";
 
 const statusTitle = {
 	searching: "Searching papers",
-	planning: "Building roadmap",
+	planning: "Building the plan",
 	review: "Ready for review",
 	ready: "Ready to study",
 	stopped: "Stopped",
@@ -114,7 +114,7 @@ function Library({ topic, close, onSetup }: { topic: string; close: () => void; 
 					className="mt-2 block w-full resize-y rounded-md border bg-background p-3 text-sm font-normal"
 					placeholder="How long do the benefits of retrieval practice last?" rows={3} />
 			</label>
-			<p>Search Europe PMC (including PubMed), OpenAlex, PLOS and Crossref. Only verified papers can become lessons.</p>
+			<p>Search Europe PMC (including PubMed), OpenAlex, PLOS and Crossref. Your plan uses only verified papers.</p>
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<label className="flex items-center gap-2">Full texts to check (up to 40)
 					<input type="number" min={1} max={40} step={1} required value={limit} onChange={event => { setConfirming(false); setLimit(event.target.value); }}
@@ -131,7 +131,7 @@ function Library({ topic, close, onSetup }: { topic: string; close: () => void; 
 		<section className="mt-6 border-t pt-4">
 			<h3 className="mb-2 font-medium">Saved courses</h3>
 			{!courses && !error && <p role="status">Loading…</p>}
-			{courses?.length === 0 && <p className="text-muted-foreground">Your briefs and lessons will appear here.</p>}
+			{courses?.length === 0 && <p className="text-muted-foreground">Your courses will appear here.</p>}
 			{courses?.map(course => <button key={course.id} disabled={pending} onClick={() => { setConfirming(false); setSelected(course); }}
 				className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-3 text-left hover:bg-accent">
 				<span className="line-clamp-2">{course.goal}</span>
@@ -156,9 +156,10 @@ interface PanelProps {
 	lesson?: CourseBinding;
 	question?: string | null;
 	show?: () => void;
+	onUpdated?: () => void;
 }
 
-export function CoursePanel({ id, initial, back, close, lesson, question, show }: PanelProps) {
+export function CoursePanel({ id, initial, back, close, lesson, question, show, onUpdated }: PanelProps) {
 	const router = useRouter();
 	const [course, setCourse] = useState(initial);
 	const [notice, setNotice] = useState("");
@@ -178,6 +179,13 @@ export function CoursePanel({ id, initial, back, close, lesson, question, show }
 			try {
 				const result = await request<CourseResponse>("/" + id);
 				if (cancelled || lock.current) return;
+				if (!lesson && result.course.current) {
+					const opened = await request<CourseResponse>("/" + id, { action: "open", revision: result.course.revision });
+					if (cancelled) return;
+					if (!opened.chatId) throw new Error("Couldn’t open the course.");
+					router.push("/chat/" + encodeURIComponent(opened.chatId));
+					return;
+				}
 				setCourse(result.course);
 				if (result.course.status === "searching" || result.course.status === "planning") timer = setTimeout(load, 1500);
 			} catch (e) {
@@ -186,7 +194,7 @@ export function CoursePanel({ id, initial, back, close, lesson, question, show }
 		}
 		void load();
 		return () => { cancelled = true; clearTimeout(timer); };
-	}, [id, pending, refresh, visible]);
+	}, [id, pending, refresh, visible, lesson, router]);
 
 	async function submit(action: CourseAction) {
 		if (!course || lock.current) return;
@@ -197,14 +205,13 @@ export function CoursePanel({ id, initial, back, close, lesson, question, show }
 		try {
 			const result = await request<CourseResponse>("/" + id, { ...action, revision: course.revision });
 			setCourse(result.course);
-			if (action.action === "progress") setNotice("Progress saved.");
+			if (action.action === "note") setNotice("Note saved.");
 			if (action.action === "decline") setNotice("Kept your current course and progress.");
-			if (action.action === "approve" && course.current) setNotice(lesson ? "Papers and roadmap updated. You can ask the question again in this lesson." : "Papers and roadmap updated.");
-			if (action.action === "open") {
-				if (!result.chatId || !/^[\w-]+$/.test(result.chatId)) throw new Error("Couldn’t open the lesson.");
-				if (result.opening && !stashOpeningPrompt(result.chatId, result.opening)) throw new Error("Couldn’t save the opening prompt. Reopen this lesson to retry.");
-				router.push("/chat/" + result.chatId);
+			if (action.action === "approve" && course.current && result.course.status === "ready") {
+				setNotice("Papers and plan updated.");
+				onUpdated?.();
 			}
+			if (action.action === "open" && result.chatId) router.push("/chat/" + encodeURIComponent(result.chatId));
 		} catch (e) {
 			setError(message(e));
 		} finally {
@@ -214,16 +221,17 @@ export function CoursePanel({ id, initial, back, close, lesson, question, show }
 	}
 
 	return <>
-		{lesson && <button type="button" onClick={show} aria-haspopup="dialog" title="Roadmap, papers and progress"
+		{lesson && <button type="button" onClick={show} aria-haspopup="dialog" title="Papers, course note and history"
 			className="lh-no-drag flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide hover:bg-accent">
 			<BookOpenIcon aria-hidden className="size-3.5 text-primary" />
 			{error || course?.status === "failed" || course?.status === "stopped" ? "Check course" : busy ? "Researching…" : course?.status === "review" ? (course.draft?.papers.length ? "Review papers" : "Check search") : "Course"}
 		</button>}
-		{visible && <CourseDialog title={lesson ? "Lesson and course" : "Research course"} close={close} back={back}>
+		{visible && <CourseDialog title="Research course" close={close} back={back}>
 			{notice && <p role="status" className="mb-3 rounded-md bg-muted px-3 py-2">{notice}</p>}
 			{error && <div className="sticky top-0 bg-card"><Failure error={error} reload={() => { setError(""); setRefresh(v => v + 1); }} /></div>}
 			{!course && !error && <p role="status">Loading course…</p>}
-			{course && <fieldset disabled={pending || !!error} className={course.status === "review" && course.draft?.papers.length && !course.current ? "min-w-0 space-y-5" : "min-w-0 space-y-5 pb-5"}>
+			{course && !lesson && course.current && !error && <p role="status">Opening course…</p>}
+			{course && (lesson || !course.current) && <fieldset disabled={pending || !!error} className={course.status === "review" && course.draft?.papers.length && !course.current ? "min-w-0 space-y-5" : "min-w-0 space-y-5 pb-5"}>
 				<details className="text-sm">
 					<summary className="cursor-pointer truncate font-medium">{course.question || course.goal}</summary>
 					<p className="mt-2">{course.goal}</p>
@@ -266,10 +274,13 @@ export function ApprovedCourse({ course, submit, lesson, question }: {
 	const [followUp, setFollowUp] = useState(question);
 	const [limit, setLimit] = useState(String(course.limit));
 	const [confirming, setConfirming] = useState(false);
-	const progress = lesson && course.progress[lesson.lessonId];
-	const complete = edition.lessons.filter(l => course.progress[l.id]?.done).length;
+	const history = edition.lessons.flatMap(topic => {
+		const entry = course.progress[topic.id];
+		return entry ? [{ topic, entry }] : [];
+	});
 	return <>
-		{course.status !== "ready" && <p className="rounded-md border p-3">Lessons still use the approved papers from version {edition.version}. Your progress is saved separately.</p>}
+		{isCourseHistory(lesson) && <Button onClick={() => submit({ action: "open" })}>Continue course</Button>}
+		{course.status !== "ready" && <p className="rounded-md border p-3">The tutor still uses the approved papers from version {edition.version}.</p>}
 		{course.status === "ready" && <details open={!!lesson} className="rounded-lg border p-3">
 			<summary className="cursor-pointer font-medium">Research this question</summary>
 			<form className="mt-2 space-y-2" onSubmit={event => {
@@ -283,36 +294,36 @@ export function ApprovedCourse({ course, submit, lesson, question }: {
 			</label>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<p className="max-w-sm text-xs text-muted-foreground">Check up to <input type="number" required min={1} max={40} className="w-16 rounded border bg-background p-1" value={limit}
-					onChange={event => { setConfirming(false); setLimit(event.target.value); }} /> papers. Review additions before they affect lessons. Model charges may apply.</p>
+					onChange={event => { setConfirming(false); setLimit(event.target.value); }} /> papers. Review additions before they change your plan. Model charges may apply.</p>
 				{confirming ? <ConfirmSearch limit={Number(limit)} cancel={() => setConfirming(false)}
 					confirm={() => { setConfirming(false); submit({ action: "expand", question: followUp.trim(), ...(Number(limit) !== course.limit && { limit: Number(limit) }) }); }} /> :
 					<Button type="submit" disabled={!followUp.trim()} variant="outline" size="sm">Search for papers</Button>}
 			</div>
 		</form></details>}
-		{lesson && <form key={JSON.stringify([progress?.note, progress?.done])} className="space-y-2" onSubmit={event => {
+		<form key={course.note} className="space-y-2" onSubmit={event => {
 			event.preventDefault();
 			const data = new FormData(event.currentTarget);
-			submit({ action: "progress", lessonId: lesson.lessonId, note: String(data.get("note") ?? "").trim(), done: data.has("done") });
+			submit({ action: "note", note: String(data.get("note") ?? "").trim() });
 		}}>
-			<label className="block font-medium">Your progress in this lesson
-				<textarea name="note" maxLength={2000} defaultValue={progress?.note} rows={2}
-					placeholder="What can you explain? What is still unclear?"
+			<label className="block font-medium">Course note
+				<textarea name="note" maxLength={2000} defaultValue={course.note} rows={2}
+					placeholder="What do you want to remember?"
 					className="mt-2 block w-full resize-y rounded-md border bg-background p-2 font-normal" />
 			</label>
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<label className="flex items-center gap-2"><input name="done" type="checkbox" defaultChecked={progress?.done} /> Lesson complete</label>
-				<Button type="submit" size="sm">Save progress</Button>
-			</div>
-		</form>}
-		<section className="border-t pt-4">
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h3 className="text-lg font-semibold">Roadmap</h3>
-				<span className="text-xs text-muted-foreground">Version {edition.version} · {complete} of {edition.lessons.length} complete</span>
-			</div>
-			<Roadmap course={course} lessons={edition.lessons} submit={submit} activeId={lesson?.lessonId} />
-		</section>
+			<Button type="submit" size="sm">Save note</Button>
+		</form>
+		{history.length > 0 && <details className="rounded-lg border p-3">
+			<summary className="cursor-pointer font-medium">Course history · Read only</summary>
+			{history.map(({ topic, entry }) => {
+				return <div key={topic.id} className="mt-3 border-t pt-3">
+					<a className="font-medium text-primary underline" href={"/chat/" + encodeURIComponent(entry.chatId)}>{topic.title}</a>
+					{entry.done && <span className="text-xs text-muted-foreground"> · Completed</span>}
+					{entry.note && <p className="whitespace-pre-line text-sm">{entry.note}</p>}
+				</div>;
+			})}
+		</details>}
 		<details className="rounded-lg border p-3">
-			<summary className="cursor-pointer font-medium">Approved papers and gaps ({edition.brief.papers.length})</summary>
+			<summary className="cursor-pointer font-medium">Approved papers and gaps ({edition.brief.papers.length}) · Version {edition.version}</summary>
 			<div className="mt-3"><Evidence brief={edition.brief} course={course} check={confirming ? undefined : submit} /></div>
 		</details>
 	</>;

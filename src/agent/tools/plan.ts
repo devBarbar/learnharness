@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import type { PlanToolResult, PlanTree } from "../../core/contracts.ts";
+import { derivePlanStatusesLh, type PlanTree } from "../../core/contracts.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { createTree, PlanTreeError } from "../../core/plan-tree.ts";
 import { parseMermaidPlan } from "./mermaid-plan.ts";
@@ -14,8 +14,16 @@ import { parseMermaidPlan } from "./mermaid-plan.ts";
 const PLAN_NODE_IDS_REMINDER =
 	"These are the plan's node ids — the only valid nodeId values for every quiz and explain call from here on. Reference them exactly.";
 
+export function planResult(tree: PlanTree) {
+	return {
+		text: JSON.stringify({ ok: true, nodeIds: tree.nodes.map(n => n.id), reminder: PLAN_NODE_IDS_REMINDER }),
+		details: { ok: true, tree },
+	};
+}
+
 /** What the plan tools close over (the plan-tree half of the tool context). */
 export interface PlanToolContext {
+	coursePlan?: { tree?: PlanTree; paperIds: () => string[] };
 	chatId: string;
 	/** The storage port plan tools persist through. */
 	chatStore: ChatStore;
@@ -64,8 +72,9 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 		plan_init: {
 			name: "plan_init",
 			label: "plan_init",
-			description:
-				"Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
+			description: ctx.coursePlan
+				? "Adapt the existing research course only if needed. Send the entire map as mermaid. Preserve permanent topic IDs, visited topics and unrelated branches. Never ask for a second approval."
+				: "Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
 				"Call once right after the probe concludes, to present the map; re-call whenever the map is wrong (the new block replaces the old tree). " +
 				"A mermaid graph block (any direction): one node per line (`slug[Short Title]` — slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), " +
 				"`-->` edges meaning 'from must be understood before to' (chains fine). 5–15 nodes: a map, not a syllabus — one reasoning step per node, compress. " +
@@ -87,19 +96,25 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 					// createTree validates the structure (duplicate ids, missing
 					// edge endpoints, self-loops, cycles → PlanTreeError).
 					const next = createTree(parsed.plan.nodes, parsed.plan.edges);
-					chatStore.saveTree(chatId, next);
-					// Context diet: content = the validated nodeIds + the reminder (the
-				// ids just became binding for every quiz/explain call); details =
-					// the full tree for the record/UI — the plan popup's latestTree
-					// seam, agent-invisible (the serializer sends content only).
-					return {
-						text: JSON.stringify({
-							ok: true,
-							nodeIds: next.nodes.map((n) => n.id),
-							reminder: PLAN_NODE_IDS_REMINDER,
-						}),
-						details: { ok: true, tree: next },
-					};
+					if (ctx.coursePlan) {
+						const prior = ctx.coursePlan.tree ?? record.tree;
+						const papers = ctx.coursePlan.paperIds();
+						if (!papers.length) return { ok: false, error: "Cite the passages supporting the change." };
+						if (prior) {
+							const { current, visited } = derivePlanStatusesLh(prior, record.messages);
+							if ([...visited, current].some(id => id && !next.nodes.some(n => n.id === id))) {
+								return { ok: false, error: "Keep visited topics and their IDs." };
+							}
+						}
+						for (const node of next.nodes) {
+							const old = prior?.nodes.find(n => n.id === node.id);
+							if (old?.title === node.title && old.paperIds?.length) Object.assign(node, old);
+							else node.paperIds = [...new Set([...(old?.paperIds ?? []), ...papers])];
+						}
+						next.version = (prior?.version ?? 0) + 1;
+						ctx.coursePlan.tree = next;
+					} else chatStore.saveTree(chatId, next);
+					return planResult(next);
 				} catch (err) {
 					if (err instanceof PlanTreeError) return { ok: false, error: err.message };
 					throw err;

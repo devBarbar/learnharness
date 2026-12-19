@@ -55,6 +55,7 @@ struct LessonContent: UIViewRepresentable {
     }
 
     let document: Document
+    var compact = false
     var onPassage: ((URL) -> Void)?
     var onHeight: (CGFloat) -> Void = { _ in }
     var onError: () -> Void = {}
@@ -132,8 +133,8 @@ struct LessonContent: UIViewRepresentable {
         func render(_ view: WKWebView) {
             guard ready else { return }
             do {
-                let arguments: [String: Any] = ["content": try parent.document.payload(), "size": Double(parent.size)]
-                view.callAsyncJavaScript("window.render(content, size)", arguments: arguments, in: nil, in: .page) { [weak self] result in
+                let arguments: [String: Any] = ["content": try parent.document.payload(), "size": Double(parent.size), "compact": parent.compact]
+                view.callAsyncJavaScript("window.render(content, size, compact)", arguments: arguments, in: nil, in: .page) { [weak self] result in
                     if case .failure = result { self?.parent.onError() }
                 }
             } catch { parent.onError() }

@@ -19,16 +19,16 @@ private struct ResearchCourse: Decodable, Identifiable {
         let leads: [Lead]?
         let unavailable: [String]?
     }
-    struct Topic: Decodable, Identifiable {
+    struct Topic: Decodable, Identifiable, Equatable {
         let id, title, goal: String
-        let paperIds: [String]
+        let paperIds, requires: [String]
     }
     struct Edition: Decodable {
         let version: Int
         let brief: Brief
         let lessons: [Topic]
     }
-    struct Progress: Decodable { let done: Bool; let note: String }
+    struct Progress: Decodable { let chatId: String; let done: Bool; let note: String }
     struct Usage: Decodable { let tokens: Int; let cost: Double }
     let id, goal, status, activity: String
     let revision, limit: Int
@@ -36,8 +36,9 @@ private struct ResearchCourse: Decodable, Identifiable {
     let costPerCheck: Double?
     let current: Edition?
     let draft: Brief?
+    let chatId, note: String?
     let changes, error, question, emptyReason, reviewNote: String?
-    let proposed: [Topic]?
+    let proposed, planTopics: [Topic]?
     let progress: [String: Progress]
     var resultTitle: String {
         if status == "review", let draft {
@@ -45,7 +46,7 @@ private struct ResearchCourse: Decodable, Identifiable {
             if draft.papers.isEmpty { return current == nil ? "No verified papers yet" : "No new verified papers" }
             return draft.papers.count == 1 ? "1 verified paper" : "\(draft.papers.count) verified papers"
         }
-        return activity.isEmpty ? "\(current?.lessons.count ?? 0) lessons" : activity
+        return activity.isEmpty ? "Continue course" : activity
     }
     var working: Bool { status == "searching" || status == "planning" }
 }
@@ -69,7 +70,7 @@ struct CourseLibrary: View {
                 TextField("What do you want to understand?", text: $goal, axis: .vertical)
                     .lineLimit(2...8)
                 Stepper("Check up to \(limit) papers", value: $limit, in: 1...40)
-                Text("Your PC sends search terms to Europe PMC (including PubMed), OpenAlex, PLOS and Crossref. Only verified papers can become lessons. More checks can increase model charges.")
+                Text("Your PC sends search terms to Europe PMC (including PubMed), OpenAlex, PLOS and Crossref. The plan uses only verified papers. More checks can increase model charges.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button { confirmStart = true } label: {
                     Label("Start research", systemImage: "magnifyingglass")
@@ -127,7 +128,8 @@ struct CourseLibrary: View {
 struct ResearchDetail: View {
     let client: Client
     let courseId: String
-    var lessonId: String? = nil
+    var inChat = false
+    @State private var openingRequested = false
     var initialQuestion: String = ""
     let open: (String) -> Void
     @State private var course: ResearchCourse?
@@ -158,7 +160,7 @@ struct ResearchDetail: View {
                             if c.status == "review", let draft = c.draft {
                                 if draft.papers.isEmpty {
                                     Text(c.emptyReason ?? "No eligible full texts yet. Try a broader question or search again.")
-                                    if c.current != nil { Text("Your lessons and progress are unchanged.").foregroundStyle(.secondary) }
+                                    if c.current != nil { Text("Your plan and progress are unchanged.").foregroundStyle(.secondary) }
                                 } else {
                                     if let note = c.reviewNote { Text(note) }
                                     else { Text("Review the findings before approving.").foregroundStyle(.secondary) }
@@ -202,16 +204,16 @@ struct ResearchDetail: View {
                             Text("Check up to \(retryLimit ?? c.limit) papers. Review changes before adding papers. Model charges may apply.").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    if let lessonId, let progress = c.progress[lessonId] {
-                        Section("This lesson") {
-                            TextField("What do you want to remember?", text: $note, axis: .vertical).lineLimit(1...5)
-                            Button("Save note") { update(lessonId, progress.done) }.disabled(note.utf16.count > 2000)
-                            Button(progress.done ? "Reopen lesson" : "Mark complete") { update(lessonId, !progress.done) }
-                                .disabled(note.utf16.count > 2000)
-                        }
+                    if !inChat {
+                        Button("Continue course") { send("open") }
+                    }
+                    Section("Course note") {
+                        TextField("What do you want to remember?", text: $note, axis: .vertical).lineLimit(1...5)
+                        Button("Save note") { send("note", ["note": note]) }
+                            .disabled(note.utf16.count > 2000 || note == (c.note ?? ""))
                     }
                     if c.status == "review", let draft = c.draft { review(c, draft) }
-                    roadmap(c, edition)
+                    history(c, edition)
                     evidence(edition.brief, version: edition.version, draft: nil)
                 } else if c.status == "review", let draft = c.draft {
                     review(c, draft)
@@ -238,7 +240,7 @@ struct ResearchDetail: View {
                             Text("Approving now ends the remaining checks. Only verified papers will be used.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
-                        Button(c.current == nil ? "Approve and build roadmap" : "Approve changes") { send("approve") }
+                        Button(c.current == nil ? "Approve and start course" : "Approve changes") { send("approve") }
                             .disabled(c.current != nil && (c.proposed?.isEmpty ?? true))
                     }
                     if c.current != nil { Button("Keep current course") { send("decline") }.buttonStyle(.borderless) }
@@ -259,16 +261,16 @@ struct ResearchDetail: View {
         }
     }
 
-    @ViewBuilder private func roadmap(_ c: ResearchCourse, _ edition: ResearchCourse.Edition) -> some View {
-        Section("Roadmap · version \(edition.version)") {
-            ForEach(edition.lessons) { lesson in
-                Button { send("open", ["lessonId": lesson.id]) } label: {
-                    let done = c.progress[lesson.id]?.done == true
-                    VStack(alignment: .leading, spacing: 5) {
-                        Label(lesson.title, systemImage: done ? "checkmark.circle.fill" : "book")
-                        Text(lesson.goal).font(.subheadline).foregroundStyle(.secondary)
-                        if let entry = c.progress[lesson.id], !entry.note.isEmpty {
-                            Text(entry.note).font(.footnote).foregroundStyle(.secondary)
+    @ViewBuilder private func history(_ c: ResearchCourse, _ edition: ResearchCourse.Edition) -> some View {
+        if !c.progress.isEmpty {
+            Section("Course history · Read only") {
+                ForEach(edition.lessons) { topic in
+                    if let entry = c.progress[topic.id] {
+                        Button { open(entry.chatId) } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Label(topic.title, systemImage: entry.done ? "checkmark.circle.fill" : "book.closed")
+                                if !entry.note.isEmpty { Text(entry.note).font(.footnote).foregroundStyle(.secondary) }
+                            }
                         }
                     }
                 }
@@ -319,12 +321,12 @@ struct ResearchDetail: View {
             Section("Proposed changes") {
                 if let question = c.question { Text(question).font(.headline) }
                 Text(changes)
-                if c.proposed?.count == c.current?.lessons.count {
-                    Text("The roadmap stays the same.").font(.footnote).foregroundStyle(.secondary)
+                let previous = c.planTopics ?? c.current?.lessons ?? []
+                let changed = (c.proposed ?? []).filter { !previous.contains($0) }
+                if changed.isEmpty && c.proposed?.count == previous.count {
+                    Text("The plan stays the same.").font(.footnote).foregroundStyle(.secondary)
                 }
-                ForEach((c.proposed ?? []).filter { item in
-                    !(c.current?.lessons.contains(where: { $0.id == item.id }) ?? false)
-                }) { lesson in
+                ForEach(changed) { lesson in
                     Text(lesson.title).bold()
                     Text(lesson.goal)
                 }
@@ -339,7 +341,7 @@ struct ResearchDetail: View {
             } header: {
                 Text("Ask for another search")
             } footer: {
-                if !draft.gaps.isEmpty { Text("Only topics supported by these papers will become lessons.") }
+                if !draft.gaps.isEmpty { Text("The plan covers topics supported by these papers.") }
             }
         }
     }
@@ -468,10 +470,6 @@ struct ResearchDetail: View {
         }
     }
 
-    private func update(_ id: String, _ done: Bool) {
-        send("progress", ["lessonId": id, "done": done, "note": note])
-    }
-
     private func load() async {
         generation += 1
         let ticket = generation
@@ -481,22 +479,26 @@ struct ResearchDetail: View {
             if let previous = course, result.course.revision != previous.revision {
                 confirmSearch = false
                 confirmChecks = false
-                if previous.status == "review" {
+                if previous.status == "review" && result.course.status == "review" {
                     excluded.removeAll()
                     retryLimit = nil
                     adjustment = ""
                     issue = "This review changed on another device. Check the latest papers before approving."
                 }
-                if let lessonId, previous.progress[lessonId]?.note != result.course.progress[lessonId]?.note {
-                    if note == previous.progress[lessonId]?.note { note = result.course.progress[lessonId]?.note ?? "" }
+                if previous.note != result.course.note {
+                    if note == (previous.note ?? "") { note = result.course.note ?? "" }
                     else { issue = "Your note changed on another device. Check your draft before saving." }
                 }
             }
             course = result.course
             if !initialized {
                 question = initialQuestion
-                if let lessonId { note = result.course.progress[lessonId]?.note ?? "" }
+                note = result.course.note ?? ""
                 initialized = true
+            }
+            if !inChat, !openingRequested, result.course.current != nil, !saving {
+                openingRequested = true
+                send("open")
             }
         } catch { if !Task.isCancelled && generation == ticket { issue = error.localizedDescription } }
     }
@@ -516,7 +518,12 @@ struct ResearchDetail: View {
                 issue = nil
                 if action == "adjust" || action == "retryChecks" || action == "retry" || action == "decline" || action == "approve" { adjustment = ""; excluded.removeAll(); retryLimit = nil }
                 if action == "expand" { question = ""; retryLimit = nil }
-                if let chat = result.chatId { open(chat) }
+                if action == "open" {
+                    if let chat = result.chatId { open(chat) }
+                    else { issue = "Couldn’t open the course. Update the desktop app and try again." }
+                } else if action == "approve", result.course.status == "ready", let chat = result.course.chatId {
+                    open(chat)
+                }
             } catch {
                 issue = error.localizedDescription
                 await load()

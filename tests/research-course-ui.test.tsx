@@ -34,11 +34,11 @@ const ready: Course = {
 test("a partial brief distinguishes coverage, conflicts and gaps and only links the reviewed draft", () => {
 	const html = renderToStaticMarkup(<ReviewBrief course={draft} submit={() => assert.fail()} />);
 	for (const item of ["Better recall", "Repeated test", "Different follow-up results", "No eligible sample",
-		"Exclude Recall in school", "draft=3&amp;page=6", "Approve and build roadmap"]) assert.ok(html.includes(item), item);
+		"Exclude Recall in school", "draft=3&amp;page=6", "Approve and start course"]) assert.ok(html.includes(item), item);
 	assert.doesNotMatch(html, /javascript:|Start lesson/);
 	const empty = renderToStaticMarkup(<ReviewBrief course={{ ...draft, draft: { ...brief, papers: [] } }} submit={() => assert.fail()} />);
 	assert.match(empty, /No eligible full texts/);
-	assert.doesNotMatch(empty, /Approve and build roadmap/);
+	assert.doesNotMatch(empty, /Approve and start course/);
 	const interrupted = renderToStaticMarkup(<ReviewBrief course={{ ...draft, emptyReason: "We couldn’t verify the evidence.", draft: { ...brief, papers: [],
 		gaps: [{ title: "Study", reason: "Invalid independent evidence checker response" }] } }} submit={() => assert.fail()} />);
 	assert.match(interrupted, /couldn.t verify/i);
@@ -46,10 +46,10 @@ test("a partial brief distinguishes coverage, conflicts and gaps and only links 
 	assert.doesNotMatch(interrupted, /No eligible full texts/);
 });
 
-test("roadmap resumes linked lessons and keeps approved page locators and learner progress", () => {
+test("course shows one note, archived lessons and versioned citations without a lesson picker", () => {
 	const html = renderToStaticMarkup(<ApprovedCourse course={ready} submit={() => assert.fail()} question="" />);
-	for (const item of ["1 of 1 complete", "Check practice effect", "Resume", "v=1&amp;page=6", "Research this question"]) assert.ok(html.includes(item), item);
-	assert.doesNotMatch(html, /draft=/);
+	for (const item of ["Course note", "Check practice effect", "/chat/chat_1", "Read only", "v=1&amp;page=6", "Research this question"]) assert.ok(html.includes(item), item);
+	assert.doesNotMatch(html, /draft=|Start lesson|Lesson complete|Roadmap/);
 });
 
 test("the lesson Markdown renderer keeps old version links clickable and drops arbitrary targets", () => {
@@ -80,13 +80,27 @@ test("home does no research on mount, and selecting a saved brief starts no sear
 	} finally { await ui.close(); }
 });
 
+test("opening an approved course requests its one chat without a lesson or a new search", async () => {
+	const writes: unknown[] = [];
+	const ui = await mountPluginChrome({ activate() {} }, <CoursePanel id={ready.id} initial={ready} close={() => {}} />, {
+		fetch: async (_url, init) => {
+			if (init?.body) writes.push(JSON.parse(String(init.body)));
+			return Response.json({ course: ready, chatId: "chat_course" });
+		},
+	});
+	try {
+		assert.deepEqual(writes, [{ action: "open", revision: ready.revision }]);
+		assert.doesNotMatch(ui.document.body.textContent!, /Start lesson|Roadmap|Lesson complete/);
+	} finally { await ui.close(); }
+});
+
 for (const approve of [false, true]) test(approve ? "approve all proposed additions together" : "decline without changing the course", async () => {
 	const writes: unknown[] = [];
 	let course: Course = {
 		...ready, status: "review", draft: { ...brief, papers: [{ ...paper, id: "paper_2", title: "Delayed test" }] },
 		proposed: [lesson], changes: "Longer follow-up",
 	};
-	const ui = await mountPluginChrome({ activate() {} }, <CoursePanel id={course.id} close={() => {}} />, {
+	const ui = await mountPluginChrome({ activate() {} }, <CoursePanel id={course.id} lesson={{ courseId: course.id }} question="" close={() => {}} />, {
 		fetch: async (_url, init) => {
 			if (init?.body) {
 				writes.push(JSON.parse(String(init.body)));
@@ -96,7 +110,7 @@ for (const approve of [false, true]) test(approve ? "approve all proposed additi
 		},
 	});
 	try {
-		assert.match(ui.document.body.textContent!, /The roadmap would stay the same/);
+		assert.match(ui.document.body.textContent!, /The plan would stay the same/);
 		assert.match(ui.document.body.textContent!, /Longer follow-up/);
 		assert.ok(ui.document.querySelector('a[href$="paper_2?draft=3&page=6"]'));
 		assert.ok(ui.document.querySelector('a[href$="paper_1?v=1&page=6"]'));
@@ -125,7 +139,7 @@ test("stale approvals show a conflict and never replay approval for the new vers
 		},
 	});
 	try {
-		const approve = Array.from(ui.document.querySelectorAll("button")).find(node => node.textContent === "Approve and build roadmap");
+		const approve = Array.from(ui.document.querySelectorAll("button")).find(node => node.textContent === "Approve and start course");
 		assert.ok(approve);
 		await ui.click(approve);
 		assert.match(ui.document.body.textContent!, /Review the latest version/);
@@ -160,7 +174,7 @@ test("researching from a lesson waits for an explicit submit and keeps current c
 	const writes: unknown[] = [];
 	let course = ready;
 	const ui = await mountPluginChrome({ activate() {} },
-		<CoursePanel id={course.id} lesson={{ courseId: course.id, lessonId: "l1" }} question="What about adults?" close={() => {}} />, {
+		<CoursePanel id={course.id} lesson={{ courseId: course.id }} question="What about adults?" close={() => {}} />, {
 		fetch: async (_url, init) => {
 			if (init?.body) {
 				writes.push(JSON.parse(String(init.body)));

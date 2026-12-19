@@ -7,6 +7,7 @@
  * composition root (src/server/stores.ts); nothing else constructs it.
  */
 
+import { isCourseHistory } from "../core/contracts/research-course.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -65,7 +66,20 @@ function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
 	return { ...record, ...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}) };
 }
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
+	if (isCourseHistory(record.course)) throw new Error("Course history is read-only.");
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
+}
+
+export function publishCourseChat(record: ChatRecord): void {
+	const existing = getStoredChat(record.id);
+	if (!record.course || isCourseHistory(record.course) || !record.tree ||
+		(existing ? existing.course?.courseId !== record.course.courseId || isCourseHistory(existing.course) : fs.existsSync(chatFile(record.id)))) {
+		throw new Error("Could not verify the course session.");
+	}
+	fs.mkdirSync(PATHS.chats, { recursive: true });
+	writeChat(record, true);
+	if (existing) emit("record-changed", { chatId: record.id });
+	else emit("chats-changed", {});
 }
 
 function getStoredChat(id: string): StoredChatWithSideResume | null {
@@ -216,7 +230,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[]): void {
+function saveMessages(id: string, messages: LhMessage[], courseTree?: PlanTree): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
@@ -235,8 +249,9 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
 	}
 	record.messages = messages;
+	if (courseTree && record.course) record.tree = courseTree;
 	record.updatedAt = new Date().toISOString();
-	writeChat(record, hasSideResume);
+	writeChat(record, hasSideResume || !!courseTree);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.

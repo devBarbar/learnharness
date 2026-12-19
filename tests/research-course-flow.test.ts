@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { Course, Paper, Brief } from "../src/core/contracts/research-course.ts";
 import { tinyPdf } from "./helpers/tiny-pdf.ts";
 
@@ -16,13 +16,17 @@ after(() => fs.rmSync(directory, { recursive: true, force: true }));
 const { mobileGet, mobilePost } = await import("../src/server/companion/mobile-api.ts");
 const { companionStore } = await import("../src/store/companion.ts");
 const { hashCompanionToken } = await import("../src/server/companion/access.ts");
-const { courseDirectory, readCourse, publicCourse } = await import("../src/store/research-courses.ts");
+const { courseDirectory, readCourse, publicCourse, saveCourse } = await import("../src/store/research-courses.ts");
 const { createCourseService, researchGet, researchPost } = await import("../src/server/research-courses.ts");
-const { lessonContext } = await import("../src/server/course-context.ts");
-const { parseRoadmap, planCourse } = await import("../src/server/course-roadmap.ts");
+const { courseContext } = await import("../src/server/course-context.ts");
+const { parseCoursePlan, planCourse } = await import("../src/server/course-roadmap.ts");
 const { savePaper } = await import("../src/store/course-papers.ts");
 const { stores } = await import("../src/server/stores.ts");
-const { newUserMessage } = await import("../src/core/native-messages.ts");
+const { latestTree, derivePlanStatusesLh } = await import("../src/core/contracts/plan.ts");
+const { projectView } = await import("../src/core/view.ts");
+const { mobileInput, mobileSession } = await import("../src/server/companion/mobile-session.ts");
+const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
+const { newUserMessage, needsContinuation, pendingQuestionOf } = await import("../src/core/native-messages.ts");
 const token = "z".repeat(43);
 companionStore.writeConfig({ enabled: true, ownerLogin: "owner", mobileHashes: [hashCompanionToken(token)] });
 const headers = { "tailscale-user-login": "owner", "x-learnharness-mobile": token };
@@ -49,6 +53,8 @@ function brief(papers: Paper[]): Brief {
 
 const fake = createFauxCore({ tokenSize: { min: 128, max: 128 } });
 const engine = () => ({ model: fake.getModel(), streamFn: fake.streamSimple });
+const opening = (paperId: string) => ({ opening: "Wie würdest du das Erinnern untersuchen?", openingPaperId: paperId });
+const audited = fauxAssistantMessage('{"approved":true}');
 const service = createCourseService({
 	engine,
 	research: async input => {
@@ -57,14 +63,28 @@ const service = createCourseService({
 	},
 	plan: async input => {
 		const id = input.brief.papers[0]!.id;
-		const lessons = ["Comparison", "Limitations"].map(title => ({ title, goal: "Explain " + title, paperIds: [id] }));
-		fake.setResponses([fauxAssistantMessage(JSON.stringify({ lessons: input.current ? [] : lessons, changes: "New population." })), fauxAssistantMessage('{"supported":["lesson-1","lesson-2"]}')]);
+		const topics = [
+			{ id: "design", title: "Studienaufbau", goal: "Was wurde verglichen?", requires: [], paperIds: [id] },
+			{ id: "recall", title: "Erinnerung", goal: "Wie lange?", requires: ["design"], paperIds: [id] },
+			{ id: "limits", title: "Grenzen", goal: "Was bleibt unklar?", requires: ["design"], paperIds: [id] },
+		];
+		const proposal = input.current
+			? { topics: [{ ...topics[1], title: "Erinnerung im Vergleich" }], changes: "Die Ergebnisse widersprechen sich. Die Dauer bleibt unklar." }
+			: { topics, ...opening(id) };
+		fake.setResponses([fauxAssistantMessage(JSON.stringify(proposal)), audited]);
 		return planCourse(input);
 	},
 });
 
-test("desktop and paired devices share a course without exposing pending papers to a lesson", async () => {
-	const { course } = service.create("Study memory", 4);
+function quiz(nodeId: string) {
+	return { ...fauxAssistantMessage(fauxToolCall("quiz", {
+		nodeId, type: "check", question: "Which?", options: [{ label: "One", value: "one" }, { label: "Two", value: "two" }],
+		explanation: "The first.", correctAnswer: "one",
+	}), { stopReason: "toolUse" }), id: "pending-" + nodeId };
+}
+
+test("desktop and paired devices share one Teach session and keep pending papers separate", async () => {
+	const { course } = service.create("Wie funktioniert das Erinnern?", 4);
 	const id = course.id;
 	await setImmediate();
 	const first = read(id);
@@ -78,29 +98,37 @@ test("desktop and paired devices share a course without exposing pending papers 
 	await setImmediate();
 	const ready = read(id);
 	assert.equal(ready.status, "ready", ready.error);
-	assert.equal(ready.current?.lessons.length, 2);
-	const opened = await (await post(ready, "open", { lessonId: "lesson-1" })).json();
-	assert.ok(opened.chatId);
-	const firstChat = stores.chatStore.getChat(opened.chatId)!;
-	assert.deepEqual(firstChat.course, { courseId: id, lessonId: "lesson-1" });
-	assert.equal((await (await get("id=" + opened.chatId)).json()).course.courseId, id);
-	stores.chatStore.saveMessages(opened.chatId, [newUserMessage("The test itself might help.")]);
-	const progress = await (await post(opened.course, "progress", { lessonId: "lesson-1", done: true, note: "Revisit intervals" })).json();
-	const second = service.act(id, { revision: progress.course.revision, action: "open", lessonId: "lesson-2" });
-	assert.notEqual(second.chatId, firstChat.id);
-	assert.equal(service.act(id, { revision: second.course.revision, action: "open", lessonId: "lesson-2" }).chatId, second.chatId);
-	const binding = { courseId: id, lessonId: "lesson-2" };
-	const current = () => lessonContext(binding, second.chatId!);
+	assert.ok(ready.chatId);
+	const [firstOpen, secondOpen] = await Promise.all([post(ready, "open"), post(ready, "open")]);
+	const opened = await firstOpen.json();
+	assert.equal(opened.chatId, ready.chatId);
+	assert.equal((await secondOpen.json()).chatId, opened.chatId);
+	const chat = () => stores.chatStore.getChat(opened.chatId)!;
+	const firstChat = chat();
+	const binding = { courseId: id };
+	assert.deepEqual(firstChat.course, binding);
+	assert.deepEqual(latestTree(projectView(firstChat.messages)), firstChat.tree);
+	assert.deepEqual(firstChat.tree?.edges, [{ from: "design", to: "recall" }, { from: "design", to: "limits" }]);
+	assert.equal(derivePlanStatusesLh(firstChat.tree!, firstChat.messages).current, null);
+	assert.equal(firstChat.messages.some(m => m.role === "user"), false);
+	assert.equal(needsContinuation(firstChat.messages), false);
+	const session = await (await get("id=" + opened.chatId)).json();
+	assert.deepEqual(session.course, binding);
+	assert.deepEqual(session.items.map((i: { role: string }) => i.role), ["plan", "assistant"]);
+	assert.match(session.items[1].text, /Wie würdest du.*papers\/.*v=1&page=1/);
+	const current = () => courseContext(binding, opened.chatId);
+	assert.equal((await post(ready, "note", { note: "Revisit intervals" })).status, 200);
+	assert.equal((await post(ready, "open", { lessonId: "lesson-1" })).status, 409);
+	assert.equal((await post(read(id), "progress", { lessonId: "lesson-1", done: true, note: "" })).status, 409);
 	assert.match(current().handoff, /Revisit intervals/);
-	assert.match(current().handoff, /test itself might help/);
-	assert.throws(() => lessonContext(binding, firstChat.id), /changed/);
-	assert.equal(stores.sourceOrganizationStore.read().placements[second.chatId!]?.folderId, second.course.folderId);
+	assert.throws(() => courseContext(binding, "other"));
+	assert.equal(stores.sourceOrganizationStore.read().placements[opened.chatId]?.folderId, opened.course.folderId);
 	const expand = async () => {
 		service.act(id, { revision: read(id).revision, action: "expand", question: "What about adults?" });
 		await setImmediate();
 		const preview = read(id);
 		assert.equal(preview.status, "review", preview.error);
-		assert.equal(preview.proposed?.length, 2);
+		assert.equal(preview.proposed?.length, 3);
 		assert.equal(current().papers.length, 1);
 		return preview;
 	};
@@ -113,15 +141,30 @@ test("desktop and paired devices share a course without exposing pending papers 
 	assert.equal(current().version, 1);
 	const next = await expand();
 	assert.equal((await post(proposal, "approve")).status, 409);
+	const pendingQuiz = quiz("recall");
+	stores.chatStore.saveMessages(opened.chatId, [...chat().messages, newUserMessage("Was ist anders?"), pendingQuiz]);
+	assert.ok(beginTurn(opened.chatId));
+	assert.equal((await post(next, "approve")).status, 409);
+	endTurn(opened.chatId);
 	assert.equal((await post(next, "approve")).status, 200);
+	assert.equal(current().activeId, "recall");
+	assert.equal(pendingQuestionOf(chat().messages)?.messageId, pendingQuiz.id);
+	assert.equal(mobileSession(chat()).question?.question, "Which?");
+	assert.deepEqual(latestTree(projectView(chat().messages)), chat().tree);
+	assert.equal(chat().tree?.nodes[1]?.title, "Erinnerung im Vergleich");
+	assert.deepEqual(chat().tree?.nodes[2], firstChat.tree?.nodes[2]);
+	assert.match(JSON.stringify(mobileSession(chat()).items), /Ergebnisse widersprechen/);
+	assert.equal(service.act(id, { action: "open", revision: first.revision }).chatId, opened.chatId);
 	assert.equal((await post(next, "approve")).status, 409);
 	assert.equal(current().papers.length, 2);
+	assert.match(current().comparison!.text, /Ergebnisse widersprechen/);
+	assert.ok(current().comparison!.paperIds.includes(next.draft!.papers[0]!.id));
 	assert.equal(current().version, 2);
 	assert.equal((await get(pending + "&v=2")).status, 200);
 	assert.equal((await get(pending + "&v=2", false)).status, 403);
 	const original = ready.current!.brief.papers[0]!;
 	assert.equal((await (await get(query(original.id) + "&v=1")).json()).text, quote + 1);
-	assert.equal((await researchGet(new URLSearchParams(), id).json()).course.progress["lesson-1"].done, true);
+	assert.equal((await researchGet(new URLSearchParams(), id).json()).course.note, "Revisit intervals");
 	fs.writeFileSync(path.join(courseDirectory(id), original.id, "original.pdf"), "changed");
 	assert.throws(current, /missing or changed/);
 	assert.equal((await get(query(original.id) + "&v=1")).status, 409);
@@ -155,7 +198,7 @@ test("stop prevents a late result from publishing, retry recovers an eligible ch
 	assert.deepEqual(read(id).draft?.papers.map(p => p.title), ["Test 2"]);
 	assert.equal(before.draft!.gaps.length, 1);
 	assert.deepEqual(read(id).draft?.gaps, []);
-	assert.throws(() => parseRoadmap('{"lessons":[{"title":"Missing","goal":"Why","paperIds":["outside"]}]}', read(id).draft!), /supporting papers/);
+	assert.throws(() => parseCoursePlan('{"topics":[{"title":"Missing","goal":"Why","paperIds":["outside"]}]}', read(id).draft!), /supporting papers/);
 });
 
 test("empty review retries with a wider budget and replaces the failed brief", async () => {
@@ -190,7 +233,8 @@ test("empty follow-up retry uses the new focus and keeps the approved edition in
 	const { id } = worker.create("Original focus", 6).course;
 	await setImmediate();
 	const act = (action: string, extra = {}) => worker.act(id, { action, revision: read(id).revision, ...extra });
-	fake.setResponses([fauxAssistantMessage(JSON.stringify({ lessons: [{ title: "One", goal: "Why?", paperIds: [read(id).draft!.papers[0]!.id] }] })), fauxAssistantMessage('{"supported":["lesson-1"]}')]);
+	const source = read(id).draft!.papers[0]!.id;
+	fake.setResponses([fauxAssistantMessage(JSON.stringify({ topics: [{ id: "one", title: "One", goal: "Why?", requires: [], paperIds: [source] }], ...opening(source) })), audited]);
 	act("approve");
 	await setImmediate();
 	const approved = read(id).current;
@@ -382,7 +426,7 @@ test("a failed retry in a follow-up keeps the proposal, approved course and earl
 			{ title: "Comparison pending", stage: "comparison", reason: "Not yet compared" }] };
 	}, plan: async input => {
 		plans++;
-		return { changes: "Changes", lessons: [{ id: "l1", title: "Recall", goal: "Recall", requires: [], paperIds: [input.brief.papers[0]!.id] }] };
+		return { ...(input.current ? { changes: "Changes" } : opening(input.brief.papers[0]!.id)), topics: [{ id: "l1", title: "Recall", goal: "Recall", requires: [], paperIds: [input.brief.papers[0]!.id] }] };
 	} });
 	const { id } = worker.create("Recall", 3).course;
 	await setImmediate();
@@ -414,7 +458,7 @@ test("a successful follow-up retry replans before approval and keeps the approve
 		] };
 	}, plan: async input => {
 		plans++;
-		return { changes: "Changes " + plans, lessons: [{ id: "l1", title: "Recall", goal: "Recall", requires: [],
+		return { ...(input.current ? { changes: "Changes " + plans } : opening(input.brief.papers[0]!.id)), topics: [{ id: "l1", title: "Recall", goal: "Recall", requires: [],
 			paperIds: input.brief.papers.map(p => p.id) }] };
 	} });
 	const { id } = worker.create("Recall", 3).course;
@@ -469,7 +513,7 @@ test("approval ends journal checks and preserves unchecked titles as unverified 
 	const worker = createCourseService({ engine, research: async input => ({
 		...brief([paper(input.directory, 1)]), checked: 1, gaps: [{ title: "Not yet read", stage: "deferred",
 			reason: "Waiting", url: "https://doi.org/10.0000/example.2", attempts: 0 }],
-	}), plan: async input => ({ changes: "", lessons: [{ id: "l1", title: "Recall", goal: "Recall", requires: [],
+	}), plan: async input => ({ ...opening(input.brief.papers[0]!.id), topics: [{ id: "l1", title: "Recall", goal: "Recall", requires: [],
 		paperIds: input.brief.papers.map(p => p.id) }] }) });
 	const { id } = worker.create("Recall", 2).course;
 	await setImmediate();
@@ -484,11 +528,11 @@ test("approval ends journal checks and preserves unchecked titles as unverified 
 
 test("lesson audit narrows a goal even when the overclaim cites a valid paper ID", async () => {
 	const saved = paper(directory, 21);
-	const propose = (title: string) => fauxAssistantMessage(JSON.stringify({ lessons: [{ title, goal: title, paperIds: [saved.id] }] }));
+	const propose = (title: string) => fauxAssistantMessage(JSON.stringify({ topics: [{ id: "recall", title, goal: title, requires: [], paperIds: [saved.id] }], ...opening(saved.id) }));
 	fake.setResponses([propose("Adults remembered twice as much after one year"), fauxAssistantMessage('{"supported":[], "reason":"wrong duration"}'),
-		propose("Recall after a week"), fauxAssistantMessage('{"supported":["lesson-1"]}')]);
+		propose("Recall after a week"), audited]);
 	const result = await planCourse({ goal: "Recall", brief: brief([saved]), engine: engine(), signal: new AbortController().signal, usage() {} });
-	assert.equal(result.lessons[0]?.title, "Recall after a week");
+	assert.equal(result.topics[0]?.title, "Recall after a week");
 });
 
 test("checking saved titles prioritizes known copies and preserves the approved course until approval", async () => {
@@ -501,7 +545,7 @@ test("checking saved titles prioritizes known copies and preserves the approved 
 		assert.deepEqual(input.leadChecks.map(p => p.title), ["Open"]);
 		assert.equal(input.limit, 1);
 		return brief([paper(input.directory, 2)]);
-	}, plan: async input => ({ changes: "New study", lessons: [...(input.current?.lessons ?? []),
+	}, plan: async input => ({ ...(input.current ? { changes: "New study" } : opening(input.brief.papers[0]!.id)), topics: [...(input.current?.lessons ?? []),
 		{ id: input.current ? "b" : "a", title: "Study", goal: "Recall", requires: [], paperIds: [input.brief.papers[0]!.id] }] }) });
 	const { id } = worker.create("Recall", 2).course;
 	const act = (action: string, limit?: number) => worker.act(id, { action, limit, revision: read(id).revision });
@@ -521,4 +565,157 @@ test("checking saved titles prioritizes known copies and preserves the approved 
 	assert.equal(read(id).current?.brief.papers.length, 2);
 	assert.deepEqual(read(id).current?.brief.leads?.map(p => p.title), ["Unknown"]);
 	assert.equal(read(id).limit, 2);
+});
+
+for (const count of [0, 1, 3, 7]) test("converts " + count + " earlier chats once and leaves original work read-only", async () => {
+	const { id } = service.create("Wie viel bleibt in Erinnerung?", 3).course;
+	await setImmediate();
+	const c = read(id);
+	const source = c.draft!.papers[0]!;
+	const labels = ["Studiendesign", "Erinnerung", "Verzögerung"];
+	const lessons = Array.from({ length: Math.max(labels.length, count) }, (_, i) => ({
+		title: labels[i] ?? "Thema " + i,
+		id: "lesson-" + (i + 1), goal: "Was wurde untersucht?", paperIds: [source.id], requires: i ? ["lesson-" + i] : [],
+	}));
+	c.current = { version: 1, brief: c.draft!, lessons };
+	delete c.draft;
+	c.status = "ready";
+	const { handleChatInput } = await import("../src/server/chat-handler.ts");
+	const { deleteChatSession } = await import("../src/server/chats.ts");
+	for (const [i, topic] of lessons.slice(0, count).entries()) {
+		const old = stores.chatStore.createChat(topic.title);
+		const history = { ...old, course: { courseId: id, lessonId: topic.id },
+			updatedAt: new Date(i * 1000).toISOString(),
+			messages: [newUserMessage("Mein Erklärungsversuch " + i), ...(count === 7 && i > 0 ? [] : [quiz(topic.id)])] };
+		fs.writeFileSync(path.join(directory, "chats", old.id + ".json"), JSON.stringify(history));
+		c.progress[topic.id] = { chatId: old.id, done: i === 0, note: "Meine Notiz " + i };
+	}
+	saveCourse(c);
+	if (count === 1) {
+		const original = stores.publishCourseChat;
+		try {
+			stores.publishCourseChat = () => { throw new Error("Interrupted"); };
+			assert.throws(() => service.act(id, { action: "open", revision: c.revision }), /Interrupted/);
+			assert.equal(read(id).chatId, undefined);
+		} finally { stores.publishCourseChat = original; }
+	}
+	const responses = await Promise.all([post(c, "open"), post(c, "open")]);
+	const opened = await responses[0]!.json();
+	assert.equal((await responses[1]!.json()).chatId, opened.chatId);
+	const restart = createCourseService();
+	assert.equal(restart.act(id, { action: "open", revision: c.revision }).chatId, opened.chatId);
+	assert.ok(opened.chatId);
+	const chat = stores.chatStore.getChat(opened.chatId)!;
+	assert.equal(stores.chatStore.listChats().filter(r => r.course?.courseId === id && !r.course.lessonId).length, 1);
+	assert.equal(chat.tree?.edges.length, lessons.length - 1);
+	assert.deepEqual(latestTree(projectView(chat.messages)), chat.tree);
+	assert.equal(needsContinuation(chat.messages), false);
+	assert.equal(pendingQuestionOf(chat.messages), null);
+	const session = mobileSession(chat);
+	assert.equal(session.items.filter(i => i.role === "assistant").length, 1);
+	const text = session.items.at(-1)!.text;
+	assert.match(text, /Wie würdest du/);
+	if (count) {
+		assert.match(text, /Mein Erklärungsversuch/);
+		assert.match(text, /Meine Notiz/);
+		assert.match(text, /abgeschlossen markiert/);
+		assert.match(text, /offene Frage/);
+		const history = courseContext({ courseId: id }, chat.id).handoff;
+		assert.match(history, /Which\?/);
+		assert.doesNotMatch(history, /The first\./);
+	} else assert.doesNotMatch(text, /offene Frage|Zuletzt|Notiz/);
+	for (const entry of Object.values(c.progress)) {
+		const old = stores.chatStore.getChat(entry.chatId)!;
+		const archived = await (await get("id=" + old.id)).json();
+		assert.equal(archived.readOnly, true);
+		assert.equal(archived.question, undefined);
+		if (pendingQuestionOf(old.messages)) {
+			const question = archived.items.find((i: { role: string }) => i.role === "question").text;
+			assert.match(question, /Which\?/);
+			assert.match(question, /One/);
+			assert.match(question, /Two/);
+			assert.doesNotMatch(question, /The first\.|Correct answer/);
+		}
+		assert.equal((await handleChatInput(old.id, { type: "text", text: "more" })).status, 409);
+		assert.equal(mobileInput(old, { action: "text", text: "more", revision: archived.revision }), undefined);
+		assert.equal((await deleteChatSession(old.id, "preserve-graph")).ok, false);
+		assert.deepEqual(stores.chatStore.getChat(entry.chatId), old);
+	}
+	assert.deepEqual(read(id).progress, c.progress);
+	assert.deepEqual(read(id).current, c.current);
+});
+
+test("a stale approval refreshes the comparison and preserves the exact saved reply and retry", async () => {
+	const { id } = service.create("Wie lange?", 3).course;
+	const act = (action: string, extra = {}) => service.act(id, { action, revision: read(id).revision, ...extra });
+	await setImmediate();
+	act("approve");
+	await setImmediate();
+	const chatId = act("open").chatId!;
+	act("expand", { question: "Was bleibt unklar?" });
+	assert.equal(act("open").chatId, chatId);
+	await setImmediate();
+	const previous = read(id);
+	const chat = stores.chatStore.getChat(chatId)!;
+	const tree = { ...chat.tree!, version: 2, nodes: [...chat.tree!.nodes, { ...chat.tree!.nodes[0]!, id: "detour", title: "Grundlage" }] };
+	const answer = newUserMessage("My explanation");
+	const notice = { ...fauxAssistantMessage("Die Belege reichen für meine Formulierung nicht aus. Versuche es mit denselben Quellen erneut."), id: "notice" };
+	const { newPlanBlockMessage } = await import("../src/core/native-messages.ts");
+	const display = newPlanBlockMessage("detour", { kind: "full", nodes: tree.nodes, edges: tree.edges });
+	const plan = chat.messages.find(m => m.role === "toolResult" && m.toolName === "plan_init")!;
+	const rewrite = { ...fauxAssistantMessage(fauxToolCall("plan_init", { mermaid: "graph TD" }), { stopReason: "toolUse" }), id: "rewrite" };
+	if (rewrite.content[0]?.type !== "toolCall" || plan.role !== "toolResult") assert.fail();
+	rewrite.content[0].id = "detour";
+	const result = { ...plan, id: "rewrite-result", toolCallId: "detour",
+		details: { ok: true, tree: { ...tree, nodes: tree.nodes.map(n => ({ ...n })), edges: tree.edges.map(e => ({ ...e })) } } };
+	stores.chatStore.saveMessages(chatId, [...chat.messages, answer, rewrite, result, notice, display], tree);
+	const failed = stores.chatStore.getChat(chatId)!;
+	assert.deepEqual(mobileInput(failed, { action: "resume-lesson", revision: mobileSession(failed).revision }), { type: "retry" });
+	assert.equal(act("approve").course.status, "planning");
+	await setImmediate();
+	const refreshed = read(id);
+	assert.equal(refreshed.status, "review", refreshed.error);
+	assert.equal(refreshed.current?.version, 1);
+	assert.ok(refreshed.planTopics?.some(t => t.id === "detour"));
+	assert.ok(refreshed.proposed?.some(t => t.id === "detour"));
+	assert.throws(() => service.act(id, { action: "approve", revision: previous.revision }));
+	act("approve");
+	const final = stores.chatStore.getChat(chatId)!;
+	assert.equal(final.messages.filter(m => m.id === answer.id).length, 1);
+	assert.equal(final.tree?.nodes.at(-1)?.id, "detour");
+	assert.deepEqual(latestTree(projectView(final.messages)), final.tree);
+	assert.match(mobileSession(final).items.at(-1)!.text, /denselben Quellen/);
+	assert.deepEqual(mobileInput(final, { action: "resume-lesson", revision: mobileSession(final).revision }), { type: "retry" });
+	assert.equal(read(id).current?.version, 2);
+});
+
+test("planning retries the approved papers without repeating research or exposing an unsupported diagnostic", async () => {
+	let searches = 0;
+	const worker = createCourseService({ engine, research: async input => {
+		searches++;
+		return brief([paper(input.directory, 5)]);
+	}, plan: planCourse });
+	const { id } = worker.create("Recall", 3).course;
+	await setImmediate();
+	const source = read(id).draft!.papers[0]!;
+	const diagnostic = (text: string) => fauxAssistantMessage(JSON.stringify({ topics: [
+		{ id: "one", title: "Recall", goal: "How?", paperIds: [source.id], requires: [] },
+	], opening: text, openingPaperId: source.id }));
+	const overclaim = diagnostic("Why is it permanent?");
+	const reject = fauxAssistantMessage('{"approved":false,"reason":"unsupported"}');
+	fake.setResponses([overclaim, reject, overclaim, reject]);
+	worker.act(id, { action: "approve", revision: read(id).revision });
+	await setImmediate();
+	assert.equal(read(id).status, "failed");
+	assert.equal(read(id).chatId, undefined);
+	fake.setResponses([diagnostic("What changed?"), audited]);
+	worker.act(id, { action: "retry", revision: read(id).revision });
+	await setImmediate();
+	const chat = stores.chatStore.getChat(read(id).chatId!)!;
+	assert.equal(searches, 1);
+	assert.doesNotMatch(JSON.stringify(chat), /permanent/);
+	assert.match(JSON.stringify(chat), /What changed/);
+	const a = { id: "a", title: "One", goal: "How?", paperIds: [source.id], requires: ["b"] };
+	const b = { ...a, id: "b", requires: ["a"] };
+	for (const topics of [[a], [a, b], [a, a]]) assert.throws(() => parseCoursePlan(JSON.stringify({ topics, ...opening(source.id) }), brief([source])));
 });

@@ -1,3 +1,4 @@
+import { isCourseHistory } from "../../core/contracts/research-course.ts";
 import { browseSources, createWithSources, folderSources, uploadSource } from "../lesson-sources.ts";
 import { createHash } from "node:crypto";
 import { todayHistory, studySelection } from "../study.ts";
@@ -76,8 +77,7 @@ export async function mobileGet(req: Request) {
 	// A live settlement error can add a synthetic display-only message.
 	// Polling and writes always use the durable record's revision.
 	const session = mobileSession({ ...chat, messages: projectNativePoseMessages(chat) });
-	return mobileJson({ ...session, lessonSources: chat.lessonSources, course: chat.course, starter: chat.course && !chat.messages.length
-		? chat.title : session.starter, revision: revision(chat), busy, failed, metadata, folder });
+	return mobileJson({ ...session, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, metadata, folder });
 }
 
 type CardLibrary = {
@@ -225,6 +225,7 @@ function organize(body: MobileRequest) {
 		} else {
 			const chat = lesson(body.id);
 			if (!chat) return mobileError("Lesson not found.", 404);
+			if (isCourseHistory(chat.course)) return mobileError("Course history is read-only.", 409);
 			if (body.action === "rename-session") {
 				if (chat.title !== body.previous) return stale();
 				stores.chatStore.renameChat(chat.id, name);
@@ -278,6 +279,7 @@ export async function mobilePost(req: Request) {
 	}
 	const chat = lesson(body.id);
 	if (!chat) return mobileError("Lesson not found.", 404);
+	if (isCourseHistory(chat.course)) return mobileError("Course history is read-only.", 409);
 	if (isTurnRunning(chat.id)) return mobileError("The tutor is responding.", 409);
 	if (body.action === "skip-reasoning") {
 		if (!reasoningTarget(chat.messages) || projectNativePoseMessages(chat) !== chat.messages || typeof body.target !== "string" ||

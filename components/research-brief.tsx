@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Brief, Course, CourseAction, Lesson, Paper } from "@/src/core";
+import type { Brief, Course, CourseAction, Paper } from "@/src/core";
 import { PaperCitation } from "./paper-citation";
 import { Button } from "./ui/button";
 
@@ -98,7 +98,7 @@ export function Evidence({ course, brief, draft = false, exclude, toggle, check 
 		</ol>}
 		{!!brief.leads?.length && <details>
 			<summary className="cursor-pointer font-medium">Other possible sources ({brief.leads.length})</summary>
-			<p className="text-sm text-muted-foreground">These titles are unverified. Lessons won’t use them. Search found these titles, but they haven’t passed full-text and evidence checks. Checked papers that didn’t qualify are listed under Gaps and exclusions.</p>
+			<p className="text-sm text-muted-foreground">These titles are unverified. The tutor won’t use them. Search found these titles, but they haven’t passed full-text and evidence checks. Checked papers that didn’t qualify are listed under Gaps and exclusions.</p>
 			{(draft ? course.status === "review" : course.status === "ready") && <SavedTitles key={course.revision} course={course} brief={brief} submit={check} />}
 			<ul className="space-y-2 py-2">{brief.leads.slice(0, allLeads ? undefined : 10).map(item => <li key={item.doi}>
 				<Publication url={"https://doi.org/" + item.doi} label={item.title} />
@@ -120,37 +120,6 @@ export function Evidence({ course, brief, draft = false, exclude, toggle, check 
 			<ul className="mt-2 list-disc space-y-1 pl-5 text-xs">{brief.searches.map((item, i) => <li key={i}>{item}</li>)}</ul>
 		</details>}
 	</div>;
-}
-
-export function Roadmap({ course, lessons, submit, activeId }: {
-	course: Course; lessons: Lesson[]; submit?: CourseSubmit; activeId?: string;
-}) {
-	return <ol className="divide-y">
-		{lessons.map((lesson, i) => {
-			const progress = course.progress[lesson.id];
-			const active = activeId === lesson.id;
-			const sources = lesson.paperIds.map(id => course.current?.brief.papers.find(p => p.id === id) ?? (submit ? undefined : course.draft?.papers.find(p => p.id === id)));
-			return <li key={lesson.id} aria-current={active ? "step" : undefined} className="flex flex-wrap items-start gap-3 py-4">
-				<div className="min-w-[12rem] flex-1 space-y-1.5">
-					<div className="text-xs text-muted-foreground">
-						Lesson {i + 1}{active ? " · Here now" : lesson.id === course.lastLesson ? " · Last opened" : ""}
-						{progress?.done && " · Completed"}
-					</div>
-					<h4 className="font-semibold">{lesson.title}</h4>
-					<p>{lesson.goal}</p>
-					{lesson.requires.length > 0 && <p className="text-xs text-muted-foreground">
-						First study {lesson.requires.map(id => lessons.find(l => l.id === id)?.title ?? id).join(", ")}
-					</p>}
-					{sources.map(paper => paper && <p key={paper.id} className="text-xs">
-						<Citation course={course} paper={paper} title draft={!course.current?.brief.papers.includes(paper)} />
-					</p>)}
-					{progress?.note && <p className="whitespace-pre-line text-xs text-muted-foreground">Your note · {progress.note}</p>}
-				</div>
-				{submit && !active && <Button variant={progress?.done ? "outline" : "default"} size="sm"
-					onClick={() => submit({ action: "open", lessonId: lesson.id })}>{progress?.chatId ? "Resume" : "Start lesson"}</Button>}
-			</li>;
-		})}
-	</ol>;
 }
 
 export function ConfirmSearch({ limit, cancel, confirm }: {
@@ -183,7 +152,7 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 			<h3 className="text-lg font-semibold">{course.activity === "All papers excluded" ? "All papers excluded" : preview ? "No new verified papers" : "No verified papers yet"}</h3>
 			<p>{course.emptyReason ?? "No eligible full texts yet. Try a broader question or search again."}</p>
 			{draft.checked !== undefined && <p className="text-sm text-muted-foreground">{draft.checked} checked · {course.activity === "All papers excluded" ? "0 included" : "0 verified"}</p>}
-			{preview && <p>Your lessons and progress are unchanged.</p>}
+			{preview && <p>Your plan and progress are unchanged.</p>}
 		</div>
 		<form className="space-y-3" onSubmit={event => {
 			event.preventDefault();
@@ -205,11 +174,11 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 		</form>
 		<Evidence course={course} brief={draft} draft check={changed || confirming ? undefined : submit} />
 	</section>;
-	const sameRoadmap = course.proposed?.length === course.current?.lessons.length && course.proposed?.every((lesson, i) => {
-		const old = course.current?.lessons[i];
-		return old && old.id === lesson.id && old.title === lesson.title && old.goal === lesson.goal
-			&& old.requires.join() === lesson.requires.join() && old.paperIds.join() === lesson.paperIds.join();
-	});
+	const prior = course.planTopics ?? course.current?.lessons;
+	const changedTopics = course.proposed?.filter(topic => !prior?.some(old => old.id === topic.id &&
+		old.title === topic.title && old.goal === topic.goal && old.requires.join() === topic.requires.join() &&
+		old.paperIds.join() === topic.paperIds.join()));
+	const samePlan = !changedTopics?.length && course.proposed?.length === prior?.length;
 	return <section className="space-y-4">
 		<h3 className="text-lg font-semibold">{preview ? "Proposed additions" : "Review the research brief"}</h3>
 		{course.reviewNote && <p role="status" className="rounded-md border p-3 font-medium">{course.reviewNote}</p>}
@@ -231,12 +200,16 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 			}} />
 		{preview ? <>
 			{course.changes && <p className="whitespace-pre-line">{course.changes}</p>}
-			{!course.proposed?.length && draft.papers.length > 0 && <p role="alert">The updated roadmap is unavailable. Reload the course.</p>}
-			{sameRoadmap && <p>The roadmap would stay the same.</p>}
-			{!!course.proposed?.length && !sameRoadmap && <>
-				<h4 className="font-semibold">Proposed roadmap</h4>
-				<Roadmap course={course} lessons={course.proposed} />
-			</>}
+			{!course.proposed?.length && draft.papers.length > 0 && <p role="alert">The updated plan is unavailable. Reload the course.</p>}
+			{samePlan && <p>The plan would stay the same.</p>}
+			{changedTopics?.map(topic => <div key={topic.id} className="space-y-1">
+				<h4 className="font-semibold">{topic.title}</h4>
+				<p>{topic.goal}</p>
+				{topic.paperIds.map(id => {
+					const paper = draft.papers.find(p => p.id === id) ?? course.current?.brief.papers.find(p => p.id === id);
+					return paper && <p key={id}><Citation course={course} paper={paper} title draft={draft.papers.includes(paper)} /></p>;
+				})}
+			</div>)}
 		</> : <div className="space-y-2 rounded-lg border p-3">
 			<label className="block font-medium">Narrow the scope or ask for another search
 				<textarea maxLength={2000} className="mt-2 block w-full resize-y rounded-md border bg-background p-2 font-normal"
@@ -247,7 +220,7 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 				onChange={event => { setConfirming(false); setLimit(event.target.value); }} /> more papers</label>}
 			<p className="text-xs text-muted-foreground">A new search keeps selected papers and may incur model charges.</p>
 		</div>}
-		{!preview && draft.gaps.length > 0 && draft.papers.length > 0 && <p>Only topics supported by these papers will become lessons.</p>}
+		{!preview && draft.gaps.length > 0 && draft.papers.length > 0 && <p>The plan covers topics supported by these papers.</p>}
 		<div className="sticky bottom-0 flex flex-wrap gap-2 border-t bg-card py-3">
 			{!!draft.retryCount && !changed && <p className="w-full text-xs text-muted-foreground">Approving now ends the remaining checks. Only verified papers will be used.</p>}
 			{changed && !confirming && <p className="w-full text-xs text-muted-foreground">Apply or undo your edits before approving.</p>}
@@ -257,7 +230,7 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 			}}>
 				{question.trim() ? "Update and search" : "Apply exclusions"}{exclude.length > 0 && " (" + exclude.length + ")"}
 			</Button> : <Button disabled={retrying || (preview && !course.proposed?.length)} onClick={() => submit({ action: "approve" })}>
-				{preview ? "Approve changes" : "Approve and build roadmap"}
+				{preview ? "Approve changes" : "Approve and start course"}
 			</Button>}
 			{preview && <Button variant="outline" onClick={() => submit({ action: "decline" })}>Keep current course</Button>}
 		</div>

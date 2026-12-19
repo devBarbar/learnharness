@@ -1,3 +1,4 @@
+import { isCourseHistory } from "../core/contracts/research-course.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { ChatInputError } from "../core/input-events.ts";
 import { newMessageId, nativeAnswerContent, pendingPluginQuestionOf, pluginQuestionCallsOf, type LhMessage } from "../core/native-messages.ts";
@@ -226,7 +227,7 @@ export function pluginQuestionCompatibilityAppends(record: { messages: LhMessage
 export async function reconcilePluginQuestionCompatibility(chatStore: ChatStore, chatId: string): Promise<void> {
 	if (isTurnRunning(chatId)) return;
 	const initial = chatStore.getChat(chatId);
-	if (!initial) return;
+	if (!initial || isCourseHistory(initial.course)) return;
 	const initialMessages = projectNativePoseMessages(initial);
 	if (!pendingPluginQuestionOf(initialMessages) && !unreadablePending(initialMessages)) return;
 	let host: Awaited<ReturnType<typeof getPluginHost>>;

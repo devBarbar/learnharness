@@ -296,6 +296,7 @@ export interface PlanBlockData {
  * Live turn/compaction state is added separately in ChatListItem, not
  * inferred from the saved record. */
 export interface ChatSummary {
+	course?: import("./research-course.ts").CourseBinding;
 	id: string;
 	title: string;
 	createdAt: string;

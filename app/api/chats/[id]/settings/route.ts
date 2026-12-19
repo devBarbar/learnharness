@@ -1,3 +1,4 @@
+import { isCourseHistory } from "@/src/core";
 import {
 	clampChatLevel,
 	effectiveSettings,
@@ -27,6 +28,7 @@ import type { ChatSettings } from "@/src/core";
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
 	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
+	if (isCourseHistory(getChat(id)?.course)) return Response.json({ error: "Course history is read-only." }, { status: 409 });
 
 	const body = await req.json().catch(() => null);
 	const parsed = parseSettingsBody(body);

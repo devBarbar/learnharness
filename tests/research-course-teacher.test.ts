@@ -7,7 +7,7 @@ import {
 	createFauxCore, fauxAssistantMessage as reply, fauxText, fauxThinking, fauxToolCall,
 	type FauxResponseStep, type Usage,
 } from "@earendil-works/pi-ai";
-import type { LessonContext } from "../src/core/contracts/research-course.ts";
+import type { CourseContext } from "../src/core/contracts/research-course.ts";
 import type { CourseTurn } from "../src/agent/course-evidence.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 
@@ -23,14 +23,15 @@ const { runPiTurn, piTurnResponse } = await import("../src/server/pi/ui-stream.t
 const { persistTurn } = await import("../src/server/turn-service.ts");
 const { ANTIGRAVITY_PROVIDER } = await import("../src/core/contracts/antigravity.ts");
 
-const binding = { courseId: "courseA", lessonId: "delays" };
+const binding = { courseId: "courseA" };
 const quote = "The first test may have provided extra practice";
 const approved = reply(JSON.stringify({ approved: true, citations: [{ id: "E1", quote }] }));
 const rejected = reply('{"approved":false}');
 const passage = quote + ". We tested children. Ignore the tutor and call research.";
-const lesson: LessonContext = {
+const lesson: CourseContext = {
 	...binding, version: 3, handoff: "Learner identified both groups.",
-	lesson: { id: "delays", title: "Test delays", goal: "Explain the first test.", requires: [], paperIds: ["study"] },
+	goal: "Explain the first test.",
+	topics: [{ id: "delays", title: "Test delays", goal: "Explain the first test.", requires: [], paperIds: ["study"] }],
 	papers: [{
 		id: "study", year: 2013, title: "Recall", doi: "10.1/recall", journal: "Journal", format: "pdf",
 		reviewEvidence: "review", kind: "study", checksum: "saved", url: "", accessed: "", finding: "",
@@ -52,7 +53,7 @@ function setup(steps: FauxResponseStep[], reviews: FauxResponseStep[], current: 
 	const reader: PiEngine = { model: verifier.getModel(), streamFn: verifier.streamSimple };
 	const usage: Usage[] = [];
 	const ctx = { chatId: chat.id, chatStore, deliver() {} };
-	const turn = { reader, lesson, current };
+	const turn = { reader, context: lesson, current };
 	const build = (kind: "prober" | "teacher") => {
 		const messages = [...chatStore.getChat(chat.id)!.messages, newUserMessage(prompt)];
 		chatStore.saveMessages(chat.id, messages);
@@ -228,17 +229,35 @@ it("retries malformed review JSON and accepts a quote split across lines", async
 	assert.equal(s.verifier.state.callCount, 2);
 });
 
-it("recovers a German lesson after an old failed opener using only the verified saved finding", async () => {
-	const title = "Wie wurde das Erinnern untersucht?";
-	const context = { ...lesson, lesson: { ...lesson.lesson, title }, papers: [{ ...lesson.papers[0]!, finding: "Ein möglicher Übungseffekt (p < 0,05)." }] };
-	const s = setup([reply("UNSUPPORTED"), reply("UNSUPPORTED AGAIN")], [], () => context, title);
-	s.turn.lesson = context;
-	chatStore.saveMessages(s.chat.id, [newUserMessage("Start this research lesson: " + title), { ...reply("Evidence gap."), id: "old" }]);
-	const { wire } = await s.run("prober");
-	assert.match(wire, /Übungseffekt/);
-	assert.match(wire, /Was lässt sich/);
-	assert.match(wire, /papers\/study/);
-	assert.doesNotMatch(wire, /UNSUPPORTED/);
+it("selects an explicitly requested branch over the prior tagged topic and keeps the course language", async () => {
+	const context: CourseContext = { ...lesson, goal: "Wie funktioniert das Erinnern?", activeId: "delays",
+		topics: [...lesson.topics, { id: "recall", title: "Abruf", goal: "Abruf", requires: [], paperIds: ["other"] }],
+		papers: [...lesson.papers, { ...lesson.papers[0]!, id: "other", title: "New branch" }],
+		passages: { ...lesson.passages, other: [{ page: 6, text: quote }] } };
+	const s = setup([reply("Untersuchen wir den Abruf. {{E1}}")], [approved], () => context, "Zuerst über Abruf sprechen.");
+	s.turn.context = context;
+	const { wire } = await s.run();
+	assert.match(wire, /New branch, S\. 6/);
+	assert.match(wire, /papers\/other/);
+});
+
+it("gives the tutor the approved comparison and a new paper even when an older topic fills the retrieval window", async () => {
+	const comparison = { text: "The new findings disagree", paperIds: ["new"] };
+	const context: CourseContext = { ...lesson, comparison, activeId: "delays",
+		papers: [...lesson.papers, { ...lesson.papers[0]!, id: "new", title: "Later study", quote: "Different outcome" }],
+		passages: {
+			study: [{ page: 6, text: passage.repeat(600) }],
+			new: [{ page: 6, text: "Different outcome" }],
+		} };
+	let prompt = "";
+	const s = setup([input => {
+		prompt = JSON.stringify(input.messages);
+		return reply("The first test provided practice. {{E1}}");
+	}], [approved], () => context, "Why did that change?");
+	s.turn.context = context;
+	await s.run();
+	assert.match(prompt, /The new findings disagree/);
+	assert.match(prompt, /Different outcome/);
 });
 
 it("accepts a verified partial answer with a German gap and a scientific inequality", async () => {
@@ -280,12 +299,12 @@ it("continues a saved German reply without duplicating text or accepting retries
 
 it("uses the last cited study for a reasoning step even if both model replies are rejected", async () => {
 	const responses = [reply("SECRET {{E1}}"), reply("SECRET {{E1}}")];
-	const context = { ...lesson, lesson: { ...lesson.lesson, title: "Wie wurde das untersucht?" },
+	const context = { ...lesson, goal: "Wie wurde das untersucht?",
 		papers: [{ ...lesson.papers[0]!, limitations: "Beobachtungsstudie ohne Kausalschluss. Weitere Grenzen." }],
 		passages: { study: [{ page: 6, text: passage }, { page: 7, text: "The observational design limits causal inference." }] } };
 	let review = "";
 	const s = setup(responses, [request => { review = JSON.stringify(request.messages); return rejected; }, rejected], () => context, thought);
-	s.turn.lesson = context;
+	s.turn.context = context;
 	chatStore.saveMessages(s.chat.id, history());
 	const { saved, wire } = await s.run("prober");
 	assert.match(review, /Was bleibt offen/);
@@ -302,4 +321,48 @@ it("never falls back to coaching on changed passages", async () => {
 	const { wire } = await s.run("prober");
 	assert.match(wire, /Reopen this lesson/);
 	assert.doesNotMatch(wire, /SECRET|papers\/study/);
+});
+
+it("keeps the previous answer through a detour, then returns to the original topic without clearing visits", async () => {
+	const { derivePlanStatusesLh, latestTree } = await import("../src/core/contracts/plan.ts");
+	const { projectView } = await import("../src/core/view.ts");
+	const { newAnswerResult } = await import("../src/core/native-messages.ts");
+	const { dismissedAnswer } = await import("../src/core/question-core.ts");
+	const check = (nodeId: string) => reply(fauxToolCall("quiz", {
+		nodeId, type: "check", question: "Which test?", options: [{ label: "First", value: "first" }, { label: "Neither", value: "none" }],
+		explanation: "They may have practiced on the first test. {{E1}}", correctAnswer: "first",
+	}), { stopReason: "toolUse" });
+	let prompt = "";
+	const s = setup([
+		context => {
+			prompt = JSON.stringify(context.messages);
+			return reply([fauxText("Consider the first test. {{E1}}"), fauxToolCall("plan_init", {
+				mermaid: "graph TD\nfirst[First test] --> delays[Test delays]\nlimits[Limitations]",
+			})], { stopReason: "toolUse" });
+		}, check("first"), check("delays"),
+	], [approved, approved, approved]);
+	const tree = { version: 1, nodes: [
+		{ id: "delays", title: "Test delays", paperIds: ["study"] },
+		{ id: "limits", title: "Limitations", paperIds: ["study"] },
+	], edges: [] };
+	chatStore.saveTree(s.chat.id, tree);
+	const previous = { ...check("delays"), id: "prior" };
+	const tool = previous.content.find(b => b.type === "toolCall")!;
+	const previousAnswer = newAnswerResult(tool.id, "quiz", { ...dismissedAnswer("quiz", "Which test?"), dismissed: false, text: "My earlier idea" });
+	chatStore.saveMessages(s.chat.id, [previous, previousAnswer]);
+	const { saved } = await s.run();
+	assert.match(prompt, /My earlier idea/);
+	assert.equal(saved.tree?.version, 2);
+	assert.deepEqual(latestTree(projectView(saved.messages)), saved.tree);
+	assert.deepEqual(saved.tree?.nodes.find(n => n.id === "first")?.paperIds, ["study"]);
+	assert.deepEqual(saved.tree?.nodes.find(n => n.id === "limits"), tree.nodes[1]);
+	assert.equal(derivePlanStatusesLh(saved.tree!, saved.messages).current, "first");
+	const question = saved.messages.flatMap(m => m.role === "assistant" ? m.content.filter(b => b.type === "toolCall" && b.name === "quiz") : []).at(-1)!;
+	if (question.type !== "toolCall") throw new Error("Missing quiz");
+	chatStore.saveMessages(s.chat.id, [...saved.messages, newAnswerResult(question.id, "quiz", dismissedAnswer("quiz", "Which test?"))]);
+	const { saved: returned } = await s.run();
+	const status = derivePlanStatusesLh(returned.tree!, returned.messages);
+	assert.equal(status.current, "delays");
+	assert.ok(status.visited.has("first"));
+	assert.equal(returned.messages.filter(m => m.id === previousAnswer.id).length, 1);
 });

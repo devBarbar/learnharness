@@ -35,8 +35,9 @@ struct Failure: Decodable, LocalizedError {
 
 struct Session: Decodable {
     let lessonSources: [LessonSource]?
-    struct CourseBinding: Decodable { let courseId, lessonId: String }
+    struct CourseBinding: Decodable { let courseId: String; let lessonId: String? }
     let course: CourseBinding?
+    let readOnly: Bool?
     struct Entry: Codable, Equatable {
         let role, text: String
         var image: String? = nil
