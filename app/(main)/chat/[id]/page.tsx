@@ -23,6 +23,7 @@ export default async function ChatPage({
 		<Chat
 			key={chat.id}
 			chatId={chat.id}
+			course={chat.course}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
 			// Wave D: the record IS native agent history — the client view is

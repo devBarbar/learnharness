@@ -1,0 +1,178 @@
+import React from "react";
+(globalThis as Record<string, unknown>).React = React;
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { Course, Brief, Paper } from "../src/core/contracts/research-course.ts";
+import { ResearchCourses, CoursePanel, ApprovedCourse } from "../components/research-course.tsx";
+import { ReviewBrief } from "../components/research-brief.tsx";
+import { PaperCitation } from "../components/paper-citation.tsx";
+import { MessageResponse } from "../components/ai-elements/message.tsx";
+import { mdComponents } from "../components/md-blocks.tsx";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+
+const paper: Paper = {
+	id: "paper_1", title: "Recall in school", doi: "10.1/test", year: 2020, journal: "Journal",
+	url: "https://example.test/article", format: "pdf", checksum: "abc", accessed: "2020-05-01",
+	reviewEvidence: "Reviewed article", kind: "study", population: "Schoolchildren", design: "Experiment",
+	finding: "Better recall", limitations: "Repeated test", page: 6, quote: "A first test could help recall.",
+};
+const brief: Brief = {
+	summary: "Five-week recall", papers: [paper], gaps: [{ title: "Adults", reason: "No eligible sample", url: "javascript:alert(1)" }],
+	conflicts: ["Different follow-up results"], searches: ["retrieval practice"],
+};
+const draft: Course = {
+	id: "course_1", revision: 3, goal: "Recall", updated: "2020-05-01", limit: 6, status: "review", activity: "",
+	usage: { tokens: 10, cost: 0.1 }, progress: {}, draft: brief,
+};
+const lesson = { id: "l1", title: "The first test", goal: "Interpret Figure 2", paperIds: [paper.id], requires: [] };
+const ready: Course = {
+	...draft, status: "ready", draft: undefined, current: { version: 1, brief, lessons: [lesson] },
+	progress: { l1: { chatId: "chat_1", done: true, note: "Check practice effect" } },
+};
+
+test("a partial brief distinguishes coverage, conflicts and gaps and only links the reviewed draft", () => {
+	const html = renderToStaticMarkup(<ReviewBrief course={draft} submit={() => assert.fail()} />);
+	for (const item of ["Better recall", "Repeated test", "Different follow-up results", "No eligible sample",
+		"Exclude Recall in school", "draft=3&amp;page=6", "Approve and build roadmap"]) assert.ok(html.includes(item), item);
+	assert.doesNotMatch(html, /javascript:|Start lesson/);
+	const empty = renderToStaticMarkup(<ReviewBrief course={{ ...draft, draft: { ...brief, papers: [] } }} submit={() => assert.fail()} />);
+	assert.match(empty, /No eligible full texts/);
+	assert.match(empty, /<button[^>]*disabled[^>]*>Approve and build roadmap/);
+});
+
+test("roadmap resumes linked lessons and keeps approved page locators and learner progress", () => {
+	const html = renderToStaticMarkup(<ApprovedCourse course={ready} submit={() => assert.fail()} question="" />);
+	for (const item of ["1 of 1 complete", "Check practice effect", "Resume", "v=1&amp;page=6", "Research this question"]) assert.ok(html.includes(item), item);
+	assert.doesNotMatch(html, /draft=/);
+});
+
+test("the lesson Markdown renderer keeps old version links clickable and drops arbitrary targets", () => {
+	const html = renderToStaticMarkup(<MessageResponse components={{ ...mdComponents, a: PaperCitation }}>
+		{"[Figure 2](/api/research/course_1/papers/paper_1?v=1&page=5) [untrusted](https://example.test)"}
+	</MessageResponse>);
+	assert.match(html, /href="\/api\/research\/course_1\/papers\/paper_1\?v=1&amp;page=5"/);
+	assert.doesNotMatch(html, /href="https:/);
+});
+
+test("home does no research on mount, and selecting a saved brief starts no search", async () => {
+	const requests: string[] = [];
+	const ui = await mountPluginChrome({ activate() {} }, <ResearchCourses topic="Memory" disabled={false} />, {
+		fetch: async (url, init) => {
+			requests.push((init?.method ?? "GET") + " " + url);
+			return Response.json(String(url) === "/api/research" ? { courses: [draft] } : { course: draft });
+		},
+	});
+	try {
+		assert.deepEqual(requests, []);
+		await ui.click(ui.document.querySelector("button")!);
+		assert.deepEqual(requests, ["GET /api/research"]);
+		const saved = Array.from(ui.document.querySelectorAll("button")).find(node => node.textContent?.includes("Recall"));
+		assert.ok(saved);
+		await ui.click(saved);
+		assert.deepEqual(requests, ["GET /api/research", "GET /api/research/course_1"]);
+		assert.match(ui.document.body.textContent!, /Review the research brief/);
+	} finally { await ui.close(); }
+});
+
+for (const approve of [false, true]) test(approve ? "approve all proposed additions together" : "decline without changing the course", async () => {
+	const writes: unknown[] = [];
+	let course: Course = {
+		...ready, status: "review", draft: { ...brief, papers: [{ ...paper, id: "paper_2", title: "Delayed test" }] },
+		proposed: [lesson], changes: "Longer follow-up",
+	};
+	const ui = await mountPluginChrome({ activate() {} }, <CoursePanel id={course.id} close={() => {}} />, {
+		fetch: async (_url, init) => {
+			if (init?.body) {
+				writes.push(JSON.parse(String(init.body)));
+				course = { ...ready, current: { ...ready.current!, version: approve ? 2 : 1 } };
+			}
+			return Response.json({ course });
+		},
+	});
+	try {
+		assert.match(ui.document.body.textContent!, /The roadmap would stay the same/);
+		assert.match(ui.document.body.textContent!, /Longer follow-up/);
+		assert.ok(ui.document.querySelector('a[href$="paper_2?draft=3&page=6"]'));
+		assert.ok(ui.document.querySelector('a[href$="paper_1?v=1&page=6"]'));
+		assert.deepEqual(writes, []);
+		const button = Array.from(ui.document.querySelectorAll("button")).find(node => node.textContent === (approve ? "Approve changes" : "Keep current course"));
+		assert.ok(button);
+		await ui.click(button);
+		assert.deepEqual(writes, [{ action: approve ? "approve" : "decline", revision: 3 }]);
+		assert.match(ui.document.body.textContent!, approve ? /Version 2/ : /Version 1/);
+		assert.match(ui.document.body.textContent!, /Check practice effect/);
+		assert.doesNotMatch(ui.document.body.textContent!, /Proposed additions/);
+	} finally { await ui.close(); }
+});
+
+test("stale approvals show a conflict and never replay approval for the new version", async () => {
+	let latest = draft;
+	const writes: unknown[] = [];
+	const ui = await mountPluginChrome({ activate() {} }, <CoursePanel id={draft.id} close={() => {}} />, {
+		fetch: async (_url, init) => {
+			if (init?.body) {
+				writes.push(JSON.parse(String(init.body)));
+				latest = { ...draft, revision: 4, draft: { ...brief, summary: "Updated scope" } };
+				return Response.json({ error: "Review the latest version" }, { status: 409 });
+			}
+			return Response.json({ course: latest });
+		},
+	});
+	try {
+		const approve = Array.from(ui.document.querySelectorAll("button")).find(node => node.textContent === "Approve and build roadmap");
+		assert.ok(approve);
+		await ui.click(approve);
+		assert.match(ui.document.body.textContent!, /Review the latest version/);
+		const reload = Array.from(ui.document.querySelectorAll("button")).find(node => node.textContent === "Reload");
+		assert.ok(reload);
+		await ui.click(reload);
+		assert.match(ui.document.body.textContent!, /Updated scope/);
+		assert.ok(ui.document.querySelector('a[href$="paper_1?draft=4&page=6"]'));
+		assert.deepEqual(writes, [{ revision: 3, action: "approve" }]);
+	} finally { await ui.close(); }
+});
+
+test("a citation opens the saved passage in place with a download of the same PDF", async () => {
+	const href = "/api/research/course_1/papers/paper_1?v=1&page=6";
+	const requests: string[] = [];
+	const ui = await mountPluginChrome({ activate() {} }, <PaperCitation href={href}>Page 6</PaperCitation>, {
+		fetch: async url => {
+			requests.push(String(url));
+			return Response.json({ title: "Test", page: 6, pages: 7, text: "First test context", format: "pdf" });
+		},
+	});
+	try {
+		assert.deepEqual(requests, []);
+		await ui.click(ui.document.querySelector("a")!);
+		assert.deepEqual(requests, [href + "&view=text"]);
+		assert.match(ui.document.body.textContent!, /First test context/);
+		assert.equal(ui.document.querySelector("a[download]")?.getAttribute("href"), href);
+	} finally { await ui.close(); }
+});
+
+test("researching from a lesson waits for an explicit submit and keeps current course evidence available", async () => {
+	const writes: unknown[] = [];
+	let course = ready;
+	const ui = await mountPluginChrome({ activate() {} },
+		<CoursePanel id={course.id} lesson={{ courseId: course.id, lessonId: "l1" }} question="What about adults?" close={() => {}} />, {
+		fetch: async (_url, init) => {
+			if (init?.body) {
+				writes.push(JSON.parse(String(init.body)));
+				course = { ...ready, status: "searching", activity: "Searching for adult samples" };
+			}
+			return Response.json({ course });
+		},
+	});
+	try {
+		const form = ui.document.querySelector('textarea[name="question"]')?.closest("form");
+		assert.ok(form);
+		assert.deepEqual(writes, []);
+		const { act } = React;
+		await act(async () => { form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		assert.deepEqual(writes, [{ revision: 3, action: "expand", question: "What about adults?" }]);
+		assert.match(ui.document.body.textContent!, /Searching for adult samples/);
+		assert.match(ui.document.body.textContent!, /Stop/);
+		assert.ok(ui.document.querySelector('a[href$="paper_1?v=1&page=6"]'));
+	} finally { await ui.close(); }
+});

@@ -31,6 +31,19 @@ Sessions are saved locally, including earlier messages when context is compacted
 
 To save a readable transcript, right-click a teaching or practice session in the sidebar and choose **Export as Markdown**. The export includes recorded learner answers, thinking (including reading notes and practice working), offered and selected question options (and any written Other answer), self-reported confidence when available, and the correct options, explanations, or reference answers revealed after submission. Session and message times use the server's local time zone (your machine in the desktop app), with a numeric UTC offset and seconds precision. It does not include model reasoning, image attachments, or separate side-question conversations. Older sessions may not have all these fields. Review the transcript for private information before sharing it.
 
+## Learn from scientific papers
+
+1. Select **Research courses** above the home composer. Enter a goal, such as “How long does retrieval practice help schoolchildren remember facts?” Choose how many candidates to check per search (1–20, initially 6), then select **Start research**. Leave the desktop app running. You can close the course window, stop the search, or retry interrupted work.
+2. Read the brief. Check the findings, caveats, disagreements, and gaps. Open a paper to inspect the saved text. You can exclude papers or ask for a different focus before choosing **Approve and build roadmap**. A course needs at least one eligible paper.
+3. Choose **Start lesson** on the roadmap. Each lesson has its own Teach conversation. **Resume** reopens it. In a lesson, open **Course** to save a note, mark the lesson complete, or switch lessons. Later lessons can use your notes and recent answers for pacing.
+4. Open citations to read the saved passage. If the papers leave something unanswered, choose **Research this question** and submit a follow-up. Review the proposed additions and roadmap changes. **Keep current course** discards the proposal. **Approve changes** makes the new collection available on the next turn. Ask the question again. Earlier links still open the version used for that answer.
+
+The search covers ten selected PLOS and Frontiers journals. It uses OpenAlex with a PLOS fallback, checks publication records against Crossref, and looks for publisher confirmation of peer review and open access. Only readable studies and reviews qualify. Inaccessible candidates appear as gaps. An empty search cannot establish that no evidence exists.
+
+The desktop data directory holds the course, original PDFs or full-text HTML, and extracted passages under `research-courses`. Search terms go to literature services. Your configured models receive the goal, selected excerpts, and relevant lesson context. Research and reply verification use additional model calls and can incur charges. Configure the Researcher and Strong models and allow background use for the connections you choose. Antigravity cannot run verified lessons.
+
+Course lessons use text and lesson questions. They exclude attached files, side chats, unrelated session memory, and plugin tools. The tutor waits for a separate model check before displaying a reply. This can add latency and the model can still misread a paper. Follow the citation to check important claims.
+
 ## Dictation
 
 Choose an engine under **Settings → Providers → Dictation**. Existing Deepgram setups continue to work without changing settings; otherwise choose an engine explicitly, even if you already have API keys for other services.
