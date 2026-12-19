@@ -133,7 +133,12 @@ private enum CardPreview: Decodable {
 private struct CardGenerator: View {
     struct Sources: Decodable {
         struct Node: Decodable, Identifiable { let id, name, statement: String }
+        struct Session: Decodable, Identifiable {
+            let id, title: String
+            let conceptIds: [String]
+        }
         let nodes: [Node]
+        let sessions: [Session]?
     }
     let client: Client
     let library: CardLibrary
@@ -216,14 +221,26 @@ private struct CardGenerator: View {
             }
         }
         Button { pickingFile = true } label: { Label("Choose PDF or text file", systemImage: "doc.badge.plus") }
-        Section("Learned material · \(selection.count) selected") {
-            if let sources {
+        if let sources {
+            let sessions = sources.sessions ?? []
+            Section("Learned material · \(selection.count) selected") {
                 if sources.nodes.isEmpty {
                     Text("No learned material yet. Choose a file or complete a lesson.").foregroundStyle(.secondary)
                 } else {
-                    TextField("Search concepts", text: $search)
-                    let matches = sources.nodes.filter { search.isEmpty || ($0.name + " " + $0.statement).localizedCaseInsensitiveContains(search) }
-                    if matches.isEmpty { ContentUnavailableView.search(text: search) }
+                    TextField(sessions.isEmpty ? "Search concepts" : "Search sessions or concepts", text: $search)
+                }
+            }
+            let groups = sessions.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+            let matches = sources.nodes.filter { search.isEmpty || ($0.name + " " + $0.statement).localizedCaseInsensitiveContains(search) }
+            if !groups.isEmpty {
+                Section("Sessions") {
+                    ForEach(groups) { session in
+                        sessionRow(session)
+                    }
+                }
+            }
+            if !matches.isEmpty {
+                Section("Concepts") {
                     ForEach(matches) { node in
                         Button {
                             if !selection.insert(node.id).inserted { selection.remove(node.id) }
@@ -238,8 +255,30 @@ private struct CardGenerator: View {
                         }.accessibilityAddTraits(selection.contains(node.id) ? .isSelected : [])
                     }
                 }
+            } else if groups.isEmpty && !sources.nodes.isEmpty {
+                ContentUnavailableView.search(text: search)
             }
         }
+    }
+
+    private func sessionRow(_ session: Sources.Session) -> some View {
+        let count = session.conceptIds.count(where: selection.contains)
+        let all = count == session.conceptIds.count
+        let icon = all ? "checkmark.circle.fill" : count == 0 ? "circle" : "minus.circle.fill"
+        return Button {
+            if all { selection.subtract(session.conceptIds) }
+            else { selection.formUnion(session.conceptIds) }
+        } label: {
+            HStack {
+                Image(systemName: icon)
+                Text(session.title).foregroundStyle(.primary)
+                Spacer()
+                Text("\(count)/\(session.conceptIds.count)").monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityLabel(session.title)
+        .accessibilityValue("\(count) of \(session.conceptIds.count) concepts selected")
+        .accessibilityAddTraits(all ? .isSelected : [])
     }
 
     private func prepare(_ body: [String: Any]) async {

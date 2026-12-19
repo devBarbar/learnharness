@@ -72,7 +72,9 @@ test("paired selection previews before generation, retries once and shows the sa
 	stores.graphStore.appendNode({ ...node, createdAt: new Date().toISOString(), aliases: ["private"],
 		provenance: [{ chatId: lesson.id, messageId: "private" }] });
 	assert.equal((await post({ action: "card-sources" }, false)).status, 403);
-	assert.deepEqual(await (await post({ action: "card-sources" })).json(), { nodes: [node] });
+	assert.deepEqual(await (await post({ action: "card-sources" })).json(), {
+		nodes: [node], sessions: [{ id: lesson.id, title: "Waves", conceptIds: [node.id] }],
+	});
 	const preview = (propositionIds: unknown) => post({ action: "preflight-cards", propositionIds });
 	for (const ids of [[], [3], [node.id, node.id]]) assert.equal((await preview(ids)).status, 400);
 	assert.equal((await preview(["missing"])).status, 409);
@@ -99,6 +101,35 @@ test("paired selection previews before generation, retries once and shows the sa
 	assert.equal(saved.batch.added, 1);
 	assert.equal(saved.decks[0].name, "Waves");
 	assert.equal(saved.decks[0].cards[0].question, card.question);
+});
+
+test("session picks include shared premises once per session and omit practice and empty sessions", async t => {
+	const tasks = await flashcards(t);
+	const first = stores.chatStore.createChat("Motion");
+	const second = stores.chatStore.createChat("Motion");
+	const practice = stores.chatStore.createChat("private drill", "practice");
+	stores.chatStore.createChat("Empty");
+	const createdAt = new Date().toISOString();
+	const add = (id: string, chatId: string, premises: string[] = []) => {
+		const provenance = [{ chatId, messageId: "private" }];
+		stores.graphStore.appendNode({ id, name: id, statement: id, aliases: [], createdAt, provenance });
+		if (premises.length) stores.graphStore.appendChain({ id: "arg_" + id, premises, conclusion: id, createdAt, provenance });
+	};
+	add("speed", first.id);
+	add("velocity", first.id, ["speed"]);
+	add("distance", second.id, ["speed"]);
+	add("time", second.id, ["speed", "distance"]);
+	add("drill", practice.id, ["speed"]);
+	const result = await (await post({ action: "card-sources" })).json();
+	const members = (id: string) => result.sessions.find((s: { id: string }) => s.id === id).conceptIds;
+	assert.deepEqual(members(first.id).sort(), ["speed", "velocity"]);
+	assert.deepEqual(members(second.id).sort(), ["distance", "speed", "time"]);
+	assert.equal(result.sessions.filter((s: { title: string }) => s.title === "Motion").length, 2);
+	assert.doesNotMatch(JSON.stringify(result), /private|Empty/);
+	const propositionIds = [...new Set([...members(first.id), ...members(second.id)])];
+	const plan = await (await post({ action: "preflight-cards", propositionIds })).json();
+	assert.equal(plan.propositionCount, 4);
+	assert.equal(tasks.length, 0);
 });
 
 test("file uploads enforce pairing, preserve PDF notices and retry only unfinished work", async t => {

@@ -53,6 +53,19 @@ export function chainsForSelection(
 	return included.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
+export function chainMembersBySource(chains: readonly ReasoningChain[], byId: ReadonlyMap<string, GraphNode>) {
+	const membership = new Map<string, Set<string>>();
+	for (const chain of chains) {
+		const birth = byId.get(chain.conclusion)?.provenance[0]?.chatId;
+		if (!birth) continue;
+		const members = membership.get(birth) ?? new Set<string>();
+		for (const id of chain.premises) members.add(id);
+		members.add(chain.conclusion);
+		membership.set(birth, members);
+	}
+	return membership;
+}
+
 /** A chain as one world-facing line — the propositions' NAMES joined
  *  by the derivation arrow: "Premise one, Premise two → Conclusion"; a
  *  singleton shows its "(no premises)" marker. Pure + browser-safe.

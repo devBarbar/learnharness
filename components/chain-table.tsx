@@ -65,7 +65,7 @@ import {
 	ListTreeIcon,
 	SearchIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import { chainMembersBySource, chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
@@ -198,17 +198,7 @@ export function ChainTableBody({
 	const sourceChains = useMemo(() => chains.filter((chain) =>
 		!hiddenSourceIds.has(byId.get(chain.conclusion)?.provenance[0]?.chatId ?? "")), [chains, byId, hiddenSourceIds]);
 	const searching = query.trim() !== "";
-	const allSourceNodes = useMemo(() => {
-		const membership = new Map<string, Set<string>>();
-		for (const chain of sourceChains) {
-			const birth = byId.get(chain.conclusion)?.provenance[0]?.chatId;
-			if (!birth) continue;
-			const members = membership.get(birth) ?? new Set<string>();
-			for (const id of [...chain.premises, chain.conclusion]) members.add(id);
-			membership.set(birth, members);
-		}
-		return membership;
-	}, [sourceChains, byId]);
+	const allSourceNodes = useMemo(() => chainMembersBySource(sourceChains, byId), [sourceChains, byId]);
 
 	// The fuzzy filter: a chain is visible when ANY member matches on
 	// name, aliases, or statement; chains rank by best member score.

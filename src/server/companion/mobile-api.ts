@@ -3,6 +3,7 @@ import { todayHistory, studySelection } from "../study.ts";
 import { getPluginHost } from "../plugins.ts";
 import { isPluginHostError } from "../plugin-host.ts";
 import { getGraph } from "../../core/graph.ts";
+import { chainMembersBySource, chainsForSelection } from "../../core/chains.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
 import { turnFailure } from "../turn-runs.ts";
 import { stores } from "../stores.ts";
@@ -131,8 +132,14 @@ async function cards(body: MobileRequest) {
 			return value.trim();
 		};
 		if (body.action === "card-sources") {
-			const { nodes } = getGraph(stores.graphStore);
-			return mobileJson({ nodes: nodes.map(({ id, name, statement }) => ({ id, name, statement })) });
+			const { nodes, chains } = getGraph(stores.graphStore);
+			const byId = new Map(nodes.map(node => [node.id, node]));
+			const members = chainMembersBySource(chainsForSelection(nodes, chains), byId);
+			const sessions = stores.chatStore.listChats().flatMap(({ id, title, kind }) => {
+				const ids = members.get(id);
+				return kind !== "practice" && ids ? [{ id, title, conceptIds: [...ids] }] : [];
+			});
+			return mobileJson({ nodes: nodes.map(({ id, name, statement }) => ({ id, name, statement })), sessions });
 		}
 		if (body.action === "preflight-cards") {
 			const ids = body.propositionIds;
