@@ -101,6 +101,9 @@ struct Home: View {
         NavigationSplitView(preferredCompactColumn: $preferredColumn) {
                     List {
                         Section("Study") {
+                            Button { preferredColumn = .detail; path = ["research"] } label: {
+                                Label("Research courses", systemImage: "books.vertical")
+                            }
                             ForEach(StudyArea.allCases) { area in
                                 Button { switchTo(area) } label: {
                                     Label(area.rawValue, systemImage: area.icon)
@@ -238,11 +241,16 @@ struct Home: View {
                 }
             }
             .navigationDestination(for: String.self) { id in
-                if id == "review" { Flashcards(client: client) }
+                if id == "research" { CourseLibrary(client: client) { path.append("course:" + $0) } }
+                else if id.hasPrefix("course:") {
+                    ResearchDetail(client: client, courseId: String(id.dropFirst(7))) { path.append($0) }
+                }
+                else if id == "review" { Flashcards(client: client) }
                 else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5))) }
                 else {
                     Conversation(client: client, id: id, practice: lessons?.first { $0.id == id }?.kind == "practice",
-                                 canMove: folders != nil, editVersion: editVersion, edit: { editing = $0 }, reload: load).id(id)
+                                 canMove: folders != nil, editVersion: editVersion, edit: { editing = $0 }, reload: load,
+                                 openLesson: { if $0 != id { path.append($0) } }).id(id)
                 }
             }
         }
@@ -267,6 +275,7 @@ struct Home: View {
                 if let reviewError { Text(reviewError).foregroundStyle(.red) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) {
                     StudyTile(name: "New lesson", icon: "book.fill", color: .teal) { begin("teach") }
+                    StudyTile(name: "Research courses", icon: "books.vertical.fill", color: .teal) { path.append("research") }
                     StudyTile(name: "Practice", icon: "pencil.and.outline", color: .indigo) { begin("practice") }
                     if let report, report.mix.count > 1 {
                         StudyTile(name: "Mixed practice", icon: "shuffle", color: .orange) { begin("practice", report.mix) }

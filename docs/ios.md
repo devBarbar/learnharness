@@ -31,6 +31,12 @@ Lessons, questions, practice and flashcards use bundled Markdown and KaTeX for t
 
 The + beside the draft opens dictation, handwriting and text import. On-device dictation requires a supported language and microphone and speech permissions. Import text from a UTF-8 document, an unlocked PDF with selectable text or an image. Review the draft before sending. The original stays on your device. Choose files up to 20 MB, PDFs up to 250 pages and excerpts up to 30,000 UTF-16 units. The existing Safari notebook still follows the desktop window.
 
+## Research courses
+
+Open **Research courses** from Today or the iPad sidebar. The paired desktop runs the [research and teaching workflow](getting-started.md#learn-from-scientific-papers). You can leave the phone or tablet while it searches. Return to the course to review gaps, exclude papers, adjust the search, and approve the roadmap.
+
+Tap a lesson to start or resume it. Use the book button to save a note, mark the lesson complete, or request more research. Review proposed changes before adding the papers. **Cited passages** opens the saved page or section on your device. The desktop also offers the original PDF. If another device has changed a review, refresh and check the new version before approving.
+
 ## Answer by hand
 
 Tap the pencil in the toolbar or choose **Write in notebook** from the input menu. The notebook follows the lesson open in the app even if the desktop is showing a different one. Safari still follows the desktop. Both use the same saved pages. Finish saving before switching devices.
