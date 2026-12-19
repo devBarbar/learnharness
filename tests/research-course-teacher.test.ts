@@ -42,7 +42,7 @@ const lesson: LessonContext = {
 	},
 };
 
-function setup(steps: FauxResponseStep[], reviews: FauxResponseStep[], current: CourseTurn["current"] = () => lesson) {
+function setup(steps: FauxResponseStep[], reviews: FauxResponseStep[], current: CourseTurn["current"] = () => lesson, prompt = "What did the first test change?") {
 	const chat = chatStore.createChat("lesson", undefined, binding);
 	const main = createFauxCore({});
 	const verifier = createFauxCore({});
@@ -54,7 +54,7 @@ function setup(steps: FauxResponseStep[], reviews: FauxResponseStep[], current: 
 	const ctx = { chatId: chat.id, chatStore, deliver() {} };
 	const turn = { reader, lesson, current };
 	const build = (kind: "prober" | "teacher") => {
-		const messages = [...chatStore.getChat(chat.id)!.messages, newUserMessage("What did the first test change?")];
+		const messages = [...chatStore.getChat(chat.id)!.messages, newUserMessage(prompt)];
 		chatStore.saveMessages(chat.id, messages);
 		return createCourseAgent(kind, ctx, turn, {
 			chatId: chat.id, engine, messages, onUsage: step => usage.push(step),
@@ -100,7 +100,7 @@ it("withholds every part of a rejected plan before execution, stream, replay or 
 	assert.equal(saved.tree, undefined);
 	assert.equal(s.verifier.state.callCount, 1);
 	for (const text of [wire, replay, JSON.stringify(saved)]) {
-		assert.match(text, /Evidence gap/);
+		assert.match(text, /same papers/);
 		assert.doesNotMatch(text, /SECRET_|plan_init/);
 	}
 });
@@ -133,7 +133,7 @@ it("rejects invented locations, raw links, uncited outputs and forbidden tools e
 	]) {
 		const s = setup([draft], [approved]);
 		const { wire, saved } = await s.run();
-		assert.match(wire, /Evidence gap/);
+		assert.match(wire, /same papers|Reopen this lesson/);
 		assert.doesNotMatch(wire + JSON.stringify(saved), /SECRET_/);
 		assert.equal(s.verifier.state.callCount, 0);
 	}
@@ -149,7 +149,7 @@ it("withholds mismatched passages, irrelevant pages, unverifiable verdicts and s
 		setup([answer], [approved], () => ({ ...lesson, passages: { study: [{ page: 6, text: "changed" }] } })),
 	]) {
 		const { wire, saved } = await s.run();
-		assert.match(wire, /Evidence gap/);
+		assert.match(wire, /same papers|Reopen this lesson/);
 		assert.doesNotMatch(wire + JSON.stringify(saved), /SECRET_/);
 	}
 });
@@ -209,4 +209,41 @@ it("refuses images, practice, external jobs and missing evidence before saving i
 	chatStore.saveMessages(id, [question, { ...reply("", { stopReason: "error" }), id: "fail" }]);
 	assert.equal((await handleChatInput(id, { type: "retry" })).status, 409);
 	assert.equal(chatStore.getChat(id)?.messages.length, 2);
+});
+
+it("repairs an unsupported answer without publishing the discarded draft and counts the extra calls", async () => {
+	const s = setup([reply("SECRET_CAUSE {{E1}}"), reply("Possible extra practice. {{E1}}")], [rejected, approved]);
+	const { wire, saved } = await s.run("prober");
+	assert.match(wire, /Possible extra practice/);
+	assert.doesNotMatch(wire + JSON.stringify(saved), /SECRET_CAUSE|Evidence gap/);
+	assert.equal(s.usage.length, 4);
+});
+
+it("retries malformed review JSON and accepts a quote split across lines", async () => {
+	const s = setup([reply("Possible extra practice. {{E1}}")], [reply("broken"), reply(JSON.stringify({
+		approved: true, citations: [{ id: "E1", quote: "first test may\nhave provided" }],
+	}))]);
+	const { wire } = await s.run();
+	assert.match(wire, /Possible extra practice/);
+	assert.equal(s.verifier.state.callCount, 2);
+});
+
+it("recovers a German lesson after an old failed opener using only the verified saved finding", async () => {
+	const title = "Wie wurde das Erinnern untersucht?";
+	const context = { ...lesson, lesson: { ...lesson.lesson, title }, papers: [{ ...lesson.papers[0]!, finding: "Ein möglicher Übungseffekt (p < 0,05)." }] };
+	const s = setup([reply("UNSUPPORTED"), reply("UNSUPPORTED AGAIN")], [], () => context, title);
+	s.turn.lesson = context;
+	chatStore.saveMessages(s.chat.id, [newUserMessage("Start this research lesson: " + title), { ...reply("Evidence gap."), id: "old" }]);
+	const { wire } = await s.run("prober");
+	assert.match(wire, /Übungseffekt/);
+	assert.match(wire, /Was lässt sich/);
+	assert.match(wire, /papers\/study/);
+	assert.doesNotMatch(wire, /UNSUPPORTED/);
+});
+
+it("accepts a verified partial answer with a German gap and a scientific inequality", async () => {
+	const s = setup([reply("Ergebnis mit p < alpha. {{E1}} Forschungslücke bei Erwachsenen.")], [approved]);
+	const { wire } = await s.run();
+	assert.match(wire, /Forschungslücke/);
+	assert.equal(s.verifier.state.callCount, 1);
 });

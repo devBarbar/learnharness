@@ -264,6 +264,7 @@ export function ApprovedCourse({ course, submit, lesson, question }: {
 }) {
 	const edition = course.current!;
 	const [followUp, setFollowUp] = useState(question);
+	const [limit, setLimit] = useState(String(course.limit));
 	const [confirming, setConfirming] = useState(false);
 	const progress = lesson && course.progress[lesson.lessonId];
 	const complete = edition.lessons.filter(l => course.progress[l.id]?.done).length;
@@ -281,9 +282,10 @@ export function ApprovedCourse({ course, submit, lesson, question }: {
 					className="mt-2 block w-full resize-y rounded-md border bg-background p-2 font-normal" />
 			</label>
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<p className="max-w-sm text-xs text-muted-foreground">Check up to {course.limit} papers. Review additions before they affect lessons. Model charges may apply.</p>
-				{confirming ? <ConfirmSearch limit={course.limit} cancel={() => setConfirming(false)}
-					confirm={() => { setConfirming(false); submit({ action: "expand", question: followUp.trim() }); }} /> :
+				<p className="max-w-sm text-xs text-muted-foreground">Check up to <input type="number" required min={1} max={40} className="w-16 rounded border bg-background p-1" value={limit}
+					onChange={event => { setConfirming(false); setLimit(event.target.value); }} /> papers. Review additions before they affect lessons. Model charges may apply.</p>
+				{confirming ? <ConfirmSearch limit={Number(limit)} cancel={() => setConfirming(false)}
+					confirm={() => { setConfirming(false); submit({ action: "expand", question: followUp.trim(), ...(Number(limit) !== course.limit && { limit: Number(limit) }) }); }} /> :
 					<Button type="submit" disabled={!followUp.trim()} variant="outline" size="sm">Search for papers</Button>}
 			</div>
 		</form></details>}
@@ -311,7 +313,7 @@ export function ApprovedCourse({ course, submit, lesson, question }: {
 		</section>
 		<details className="rounded-lg border p-3">
 			<summary className="cursor-pointer font-medium">Approved papers and gaps ({edition.brief.papers.length})</summary>
-			<div className="mt-3"><Evidence brief={edition.brief} course={course} /></div>
+			<div className="mt-3"><Evidence brief={edition.brief} course={course} check={confirming ? undefined : submit} /></div>
 		</details>
 	</>;
 }

@@ -45,7 +45,7 @@ function mergeBrief(base: Brief | undefined, additions: Brief, excluded: string[
 		}
 	}
 	const checked = included.size + [...outcomes.values()].filter(g => g.stage !== "deferred" || g.attempts).length;
-	const leads = new Map([...(additions.leads ?? []), ...(base.leads ?? [])]
+	const leads = new Map([...(base.leads ?? []), ...(additions.leads ?? [])]
 		.filter(p => !included.has(p.doi.toLowerCase()) && !outcomes.has(p.doi.toLowerCase())).map(p => [p.doi.toLowerCase(), p]));
 	return {
 		checked, papers, gaps: [...outcomes.values(), ...details],
@@ -80,7 +80,7 @@ function publish(c: CourseRecord, lessons: Edition["lessons"]) {
 	// A published edition has no active queue. Retain the unchecked titles as unverified links.
 	const waiting = brief.gaps.filter(g => g.stage === "deferred");
 	if (waiting.length) {
-		brief.leads = [...waiting.map(g => ({ title: g.title, doi: g.url!.slice("https://doi.org/".length) })), ...(brief.leads ?? [])].slice(0, 120);
+		brief.leads = [...waiting.map(g => ({ title: g.title, pmcid: g.pmcid, availability: "ready" as const, doi: g.url!.slice("https://doi.org/".length) })), ...(brief.leads ?? [])].slice(0, 120);
 		brief.gaps = brief.gaps.filter(g => g.stage !== "deferred");
 	}
 	if (c.current) c.history.push(c.current);
@@ -92,6 +92,7 @@ function finishReview(c: CourseRecord) {
 	c.status = "ready";
 	c.activity = "";
 	c.excluded = [];
+	delete c.leadBatch;
 	delete c.error;
 	delete c.draft;
 	delete c.proposed;
@@ -186,8 +187,11 @@ export function createCourseService(deps = {
 		});
 		try {
 			const engine = deps.engine();
-			if (task === "research" || task === "checks") {
+			if (task === "research" || task === "checks" || task === "leads") {
+				const targeted = task !== "research";
+				const batch = task === "leads" ? initial.leadBatch : undefined;
 				const base = initial.draft;
+				const leadChecks = batch && (base?.leads ?? []).filter(p => batch.dois.includes(p.doi) && p.availability !== "unavailable");
 				const existing = [...(current?.brief.papers ?? []), ...(base?.papers ?? [])];
 				const checkpoint = (brief: Brief) => update(c => {
 					const incoming = brief.papers.filter(p => !c.excluded.includes(p.doi) && !existing.some(old =>
@@ -197,22 +201,24 @@ export function createCourseService(deps = {
 						delete c.changes;
 					}
 					c.draft = mergeBrief(base, { ...brief, papers: incoming }, c.excluded);
-					if (task === "checks") c.draft.unavailable = base?.unavailable;
+					if (targeted) c.draft.unavailable = base?.unavailable;
 				});
 				const priorCoverage = [...(current?.brief.gaps ?? []), ...(base?.gaps ?? [])]
 					.filter(g => g.stage === "coverage" && !g.reason.startsWith("No new verified")).map(g => g.reason);
-				const brief = await deps.research({ goal, question, limit, existing, excludedDois: initial.excluded,
-					checksOnly: task === "checks", retryGaps: base?.gaps, priorCoverage: [...new Set(priorCoverage)], signal, engine, usage, checkpoint,
+				const brief = await deps.research({ goal, question, limit: batch?.limit ?? limit, existing, excludedDois: initial.excluded,
+					checksOnly: targeted, leadChecks, retryGaps: base?.gaps, priorCoverage: [...new Set(priorCoverage)], signal, engine, usage, checkpoint,
 					directory: courseDirectory(id), activity: value => update(c => { c.activity = value; }) });
 				signal.throwIfAborted();
 				checkpoint(brief);
 				const draft = readCourse(id).draft!;
 				verifyPapers(id, draft.papers);
 				const unchanged = draft.papers.length === base?.papers.length;
-				if (!current || !draft.papers.length || (task === "checks" && unchanged && initial.proposed?.length)) {
+				if (!current || !draft.papers.length || (targeted && unchanged && initial.proposed?.length)) {
 					update(c => {
 						c.status = "review";
-						if (draft.papers.length && unchanged) {
+						delete c.leadBatch;
+						if (batch && unchanged) c.reviewNote = "No additional papers passed verification. See the source list and check details.";
+						else if (draft.papers.length && unchanged) {
 							c.reviewNote = task === "checks" ? "The retry added no new verified papers. Your earlier findings are shown below."
 								: "This search added no new verified papers. Your earlier findings are shown below.";
 						}
@@ -221,7 +227,7 @@ export function createCourseService(deps = {
 					});
 					return;
 				}
-				update(c => { c.task = "plan"; c.status = "planning"; c.activity = "Comparing new evidence…"; });
+				update(c => { delete c.leadBatch; c.task = "plan"; c.status = "planning"; c.activity = "Comparing new evidence…"; });
 			}
 			const brief = readCourse(id).draft!;
 			const plan = await deps.plan({ goal, question, current, brief, engine, signal, usage });
@@ -264,6 +270,11 @@ export function createCourseService(deps = {
 		if (body.revision !== c.revision && !stoppingCurrentRun) {
 			throw new CourseError("This course changed. Refresh and review the latest version.", 409);
 		}
+		if ((action === "adjust" || action === "expand") && body.limit !== undefined) {
+			if (typeof body.limit !== "number" || !Number.isInteger(body.limit) || body.limit < 1 || body.limit > 40)
+				throw new CourseError("Choose a limit between 1 and 40 papers.");
+			c.limit = body.limit;
+		}
 		let opened;
 		if (action === "open") opened = openLesson(c, lessonId);
 		else if (action === "progress") {
@@ -277,6 +288,16 @@ export function createCourseService(deps = {
 			runs.delete(id);
 			c.status = "stopped";
 			c.activity = "Stopped. Retry to use saved work.";
+		} else if (action === "checkLeads" && (c.status === "review" || c.status === "ready")) {
+			const source = c.status === "review" ? c.draft : c.current?.brief;
+			const leads = source?.leads?.filter(p => p.availability !== "unavailable") ?? [];
+			if (typeof body.limit !== "number" || !Number.isInteger(body.limit) || body.limit < 1 ||
+				body.limit > Math.min(120, leads.length)) throw new CourseError("Check the number of saved titles.", 400);
+			if (!c.draft) c.draft = { summary: "", papers: [], searches: [], gaps: [], conflicts: [], leads: source?.leads ?? [], checked: 0 };
+			const ordered = [...leads].sort((a, b) => Number(b.availability === "ready") - Number(a.availability === "ready"));
+			c.leadBatch = { limit: body.limit, dois: ordered.slice(0, body.limit).map(p => p.doi) };
+			start(c, "leads");
+			return { course: publicCourse(readCourse(id)) };
 		} else if (action === "retryChecks" && c.status === "review" && publicCourse(c).draft?.retryCount) {
 			start(c, "checks");
 			return { course: publicCourse(readCourse(id)) };

@@ -278,3 +278,22 @@ test("partial evidence provides a confirmed, targeted retry without a focus chan
 		assert.deepEqual(writes, [{ action: "retryChecks" }]);
 	} finally { await ui.close(); }
 });
+
+test("saved title batches show access status, cost and confirmation before checking all eligible titles", async () => {
+	const writes: unknown[] = [];
+	const course: Course = { ...draft, costPerCheck: 0.1, draft: { ...brief, leads: [
+		{ title: "Ready", doi: "10.1000/a", availability: "ready" }, { title: "Unknown", doi: "10.1000/b" },
+		{ title: "Inaccessible", doi: "10.1000/c", availability: "unavailable" },
+	] } };
+	const ui = await mountPluginChrome({ activate() {} }, <ReviewBrief course={course} submit={action => { writes.push(action); }} />);
+	try {
+		const button = (label: string) => Array.from(ui.document.querySelectorAll("button")).find(b => b.textContent === label)!;
+		assert.match(ui.document.body.textContent!, /No supported open copy/);
+		await ui.click(button("Select all (2)"));
+		assert.match(ui.document.body.textContent!, /\$0.20/);
+		await ui.click(button("Check saved titles"));
+		assert.deepEqual(writes, []);
+		await ui.click(button("Confirm search"));
+		assert.deepEqual(writes, [{ action: "checkLeads", limit: 2 }]);
+	} finally { await ui.close(); }
+});

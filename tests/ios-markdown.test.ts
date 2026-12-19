@@ -49,3 +49,9 @@ test("tutor and user text cannot load remote resources or run scripts", () => {
 	assert.doesNotMatch(html, /<(?:script|img|a)\b|\shref=/i);
 	assert.match(html, /&lt;script&gt;/);
 });
+
+test("only local versioned research citations can open the iPhone passage reader", () => {
+	const url = "/api/research/course_a-b/papers/" + "a".repeat(64) + "?v=1&page=2";
+	assert.match(markdown("[Study](" + url + ")"), /href="lh-paper:\/api\/research\/course_a-b\/papers\/a{64}\?v=1&amp;page=2"/);
+	assert.doesNotMatch(markdown("[Remote](https://example.com" + url + ") [Draft](" + url + "&draft=2)"), /href=/);
+});

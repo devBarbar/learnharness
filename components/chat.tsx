@@ -2128,14 +2128,24 @@ export function Chat({
 													case "text": {
 														const sourceId = textPartMessageId(part.id);
 														const jumpId = sourceTextJumpId(part, sourceTextParts);
-														const gap = course && !streamingMarkdown && /evidence gap/i.test(part.text ?? "");
-														const ask = gap && messages.slice(0, mi).findLast(previous => previous.role === "user" && !isSubagentSteer(previous) && previous.parts.some(p => p.type === "text"));
+														const answer = course && !streamingMarkdown && m.role === "assistant" ? part.text ?? "" : "";
+														const legacy = answer.startsWith("Evidence gap. I couldn't verify an answer");
+														const retry = legacy || /with the same papers\.$|mit denselben Quellen erneut\.$/.test(answer);
+														const gap = !retry && /evidence gap|Forschungslücke/i.test(answer);
+														const ask = (gap || retry) && messages.slice(0, mi).findLast(previous => previous.role === "user" && !isSubagentSteer(previous) && previous.parts.some(p => p.type === "text"));
+														const prior = ask ? ask.parts.filter(p => p.type === "text").map(p => p.text).join("\n") : "";
+														const de = /Forschungslücke|denselben Quellen/i.test(answer) || /[äöüß]|\b(wie|welche|und|ist|bei|sind|warum)\b/i.test(prior);
+														const explanation = de ? "Ich konnte meine letzte Antwort nicht bestätigen. Du kannst es mit den gespeicherten Quellen erneut versuchen." : "I couldn’t verify my last reply. Try again with the saved papers.";
 														return (
 															<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown} {...courseMarkdown}>{part.text}</MessageResponse>
+																<MessageResponse streaming={streamingMarkdown} {...courseMarkdown}>{legacy ? explanation : part.text}</MessageResponse>
+																{retry && prior && mi === messages.length - 1 && <Button className="mt-2" size="sm" variant="outline" type="button"
+																	onClick={() => void prepareText(prior.replace(/^Start this research lesson: /, ""))}>
+																	{de ? "Mit denselben Quellen erneut versuchen" : "Retry with saved papers"}
+																</Button>}
 																{gap && <Button className="mt-2" size="sm" variant="outline" type="button"
-																	onClick={() => setCourseQuestion(ask ? ask.parts.filter(p => p.type === "text").map(p => p.text).join("\n").slice(0, 2000) : "")}>
-																	Research this question
+																	onClick={() => setCourseQuestion(prior.startsWith("Start this research lesson: ") ? "" : prior.slice(0, 2000))}>
+																	{de ? "Diese Frage recherchieren" : "Research this question"}
 																</Button>}
 																{part.text ? <ListenAgain chatId={chatId} text={part.text} /> : null}
 															</div>

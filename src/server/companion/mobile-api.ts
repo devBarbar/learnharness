@@ -77,7 +77,7 @@ export async function mobileGet(req: Request) {
 	// Polling and writes always use the durable record's revision.
 	const session = mobileSession({ ...chat, messages: projectNativePoseMessages(chat) });
 	return mobileJson({ ...session, lessonSources: chat.lessonSources, course: chat.course, starter: chat.course && !chat.messages.length
-		? "Start this research lesson: " + chat.title : session.starter, revision: revision(chat), busy, failed, metadata, folder });
+		? chat.title : session.starter, revision: revision(chat), busy, failed, metadata, folder });
 }
 
 type CardLibrary = {

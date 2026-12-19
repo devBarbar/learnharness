@@ -49,6 +49,8 @@ export function canRetryCheck(gap: Gap) {
 }
 
 export interface Lead {
+	pmcid?: string;
+	availability?: "ready" | "unavailable";
 	doi: string;
 	title: string;
 }
@@ -88,6 +90,7 @@ export interface Progress {
 
 export interface Course {
 	emptyReason?: string;
+	costPerCheck?: number;
 	reviewNote?: string;
 	id: string;
 	goal: string;
@@ -124,9 +127,10 @@ export interface LessonContext {
 
 export type CourseAction =
 	| { action: "stop" | "approve" | "decline" | "retryChecks" }
+	| { action: "checkLeads"; limit: number }
 	| { action: "retry"; limit?: number; question?: string }
-	| { action: "adjust"; question: string; exclude: string[] }
-	| { action: "expand"; question: string }
+	| { action: "adjust"; limit?: number; question: string; exclude: string[] }
+	| { action: "expand"; limit?: number; question: string }
 	| { action: "open"; lessonId: string }
 	| { action: "progress"; lessonId: string; done: boolean; note: string };
 

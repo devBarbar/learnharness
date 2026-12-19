@@ -50,7 +50,9 @@ class HttpError extends Error {
 
 async function download(url: string, type: string, cap: number, signal: AbortSignal, retry = true): Promise<Buffer> {
 	signal.throwIfAborted();
-	const response = await safeFetch(url, {
+	const key = process.env.OPENALEX_API_KEY?.trim();
+	const request = key && url.startsWith("https://api.openalex.org/") ? url + "&api_key=" + encodeURIComponent(key) : url;
+	const response = await safeFetch(request, {
 		headers: { Accept: type, "User-Agent": "LearningHarness/1.0 (academic literature reader)" },
 		signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
 	});
@@ -108,10 +110,28 @@ export function canRead(p: Candidate) {
 	return !!(journalFor(p.doi) || p.pmcid);
 }
 
+// Older briefs saved only titles and DOIs. Resolve these against the archive in small
+// batches, then let obtainPaper independently verify every record and full text.
+export async function resolveArchiveIds(candidates: Candidate[], signal: AbortSignal) {
+	const ids = new Map<string, string>();
+	const missing = candidates.filter(p => !canRead(p) && doiPattern.test(p.doi));
+	for (let i = 0; i < missing.length; i += 12) {
+		const batch = missing.slice(i, i + 12);
+		const query = batch.map(p => 'DOI:"' + p.doi + '"').join(" OR ");
+		const rows = med.parse(await metadata(europe + new URLSearchParams({ query, format: "json", pageSize: "100" }), signal));
+		for (const row of rows.resultList.result) {
+			const doi = canonicalDoi(row.doi ?? "");
+			if (row.pmcid && /^PMC\d+$/.test(row.pmcid) && row.isOpenAccess === "Y" && batch.some(p => p.doi === doi))
+				ids.set(doi, row.pmcid);
+		}
+	}
+	return ids;
+}
+
 export async function discover(query: string, signal: AbortSignal) {
 	const words = query.match(/[\p{L}\d]+/gu)?.slice(0, 8);
 	if (!words?.length) throw new Error("Empty search terms");
-	const terms = words.map(term => '"' + term + '"').join(" AND ");
+	const terms = (keys: string[]) => keys.map(term => '"' + term + '"').join(" AND ");
 	const fetchRows = (base: string, params: Record<string, string>) =>
 		metadata(base + new URLSearchParams(params), AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
 	const providers: Record<string, () => Promise<Candidate[]>> = {
@@ -143,9 +163,11 @@ export async function discover(query: string, signal: AbortSignal) {
 			}
 		},
 		PLOS: async () => {
-			const data = plos.parse(await fetchRows("https://api.plos.org/search?", {
+			const search = async (terms: string) => plos.parse(await fetchRows("https://api.plos.org/search?", {
 				q: "title:(" + terms + ") OR abstract:(" + terms + ")", fq: "doc_type:full", fl: "id,title", wt: "json", rows: "30",
 			}));
+			const exact = await search(terms(words));
+			const data = exact.response.docs.length || words.length < 4 ? exact : await search(terms(words.slice(0, 3)));
 			return data.response.docs.filter(row => /^10\.1371\/[^/]+$/i.test(row.id)).map(row => ({ doi: row.id, title: row.title }));
 		},
 		Crossref: async () => {

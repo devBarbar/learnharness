@@ -14,13 +14,17 @@ struct Prose: View {
     init(_ text: String, role: String = "assistant") {
         entries = [.init(role: role, text: text)]
     }
-    init(entries: [Session.Entry]) { self.entries = entries }
+    var onPassage: ((URL) -> Void)?
+    init(entries: [Session.Entry], onPassage: ((URL) -> Void)? = nil) {
+        self.entries = entries
+        self.onPassage = onPassage
+    }
 
     var body: some View {
         if failed {
             Text(entries.map(\.text).joined(separator: "\n\n")).textSelection(.enabled)
         } else {
-            LessonContent(document: .prose(entries), onHeight: { height = $0 }, onError: { failed = true })
+            LessonContent(document: .prose(entries), onPassage: onPassage, onHeight: { height = $0 }, onError: { failed = true })
                 .frame(maxWidth: .infinity).frame(height: height)
                 .preference(key: ContentHeight.self, value: height)
         }
@@ -51,6 +55,7 @@ struct LessonContent: UIViewRepresentable {
     }
 
     let document: Document
+    var onPassage: ((URL) -> Void)?
     var onHeight: (CGFloat) -> Void = { _ in }
     var onError: () -> Void = {}
     @ScaledMetric private var baseSize: CGFloat = 17
@@ -118,6 +123,9 @@ struct LessonContent: UIViewRepresentable {
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if action.navigationType == .linkActivated, let url = action.request.url, url.scheme == "lh-paper" {
+                parent.onPassage?(url)
+            }
             decisionHandler(action.request.url?.isFileURL == true && action.navigationType == .other ? .allow : .cancel)
         }
 

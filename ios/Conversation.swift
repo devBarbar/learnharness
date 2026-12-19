@@ -10,6 +10,15 @@ struct Conversation: View {
     let reload: () async -> Void
     let openLesson: (String) -> Void
     @State private var showCourse = false
+    @State private var passage: URL?
+    private var german: Bool {
+        guard let session, session.course != nil else { return false }
+        return session.title.range(of: #"[äöüß]|\b(wie|welche|der|das|und|ist|bei|sind|warum|kann|durch|mit|für|über|von|ein)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    private var lastQuestion: String {
+        let prompt = session?.items.last(where: { $0.role == "user" })?.text ?? ""
+        return prompt.hasPrefix("Start this research lesson: ") ? String(prompt.dropFirst("Start this research lesson: ".count)) : prompt
+    }
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @State private var showingPlan = false
@@ -30,28 +39,46 @@ struct Conversation: View {
     @State private var request = 0
     @FocusState private var typing: Bool
 
+    @ViewBuilder private func transcript(_ s: Session) -> some View {
+        let answer = s.course != nil && s.items.last?.role == "assistant" ? s.items.last?.text ?? "" : ""
+        let legacy = answer.hasPrefix("Evidence gap. I couldn't verify an answer")
+        let retry = legacy || answer.hasSuffix("with the same papers.") || answer.hasSuffix("mit denselben Quellen erneut.")
+        let explanation = german ? "Ich konnte meine letzte Antwort nicht bestätigen. Du kannst es mit den gespeicherten Quellen erneut versuchen." : "I couldn’t verify my last reply. Try again with the saved papers."
+        let entries = legacy ? Array(s.items.dropLast()) + [Session.Entry(role: "assistant", text: explanation)] : s.items
+        Prose(entries: entries) { url in
+            if let binding = s.course, url.path.hasPrefix("/api/research/" + binding.courseId + "/papers/"),
+               s.items.contains(where: { $0.role == "assistant" && $0.text.contains("](" + url.path + "?" + (url.query ?? "") + ")") }) {
+                passage = url
+            }
+        }
+        if !s.busy && s.question == nil && s.problem == nil {
+            if retry && !lastQuestion.isEmpty {
+                Button(german ? "Mit denselben Quellen erneut versuchen" : "Retry with saved papers") {
+                    submit("text", retryText: lastQuestion)
+                }.buttonStyle(.bordered)
+            } else if answer.localizedCaseInsensitiveContains("evidence gap") || answer.localizedCaseInsensitiveContains("Forschungslücke") {
+                Button(german ? "Diese Frage recherchieren" : "Research this question") { typing = false; showCourse = true }.buttonStyle(.bordered)
+            }
+        }
+    }
+
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let s = session {
                         if let course = s.course {
-                            Button { typing = false; showCourse = true } label: {
-                                Label("Course and papers", systemImage: "books.vertical")
-                            }.buttonStyle(.bordered)
+                            Text(s.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                             if !s.items.isEmpty {
                                 CourseReferences(client: client, courseId: course.courseId, entries: s.items)
                             }
                         }
-                        if s.items.isEmpty && !s.busy && s.question == nil && s.problem == nil && s.reasoning == nil {
+                        if s.course == nil && s.items.isEmpty && !s.busy && s.question == nil && s.problem == nil && s.reasoning == nil {
                             ContentUnavailableView(practice ? "What would you like to practice?" : "What would you like to learn?",
                                                    systemImage: practice ? "pencil" : "book")
                         }
                         if !s.items.isEmpty {
-                            Prose(entries: s.items)
-                            if s.course != nil && s.items.last?.text.localizedCaseInsensitiveContains("evidence gap") == true {
-                                Button("Research this question") { typing = false; showCourse = true }.buttonStyle(.bordered)
-                            }
+                            transcript(s)
                         }
                         if s.failed { Text("The tutor stopped early. Check the desktop for details.").foregroundStyle(.orange) }
                         if s.busy { ProgressView("Tutor is working…") }
@@ -121,7 +148,7 @@ struct Conversation: View {
                 }.frame(maxWidth: 800).padding(.horizontal).padding(.vertical, 10).frame(maxWidth: .infinity).background(.bar)
             }
         }
-        .navigationTitle(session?.title ?? "Session").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(session?.course == nil ? (session?.title ?? "Session") : "").navigationBarTitleDisplayMode(.inline)
         .onChange(of: editVersion) { _, _ in Task { if !sending { await refresh() } } }
         .fullScreenCover(isPresented: $writing, onDismiss: { Task { await refresh() } }) {
             Notebook(client: client, id: id, prompt: session?.question?.question ?? session?.problem?.statement) { draft, count in
@@ -145,17 +172,23 @@ struct Conversation: View {
                     } label: {
                         VStack(spacing: 1) {
                             HStack(spacing: 4) {
-                                Text(session.title).font(.headline).lineLimit(1)
+                                Text(session.course == nil ? session.title : (german ? "Lektion" : "Lesson")).font(.headline).lineLimit(1).truncationMode(.tail)
                                 Image(systemName: "chevron.down").font(.caption2.bold())
                             }
-                            if let folder = session.folder { FolderLabel(folder: folder) }
+                            if session.course == nil, let folder = session.folder { FolderLabel(folder: folder) }
                         }.frame(minHeight: 44)
                     }.disabled(offline != nil).accessibilityHint("Rename or move this session")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { typing = false; writing = true } label: { Label("Write", systemImage: "pencil.tip") }
-                    .disabled(composing || sending || session == nil || offline != nil)
+                if session?.course != nil {
+                    Button { typing = false; showCourse = true } label: {
+                        Label(german ? "Kurs und Quellen" : "Course and papers", systemImage: "books.vertical")
+                    }
+                } else {
+                    Button { typing = false; writing = true } label: { Label("Write", systemImage: "pencil.tip") }
+                        .disabled(composing || sending || session == nil || offline != nil)
+                }
             }
             if session?.plan != nil {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -170,11 +203,22 @@ struct Conversation: View {
                     .toolbar { Button("Done") { showingSources = false } }
             }
         }
+        .sheet(isPresented: Binding(get: { passage != nil }, set: { if !$0 { passage = nil } })) {
+            if let passage, let binding = session?.course,
+               let args = URLComponents(url: passage, resolvingAgainstBaseURL: false)?.queryItems,
+               let v = Int(args.first(where: { $0.name == "v" })?.value ?? ""),
+               let page = Int(args.first(where: { $0.name == "page" })?.value ?? "") {
+                NavigationStack {
+                    ResearchPassage(client: client, courseId: binding.courseId, paperId: passage.lastPathComponent, version: v, draft: nil, page: page)
+                        .toolbar { Button(german ? "Fertig" : "Done") { self.passage = nil } }
+                }
+            }
+        }
         .sheet(isPresented: $showCourse) {
             if let binding = session?.course {
                 NavigationStack {
                     ResearchDetail(client: client, courseId: binding.courseId, lessonId: binding.lessonId,
-                                   initialQuestion: session?.items.last(where: { $0.role == "user" })?.text ?? "") { next in
+                                   initialQuestion: lastQuestion == session?.title ? "" : lastQuestion) { next in
                         showCourse = false
                         openLesson(next)
                     }
@@ -251,14 +295,10 @@ struct Conversation: View {
 
     private func composer(_ s: Session) -> some View {
         let options = s.question.map { $0.mode != "text" } ?? false
-        let label = options ? "Reasoning (optional)" : s.question != nil ? "Your answer" : s.problem != nil ? "Show your work" : "Message your tutor"
+        let label = options ? "Reasoning (optional)" : s.question != nil ? "Your answer" : s.problem != nil ? "Show your work" : german ? "Nachricht an deinen Tutor" : "Message your tutor"
         return HStack(alignment: .bottom, spacing: 6) {
-            DraftTools(draft: $text, working: $composing, preview: $voicePreview, issue: $issue) { typing = false; writing = true }
-            if s.course != nil {
-                Button { typing = false; showCourse = true } label: {
-                    Label("Research this question", systemImage: "books.vertical").labelStyle(.iconOnly)
-                }
-            }
+            DraftTools(draft: $text, working: $composing, preview: $voicePreview, issue: $issue,
+                       write: s.course == nil ? { typing = false; writing = true } : nil)
             TextField(label, text: $text, axis: .vertical)
                 .lineLimit(1...6).disabled(composing).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.background, in: RoundedRectangle(cornerRadius: 19))
@@ -298,7 +338,7 @@ struct Conversation: View {
         } catch { if sequence == request && !Task.isCancelled { offline = error.localizedDescription } }
     }
 
-    private func submit(_ action: String, skip: Bool = false) {
+    private func submit(_ action: String, skip: Bool = false, retryText: String? = nil) {
         guard let session, !sending, offline == nil else { return }
         typing = false
         sending = true
@@ -307,14 +347,14 @@ struct Conversation: View {
         let payload: [String: Any] = [
             "action": action, "id": id, "revision": session.revision,
             "target": session.question?.id ?? session.problem?.id ?? "",
-            "text": skip ? "" : text, "values": skip ? [] : Array(choices),
+            "text": skip ? "" : (retryText ?? text), "values": skip ? [] : Array(choices),
             "confidence": confidence, "dontKnow": skip
         ]
         Task {
             do {
                 _ = try await client.send(Receipt.self, payload)
                 if action == "thinking" || action == "answer" { changedPages = 0 }
-                text = ""
+                if retryText == nil { text = "" }
                 choices = []
                 confidence = 50
             } catch { issue = error.localizedDescription }

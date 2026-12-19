@@ -175,7 +175,7 @@ struct DraftTools: View {
     @Binding var working: Bool
     @Binding var preview: String
     @Binding var issue: String?
-    let write: () -> Void
+    let write: (() -> Void)?
     @Environment(\.scenePhase) private var phase
     @StateObject private var voice = VoiceDraft()
     @State private var document = false
@@ -191,7 +191,7 @@ struct DraftTools: View {
             } else if importing { ProgressView() }
             else {
                 Menu {
-                    Button(action: write) { Label("Write in notebook", systemImage: "pencil.tip") }
+                    if let write { Button(action: write) { Label("Write in notebook", systemImage: "pencil.tip") } }
                     Button { Task { await voice.start() } } label: { Label("Dictate", systemImage: "mic") }
                     Button { document = true } label: { Label("Attach text from file or PDF", systemImage: "paperclip") }
                     Button { choose = true } label: { Label("Read text from photo", systemImage: "photo") }

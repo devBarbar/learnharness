@@ -50,6 +50,10 @@ function render(node) {
 			const formula = katex.renderToString(node.value, { displayMode, trust: false, throwOnError: false, maxSize: 20 });
 			return displayMode ? '<div class="scroll">' + formula + "</div>" : '<span class="formula">' + formula + "</span>";
 		}
+		case "link":
+			if (/^\/api\/research\/course_[a-f0-9-]+\/papers\/[a-f0-9]{64}\?v=\d+&page=\d+$/.test(node.url))
+				return '<a href="lh-paper:' + escape(node.url) + '">' + children(node) + '</a>';
+			return children(node);
 		case "definition": return "";
 		default: return node.children ? children(node) : escape(node.value ?? "");
 	}

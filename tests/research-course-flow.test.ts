@@ -58,7 +58,7 @@ const service = createCourseService({
 	plan: async input => {
 		const id = input.brief.papers[0]!.id;
 		const lessons = ["Comparison", "Limitations"].map(title => ({ title, goal: "Explain " + title, paperIds: [id] }));
-		fake.setResponses([fauxAssistantMessage(JSON.stringify({ lessons: input.current ? [] : lessons, changes: "New population." }))]);
+		fake.setResponses([fauxAssistantMessage(JSON.stringify({ lessons: input.current ? [] : lessons, changes: "New population." })), fauxAssistantMessage('{"supported":["lesson-1","lesson-2"]}')]);
 		return planCourse(input);
 	},
 });
@@ -190,7 +190,7 @@ test("empty follow-up retry uses the new focus and keeps the approved edition in
 	const { id } = worker.create("Original focus", 6).course;
 	await setImmediate();
 	const act = (action: string, extra = {}) => worker.act(id, { action, revision: read(id).revision, ...extra });
-	fake.setResponses([fauxAssistantMessage(JSON.stringify({ lessons: [{ title: "One", goal: "Why?", paperIds: [read(id).draft!.papers[0]!.id] }] }))]);
+	fake.setResponses([fauxAssistantMessage(JSON.stringify({ lessons: [{ title: "One", goal: "Why?", paperIds: [read(id).draft!.papers[0]!.id] }] })), fauxAssistantMessage('{"supported":["lesson-1"]}')]);
 	act("approve");
 	await setImmediate();
 	const approved = read(id).current;
@@ -479,5 +479,46 @@ test("approval ends journal checks and preserves unchecked titles as unverified 
 	assert.equal(approved.checked, 1);
 	assert.equal(approved.papers.length, 1);
 	assert.deepEqual(approved.gaps, []);
-	assert.deepEqual(approved.leads, [{ title: "Not yet read", doi: "10.0000/example.2" }]);
+	assert.deepEqual(approved.leads, [{ title: "Not yet read", doi: "10.0000/example.2", availability: "ready" }]);
+});
+
+test("lesson audit narrows a goal even when the overclaim cites a valid paper ID", async () => {
+	const saved = paper(directory, 21);
+	const propose = (title: string) => fauxAssistantMessage(JSON.stringify({ lessons: [{ title, goal: title, paperIds: [saved.id] }] }));
+	fake.setResponses([propose("Adults remembered twice as much after one year"), fauxAssistantMessage('{"supported":[], "reason":"wrong duration"}'),
+		propose("Recall after a week"), fauxAssistantMessage('{"supported":["lesson-1"]}')]);
+	const result = await planCourse({ goal: "Recall", brief: brief([saved]), engine: engine(), signal: new AbortController().signal, usage() {} });
+	assert.equal(result.lessons[0]?.title, "Recall after a week");
+});
+
+test("checking saved titles prioritizes known copies and preserves the approved course until approval", async () => {
+	const worker = createCourseService({ engine, research: async input => {
+		if (!input.leadChecks) return { ...brief([paper(input.directory, 1)]), checked: 1, leads: [
+			{ title: "Unknown", doi: "10.0000/example.3" },
+			{ title: "Open", doi: "10.0000/example.2", availability: "ready" as const },
+		] };
+		assert.equal(input.checksOnly, true);
+		assert.deepEqual(input.leadChecks.map(p => p.title), ["Open"]);
+		assert.equal(input.limit, 1);
+		return brief([paper(input.directory, 2)]);
+	}, plan: async input => ({ changes: "New study", lessons: [...(input.current?.lessons ?? []),
+		{ id: input.current ? "b" : "a", title: "Study", goal: "Recall", requires: [], paperIds: [input.brief.papers[0]!.id] }] }) });
+	const { id } = worker.create("Recall", 2).course;
+	const act = (action: string, limit?: number) => worker.act(id, { action, limit, revision: read(id).revision });
+	await setImmediate();
+	act("approve");
+	await setImmediate();
+	const current = read(id).current;
+	assert.throws(() => act("checkLeads", 3), /saved titles/);
+	const stale = read(id).revision;
+	act("checkLeads", 1);
+	await setImmediate();
+	assert.throws(() => worker.act(id, { action: "checkLeads", limit: 1, revision: stale }));
+	assert.deepEqual(read(id).current, current);
+	assert.equal(read(id).draft?.papers.length, 1);
+	assert.equal(read(id).proposed?.length, 2);
+	act("approve");
+	assert.equal(read(id).current?.brief.papers.length, 2);
+	assert.deepEqual(read(id).current?.brief.leads?.map(p => p.title), ["Unknown"]);
+	assert.equal(read(id).limit, 2);
 });

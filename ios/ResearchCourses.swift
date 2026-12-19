@@ -7,7 +7,7 @@ private struct ResearchCourse: Decodable, Identifiable {
         let reviewEvidence, accessed: String?
     }
     struct Gap: Decodable { let title, reason: String; let stage, url: String? }
-    struct Lead: Decodable { let title, doi: String }
+    struct Lead: Decodable { let title, doi: String; let availability: String? }
     struct Brief: Decodable {
         let summary: String
         let papers: [Paper]
@@ -33,6 +33,7 @@ private struct ResearchCourse: Decodable, Identifiable {
     let id, goal, status, activity: String
     let revision, limit: Int
     let usage: Usage
+    let costPerCheck: Double?
     let current: Edition?
     let draft: Brief?
     let changes, error, question, emptyReason, reviewNote: String?
@@ -192,12 +193,13 @@ struct ResearchDetail: View {
                     if c.status == "ready" {
                         Section("Research this question") {
                             TextField("What's missing from the papers?", text: $question, axis: .vertical).lineLimit(2...6)
+                            searchLimit(c)
                             Button("Find more papers") { confirmSearch = true }
                                 .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || question.utf16.count > 2000)
-                                .confirmationDialog("Check up to \(c.limit) papers? Model charges may apply.", isPresented: $confirmSearch, titleVisibility: .visible) {
-                                    Button("Confirm search") { send("expand", ["question": question]) }
+                                .confirmationDialog("Check up to \(retryLimit ?? c.limit) papers? Model charges may apply.", isPresented: $confirmSearch, titleVisibility: .visible) {
+                                    Button("Confirm search") { send("expand", ["question": question, "limit": retryLimit ?? c.limit]) }
                                 }
-                            Text("Check up to \(c.limit) papers. Review changes before adding papers. Model charges may apply.").font(.footnote).foregroundStyle(.secondary)
+                            Text("Check up to \(retryLimit ?? c.limit) papers. Review changes before adding papers. Model charges may apply.").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     if let lessonId, let progress = c.progress[lessonId] {
@@ -228,8 +230,8 @@ struct ResearchDetail: View {
                             } else { confirmSearch = true }
                         }
                         .disabled(adjustment.utf16.count > 2000)
-                        .confirmationDialog("Check up to \(c.limit) papers? Model charges may apply.", isPresented: $confirmSearch, titleVisibility: .visible) {
-                            Button("Confirm search") { send("adjust", ["question": adjustment, "exclude": Array(excluded)]) }
+                        .confirmationDialog("Check up to \(retryLimit ?? c.limit) papers? Model charges may apply.", isPresented: $confirmSearch, titleVisibility: .visible) {
+                            Button("Confirm search") { send("adjust", ["limit": retryLimit ?? c.limit, "question": adjustment, "exclude": Array(excluded)]) }
                         }
                     } else {
                         if (draft.retryCount ?? 0) > 0 {
@@ -242,7 +244,7 @@ struct ResearchDetail: View {
                     if c.current != nil { Button("Keep current course") { send("decline") }.buttonStyle(.borderless) }
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .frame(maxWidth: .infinity).padding(.vertical, 8).background(.bar)
+                .frame(maxWidth: .infinity).padding(.horizontal).padding(.vertical, 8).background(.bar)
             }
         }
         .disabled(saving)
@@ -332,13 +334,19 @@ struct ResearchDetail: View {
         if !draft.papers.isEmpty && c.current == nil {
             Section {
                 TextField("Adjust the research focus", text: $adjustment, axis: .vertical).lineLimit(1...6)
-                Text("A new search keeps selected papers, checks up to \(c.limit) more and may incur model charges.").font(.footnote).foregroundStyle(.secondary)
+                if !adjustment.isEmpty { searchLimit(c) }
+                Text("A new search keeps selected papers, checks up to \(retryLimit ?? c.limit) more and may incur model charges.").font(.footnote).foregroundStyle(.secondary)
             } header: {
                 Text("Ask for another search")
             } footer: {
                 if !draft.gaps.isEmpty { Text("Only topics supported by these papers will become lessons.") }
             }
         }
+    }
+
+    private func searchLimit(_ c: ResearchCourse) -> some View {
+        Stepper("Check up to \(retryLimit ?? c.limit) papers",
+                value: Binding(get: { retryLimit ?? c.limit }, set: { retryLimit = $0 }), in: 1...40)
     }
 
     @ViewBuilder private func evidence(_ brief: ResearchCourse.Brief, version: Int?, draft: Int?) -> some View {
@@ -415,12 +423,22 @@ struct ResearchDetail: View {
         }
         if let leads = brief.leads, !leads.isEmpty {
             DisclosureGroup("Other possible sources (\(leads.count))") {
-                Text("These titles are unverified. Lessons won’t use them.").foregroundStyle(.secondary)
+                Text("Search found these titles, but they haven’t passed full-text and evidence checks. Lessons won’t use them. Checked papers that didn’t qualify appear under Gaps and exclusions.").font(.subheadline).foregroundStyle(.secondary)
+                if let c = course, (draft != nil && c.status == "review") || (version != nil && c.status == "ready") {
+                    SavedTitleChecks(available: leads.filter { $0.availability != "unavailable" }.count,
+                                     price: c.costPerCheck, edited: !excluded.isEmpty || !adjustment.isEmpty) { count in
+                        send("checkLeads", ["limit": count])
+                    }.id(c.revision)
+                }
                 let key = version.map { "v\($0)" } ?? "draft"
                 let expanded = expandedLeads.contains(key)
                 ForEach(leads.prefix(expanded ? leads.count : 10), id: \.doi) { lead in
                     if let url = URL(string: "https://doi.org/" + lead.doi) {
-                        Link(lead.title, destination: url).frame(minHeight: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Link(lead.title, destination: url).frame(minHeight: 44)
+                            Text(lead.availability == "ready" ? "Open copy likely · evidence unchecked" : lead.availability == "unavailable" ? "No supported open copy found" : "Full-text access unchecked")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 if leads.count > 10 {
@@ -497,7 +515,7 @@ struct ResearchDetail: View {
                 self.course = result.course
                 issue = nil
                 if action == "adjust" || action == "retryChecks" || action == "retry" || action == "decline" || action == "approve" { adjustment = ""; excluded.removeAll(); retryLimit = nil }
-                if action == "expand" { question = "" }
+                if action == "expand" { question = ""; retryLimit = nil }
                 if let chat = result.chatId { open(chat) }
             } catch {
                 issue = error.localizedDescription
@@ -528,7 +546,10 @@ struct CourseReferences: View {
                     if let url = URLComponents(string: link), let args = url.queryItems,
                        let v = Int(args.first(where: { $0.name == "v" })?.value ?? ""),
                        let page = Int(args.first(where: { $0.name == "page" })?.value ?? "") {
-                        NavigationLink("Paper \(url.path.prefix(6)) · passage \(page) · version \(v)") {
+                        let title = entries.lazy.filter { $0.role == "assistant" }.compactMap { item in
+                            item.text.components(separatedBy: "](/api/research/" + courseId + "/papers/" + link + ")").dropLast().first?.components(separatedBy: "[").last
+                        }.first
+                        NavigationLink((title ?? "Passage \(page)") + " · v\(v)") {
                             ResearchPassage(client: client, courseId: courseId, paperId: url.path, version: v, draft: nil, page: page)
                         }.padding(.vertical, 6)
                     }
@@ -538,7 +559,7 @@ struct CourseReferences: View {
     }
 }
 
-private struct ResearchPassage: View {
+struct ResearchPassage: View {
     struct Page: Decodable { let title, text: String; let page, pages: Int; let label, format: String? }
     let client: Client
     let courseId, paperId: String
@@ -578,6 +599,42 @@ private struct ResearchPassage: View {
                 let value = try await client.send(Page.self, query: query)
                 if !Task.isCancelled { result = value }
             } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
+}
+
+private struct SavedTitleChecks: View {
+    let available: Int
+    let price: Double?
+    let edited: Bool
+    let check: (Int) -> Void
+    @State private var count = 20
+    @State private var confirming = false
+    private var selected: Int { min(count, available) }
+
+    var body: some View {
+        if available > 0 {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Check saved titles without another search. We try likely open copies first. You review any additions.")
+                    .font(.subheadline)
+                Stepper("Check \(selected) of \(available)", value: Binding(get: { selected }, set: { count = $0 }), in: 1...available)
+                if available > 1 {
+                    Button("Select all (\(available))") { count = available }.buttonStyle(.borderless)
+                }
+                if let price {
+                    Text("Rough estimate from past course costs · \(price * Double(selected), format: .currency(code: "USD")). Actual charges vary.").font(.footnote)
+                } else {
+                    Text("Model use can cost money or use your plan quota. Larger batches can cost more.").font(.footnote)
+                }
+                if edited { Text("Apply or undo edits before checking titles.").font(.footnote) }
+                Button("Check saved titles") { confirming = true }
+                    .buttonStyle(.bordered).disabled(edited)
+                    .confirmationDialog("Check up to \(selected) saved titles? Model charges may apply.", isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Confirm checks") { check(selected) }
+                    }
+            }.padding(.vertical, 8)
+        } else {
+            Text("No more titles have a supported open copy. Try a new search.")
         }
     }
 }

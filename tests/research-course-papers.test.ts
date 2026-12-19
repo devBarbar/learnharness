@@ -416,3 +416,40 @@ test("an outage queues new archive selections for direct recovery without counti
 	assert.equal(next.checked, 2);
 	assert.deepEqual(next.gaps.map(g => g.attempts), [1, 1]);
 });
+
+test("saved titles skip discovery, distinguish no open copy, and independently recheck a narrower claim", async () => {
+	const requests = publisher();
+	const unknown = { title: "Other", doi: "10.1234/other" };
+	const answers = [{ ...reading, finding: "Practice caused progress." }, { supported: false, reason: "Causality", correctedFinding: quote }];
+	const brief = await runCourseResearch({ ...input([...answers, check, comparison]), directory: join(directory, "saved-titles"), checksOnly: true, leadChecks: [study, unknown] });
+	assert.equal(brief.papers[0]?.finding, quote, JSON.stringify(brief.gaps));
+	assert.equal(brief.checked, 1);
+	assert.deepEqual(brief.leads, [{ ...unknown, availability: "unavailable" }]);
+	assert.ok(requests.some(url => url.includes("europepmc") && decodeURIComponent(url).includes(unknown.doi)));
+	assert.equal(requests.some(url => url.includes("api.plos") || url.includes("api.openalex")), false);
+	const rejected = await runCourseResearch({ ...input([...answers, { supported: false, reason: "Still unsupported" }]), checksOnly: true, leadChecks: [study] });
+	assert.equal(rejected.papers.length, 0);
+	assert.equal(rejected.gaps[0]?.reason, "Still unsupported");
+});
+
+test("PLOS broadens empty long searches and older DOI records resolve only to matching open copies", async () => {
+	const calls: string[] = [];
+	safeFetchOverride.current = async url => {
+		if (url.includes("europepmc")) return Response.json({ resultList: { result: [
+			{ source: "MED", doi: "10.1234/open", pmcid: "PMC12", isOpenAccess: "Y" },
+			{ source: "MED", doi: "10.1234/closed", pmcid: "PMC13", isOpenAccess: "N" },
+		] } });
+		if (url.includes("api.plos")) {
+			calls.push(new URL(url).searchParams.get("q")!);
+			return Response.json({ response: { docs: calls.length > 1 ? [{ id: study.doi, title: study.title }] : [] } });
+		}
+		throw new Error("offline");
+	};
+	const found = await discover("sleep memory recall university students", new AbortController().signal);
+	assert.ok(found.candidates.some(p => p.doi === study.doi));
+	assert.equal(calls.length, 2);
+	assert.doesNotMatch(calls[1]!, /university/);
+	const { resolveArchiveIds } = await import("../src/server/course-sources.ts");
+	const ids = await resolveArchiveIds(["open", "closed"].map(p => ({ title: p, doi: "10.1234/" + p })), new AbortController().signal);
+	assert.deepEqual([...ids], [["10.1234/open", "PMC12"]]);
+});

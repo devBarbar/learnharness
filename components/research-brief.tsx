@@ -20,7 +20,33 @@ function Publication({ url, label }: { url?: string; label: string }) {
 	return <a className="underline underline-offset-2" href={url} target="_blank" rel="noopener noreferrer">{label}</a>;
 }
 
-export function Evidence({ course, brief, draft = false, exclude, toggle }: {
+function SavedTitles({ course, brief, submit }: { course: Course; brief: Brief; submit?: CourseSubmit }) {
+	const available = brief.leads!.filter(p => p.availability !== "unavailable").length;
+	const [count, setCount] = useState(String(Math.min(20, available)));
+	const [confirm, setConfirm] = useState(false);
+	if (!available) return <p>No more titles have a supported open copy. Try a new search.</p>;
+	const n = Number(count);
+	const valid = Number.isInteger(n) && n > 0 && n <= available;
+	return <div className="my-3 space-y-2 rounded-lg border p-3">
+		<p>Check saved titles without another search. We try likely open copies first. You review any additions.</p>
+		<div className="flex flex-wrap items-center gap-2">
+			<label>Titles to check <input type="number" min={1} max={available} value={count} className="w-20 rounded border bg-background p-1"
+				onChange={event => { setConfirm(false); setCount(event.target.value); }} /></label>
+			<Button type="button" variant="outline" size="sm" onClick={() => { setConfirm(false); setCount(String(available)); }}>Select all ({available})</Button>
+		</div>
+		<p className="text-sm text-muted-foreground">{valid && course.costPerCheck
+			? "Rough estimate from past course costs · $" + (course.costPerCheck * n).toFixed(2) + ". Actual charges vary."
+			: "Model use can cost money or use your plan quota. Larger batches can cost more."}</p>
+		{!submit ? <p>Finish your edits or cancel the pending search first.</p>
+			: confirm && valid ? <ConfirmSearch limit={n} cancel={() => setConfirm(false)} confirm={() => {
+				setConfirm(false);
+				submit({ action: "checkLeads", limit: n });
+			}} /> : <Button type="button" disabled={!valid} onClick={() => setConfirm(true)}>Check saved titles</Button>}
+	</div>;
+}
+
+export function Evidence({ course, brief, draft = false, exclude, toggle, check }: {
+	check?: CourseSubmit;
 	course: Course; brief: Brief; draft?: boolean; exclude?: string[]; toggle?: (id: string) => void;
 }) {
 	const [allLeads, setAllLeads] = useState(false);
@@ -72,9 +98,11 @@ export function Evidence({ course, brief, draft = false, exclude, toggle }: {
 		</ol>}
 		{!!brief.leads?.length && <details>
 			<summary className="cursor-pointer font-medium">Other possible sources ({brief.leads.length})</summary>
-			<p className="text-sm text-muted-foreground">These titles are unverified. Lessons won’t use them.</p>
+			<p className="text-sm text-muted-foreground">These titles are unverified. Lessons won’t use them. Search found these titles, but they haven’t passed full-text and evidence checks. Checked papers that didn’t qualify are listed under Gaps and exclusions.</p>
+			{(draft ? course.status === "review" : course.status === "ready") && <SavedTitles key={course.revision} course={course} brief={brief} submit={check} />}
 			<ul className="space-y-2 py-2">{brief.leads.slice(0, allLeads ? undefined : 10).map(item => <li key={item.doi}>
 				<Publication url={"https://doi.org/" + item.doi} label={item.title} />
+				<p className="text-xs text-muted-foreground">{item.availability === "ready" ? "Open copy likely · evidence unchecked" : item.availability === "unavailable" ? "No supported open copy found" : "Full-text access unchecked"}</p>
 			</li>)}</ul>
 			{brief.leads.length > 10 && <Button variant="outline" type="button" onClick={() => setAllLeads(!allLeads)}>
 				{allLeads ? "Show fewer" : "Show all " + brief.leads.length}
@@ -147,7 +175,7 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 	const preview = !!course.current;
 	const confirmation = <ConfirmSearch limit={Number(limit)} cancel={() => setConfirming(false)} confirm={() => {
 		setConfirming(false);
-		submit(draft.papers.length ? { action: "adjust", question: question.trim(), exclude }
+		submit(draft.papers.length ? { action: "adjust", question: question.trim(), exclude, ...(Number(limit) !== course.limit && { limit: Number(limit) }) }
 			: { action: "retry", limit: Number(limit), question: question.trim() });
 	}} />;
 	if (!draft.papers.length) return <section className="space-y-4">
@@ -175,7 +203,7 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 				{preview && <Button type="button" variant="outline" onClick={() => submit({ action: "decline" })}>Keep current course</Button>}
 			</div>
 		</form>
-		<Evidence course={course} brief={draft} draft />
+		<Evidence course={course} brief={draft} draft check={changed || confirming ? undefined : submit} />
 	</section>;
 	const sameRoadmap = course.proposed?.length === course.current?.lessons.length && course.proposed?.every((lesson, i) => {
 		const old = course.current?.lessons[i];
@@ -195,7 +223,7 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 				<Button onClick={() => { setRetrying(false); submit({ action: "retryChecks" }); }}>Confirm retry</Button>
 			</div> : <Button disabled={changed} variant="outline" onClick={() => setRetrying(true)}>Retry incomplete checks ({draft.retryCount})</Button>)}
 		</div>}
-		<Evidence course={course} brief={draft} draft exclude={exclude}
+		<Evidence course={course} brief={draft} draft check={changed || confirming || retrying ? undefined : submit} exclude={exclude}
 			toggle={preview ? undefined : id => {
 				setConfirming(false);
 				setRetrying(false);
@@ -215,13 +243,15 @@ export function ReviewBrief({ course, submit }: { course: Course; submit: Course
 					placeholder="Focus on children and recall after five weeks" rows={2}
 					value={question} onChange={event => { setConfirming(false); setRetrying(false); setQuestion(event.target.value); }} />
 			</label>
-			<p className="text-xs text-muted-foreground">A new search keeps selected papers, checks up to {course.limit} more and may incur model charges.</p>
+			{question.trim() && <label>Check up to <input className="w-16 rounded border bg-background p-1" type="number" min={1} max={40} value={limit}
+				onChange={event => { setConfirming(false); setLimit(event.target.value); }} /> more papers</label>}
+			<p className="text-xs text-muted-foreground">A new search keeps selected papers and may incur model charges.</p>
 		</div>}
 		{!preview && draft.gaps.length > 0 && draft.papers.length > 0 && <p>Only topics supported by these papers will become lessons.</p>}
 		<div className="sticky bottom-0 flex flex-wrap gap-2 border-t bg-card py-3">
 			{!!draft.retryCount && !changed && <p className="w-full text-xs text-muted-foreground">Approving now ends the remaining checks. Only verified papers will be used.</p>}
 			{changed && !confirming && <p className="w-full text-xs text-muted-foreground">Apply or undo your edits before approving.</p>}
-			{confirming ? confirmation : changed ? <Button variant="outline" onClick={() => {
+			{confirming ? confirmation : changed ? <Button disabled={!!question.trim() && (!Number.isInteger(Number(limit)) || Number(limit) < 1 || Number(limit) > 40)} variant="outline" onClick={() => {
 				if (question.trim()) setConfirming(true);
 				else submit({ action: "adjust", question: "", exclude });
 			}}>

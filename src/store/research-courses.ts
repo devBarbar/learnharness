@@ -10,7 +10,8 @@ export class CourseError extends Error {
 
 export interface CourseRecord extends Course {
 	history: Edition[];
-	task?: "research" | "checks" | "plan";
+	task?: "research" | "checks" | "plan" | "leads";
+	leadBatch?: { dois: string[]; limit: number };
 	excluded: string[];
 }
 
@@ -89,7 +90,7 @@ function emptyReason(record: CourseRecord) {
 }
 
 export function publicCourse(record: CourseRecord): Course {
-	const { history, task, excluded, ...course } = record;
+	const { history, task, excluded, leadBatch, ...course } = record;
 	if (course.status === "review" && course.draft?.papers.length === 0) {
 		course.emptyReason = emptyReason(record);
 		const checked = new Set(course.draft.gaps.filter(g => (g.stage !== "deferred" || g.attempts) && g.url?.startsWith("https://doi.org/")).map(g => g.url!.toLowerCase())).size;
@@ -111,5 +112,7 @@ export function publicCourse(record: CourseRecord): Course {
 			course.draft = { ...course.draft, checkWarning: warning, retryCount };
 		}
 	}
+	const checked = (course.current?.brief.checked ?? 0) + (course.draft?.checked ?? 0);
+	if (checked && course.usage.cost > 0) course.costPerCheck = course.usage.cost / checked;
 	return course;
 }
