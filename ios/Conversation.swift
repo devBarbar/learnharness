@@ -43,8 +43,8 @@ struct Conversation: View {
         let answer = s.course != nil && s.items.last?.role == "assistant" ? s.items.last?.text ?? "" : ""
         let legacy = answer.hasPrefix("Evidence gap. I couldn't verify an answer")
         let retry = legacy || answer.hasSuffix("with the same papers.") || answer.hasSuffix("mit denselben Quellen erneut.")
-        let explanation = german ? "Ich konnte meine letzte Antwort nicht bestätigen. Du kannst es mit den gespeicherten Quellen erneut versuchen." : "I couldn’t verify my last reply. Try again with the saved papers."
-        let entries = legacy ? Array(s.items.dropLast()) + [Session.Entry(role: "assistant", text: explanation)] : s.items
+        let explanation = german ? "Deine Antwort ist gespeichert. Wir können hier weitermachen." : "Your answer is saved. We can continue from here."
+        let entries = retry ? Array(s.items.dropLast()) + [Session.Entry(role: "assistant", text: explanation)] : s.items
         Prose(entries: entries) { url in
             if let binding = s.course, url.path.hasPrefix("/api/research/" + binding.courseId + "/papers/"),
                s.items.contains(where: { $0.role == "assistant" && $0.text.contains("](" + url.path + "?" + (url.query ?? "") + ")") }) {
@@ -53,8 +53,8 @@ struct Conversation: View {
         }
         if !s.busy && s.question == nil && s.problem == nil {
             if retry && !lastQuestion.isEmpty {
-                Button(german ? "Mit denselben Quellen erneut versuchen" : "Retry with saved papers") {
-                    submit("text", retryText: lastQuestion)
+                Button(german ? "Mit meiner Antwort weiter" : "Continue from my answer") {
+                    submit("resume-lesson")
                 }.buttonStyle(.bordered)
             } else if answer.localizedCaseInsensitiveContains("evidence gap") || answer.localizedCaseInsensitiveContains("Forschungslücke") {
                 Button(german ? "Diese Frage recherchieren" : "Research this question") { typing = false; showCourse = true }.buttonStyle(.bordered)
@@ -338,7 +338,7 @@ struct Conversation: View {
         } catch { if sequence == request && !Task.isCancelled { offline = error.localizedDescription } }
     }
 
-    private func submit(_ action: String, skip: Bool = false, retryText: String? = nil) {
+    private func submit(_ action: String, skip: Bool = false) {
         guard let session, !sending, offline == nil else { return }
         typing = false
         sending = true
@@ -347,14 +347,14 @@ struct Conversation: View {
         let payload: [String: Any] = [
             "action": action, "id": id, "revision": session.revision,
             "target": session.question?.id ?? session.problem?.id ?? "",
-            "text": skip ? "" : (retryText ?? text), "values": skip ? [] : Array(choices),
+            "text": skip || action == "resume-lesson" ? "" : text, "values": skip ? [] : Array(choices),
             "confidence": confidence, "dontKnow": skip
         ]
         Task {
             do {
                 _ = try await client.send(Receipt.self, payload)
                 if action == "thinking" || action == "answer" { changedPages = 0 }
-                if retryText == nil { text = "" }
+                if action != "resume-lesson" { text = "" }
                 choices = []
                 confidence = 50
             } catch { issue = error.localizedDescription }

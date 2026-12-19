@@ -440,8 +440,20 @@ export function endsInFailedTurn(messages: readonly LhMessage[]): boolean {
  * completed tool results without replaying tools or resubmitting input.
  * Plan blocks may follow the failure and stay; later compaction blocks
  * Retry without changing compaction itself. */
-export function retryDrops(messages: readonly LhMessage[]): Set<string> {
+export function retryDrops(messages: readonly LhMessage[], course = false): Set<string> {
 	const { ids, before } = failedTail(messages);
+	// A rejected course draft was saved as a normal assistant message in earlier builds.
+	// Omit only the fixed notice, never a tool call, an actual reply, or the learner's input.
+	if (course && before?.role === "assistant") {
+		for (let i = messages.lastIndexOf(before); i > 0; i--) {
+			const notice = messages[i]!;
+			if (notice.role !== "assistant" || notice.stopReason !== "stop" || notice.content.length !== 1 ||
+				notice.content[0]?.type !== "text" || !isCourseNotice(notice.content[0].text)) break;
+			ids.add(notice.id);
+			const input = messages[i - 1]!;
+			if (input.role === "user" || input.role === "toolResult") return ids;
+		}
+	}
 	if (ids.size === 0) {
 		const failure = failedResponseAtEnd(messages);
 		if (failure) {
@@ -465,6 +477,23 @@ function failedTail(messages: readonly LhMessage[]): { ids: Set<string>; before:
 		else if (!(m.role === "custom" && (m.customType === "plan-block" || isSideQuestionMarker(m)))) break;
 	}
 	return { ids, before: messages[i] };
+}
+
+const courseNotices = new Set([
+	"Evidence gap. I couldn't verify an answer to your question from the approved passages. Use **Research this question** to look for more evidence, or ask about a narrower part of the lesson.",
+	...["Die Prüfung der Antwort ist fehlgeschlagen.", "Ich konnte das Zitat nicht bestätigen.", "Die Belege reichen für meine Formulierung nicht aus."]
+		.map(s => s + " Versuche es mit denselben Quellen erneut."),
+	...["The answer check didn’t finish correctly.", "I couldn’t match the citation to the saved passage.", "My draft went beyond what the papers support."]
+		.map(s => s + " Try again with the same papers."),
+]);
+
+export function isCourseNotice(text: string) {
+	return courseNotices.has(text);
+}
+
+/** Build 14 stripped the old English lesson prefix before resending a starter. */
+export function repeatedCourseReply(first: string, notice: string, next: string) {
+	return !!next && isCourseNotice(notice) && (first === next || first === "Start this research lesson: " + next);
 }
 
 /** The deferred conclude synthesis (owner ruling, 2026-10-04): a

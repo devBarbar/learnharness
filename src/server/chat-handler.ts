@@ -374,7 +374,7 @@ export async function handleChatInput(
 	// turn/write effects. Revalidate after the awaited gates below too.
 	if (input.type === "retry") {
 		try {
-			retryDrops(record.messages);
+			retryDrops(record.messages, !!binding);
 		} catch (err) {
 			if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 			throw err;
@@ -553,7 +553,7 @@ export async function handleChatInput(
 					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
 					if (!updates.length) return current.messages;
 					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
-					const omitted = input.type === "retry" ? retryDrops(current.messages) : new Set<string>();
+					const omitted = input.type === "retry" ? retryDrops(current.messages, !!binding) : new Set<string>();
 					return projected.filter((message) => !omitted.has(message.id));
 				} catch (error) {
 					if (error instanceof ChatInputError) return current.messages; // normal input validation follows the gate
@@ -614,7 +614,7 @@ export async function handleChatInput(
 	let retryOmissions = new Set<string>();
 	if (input.type === "retry") {
 		try {
-			retryOmissions = sideBudgetRetryDrops(beforeCompaction, record.messages) ?? retryDrops(record.messages);
+			retryOmissions = sideBudgetRetryDrops(beforeCompaction, record.messages) ?? retryDrops(record.messages, !!binding);
 		} catch (err) {
 			if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 			throw err;

@@ -7,7 +7,7 @@ import { AttachedSources } from "./lesson-sources";
 import { CoursePanel } from "./research-course";
 import { PaperCitation } from "./paper-citation";
 import { mdComponents } from "./md-blocks";
-import type { CourseBinding } from "@/src/core";
+import { isCourseNotice, repeatedCourseReply, type CourseBinding } from "@/src/core";
 import { SessionLocation } from "@/components/session-location";
 import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
@@ -1974,7 +1974,11 @@ export function Chat({
 							)}
 
 							{messages.map((m, mi) =>
-								m.role === "user" && isSubagentSteer(m) ? (
+								course && m.role === "user" && messages[mi + 1]?.role === "assistant" && messages[mi + 2]?.role === "user" && repeatedCourseReply(
+									m.parts.find(p => p.type === "text")?.text ?? "",
+									messages[mi + 1]!.parts.find(p => p.type === "text")?.text ?? "",
+									messages[mi + 2]!.parts.find(p => p.type === "text")?.text ?? "",
+								) ? null : m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
@@ -2129,25 +2133,25 @@ export function Chat({
 														const sourceId = textPartMessageId(part.id);
 														const jumpId = sourceTextJumpId(part, sourceTextParts);
 														const answer = course && !streamingMarkdown && m.role === "assistant" ? part.text ?? "" : "";
-														const legacy = answer.startsWith("Evidence gap. I couldn't verify an answer");
-														const retry = legacy || /with the same papers\.$|mit denselben Quellen erneut\.$/.test(answer);
+														const retry = isCourseNotice(answer);
+														if (retry && mi !== messages.length - 1) return null;
 														const gap = !retry && /evidence gap|Forschungslücke/i.test(answer);
 														const ask = (gap || retry) && messages.slice(0, mi).findLast(previous => previous.role === "user" && !isSubagentSteer(previous) && previous.parts.some(p => p.type === "text"));
 														const prior = ask ? ask.parts.filter(p => p.type === "text").map(p => p.text).join("\n") : "";
 														const de = /Forschungslücke|denselben Quellen/i.test(answer) || /[äöüß]|\b(wie|welche|und|ist|bei|sind|warum)\b/i.test(prior);
-														const explanation = de ? "Ich konnte meine letzte Antwort nicht bestätigen. Du kannst es mit den gespeicherten Quellen erneut versuchen." : "I couldn’t verify my last reply. Try again with the saved papers.";
+														const explanation = de ? "Deine Antwort ist gespeichert. Wir können hier weitermachen." : "Your answer is saved. We can continue from here.";
 														return (
 															<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown} {...courseMarkdown}>{legacy ? explanation : part.text}</MessageResponse>
+																<MessageResponse streaming={streamingMarkdown} {...courseMarkdown}>{retry ? explanation : part.text}</MessageResponse>
 																{retry && prior && mi === messages.length - 1 && <Button className="mt-2" size="sm" variant="outline" type="button"
-																	onClick={() => void prepareText(prior.replace(/^Start this research lesson: /, ""))}>
-																	{de ? "Mit denselben Quellen erneut versuchen" : "Retry with saved papers"}
+																	disabled={busy || compacting} onClick={retryFailedTurn}>
+																	{de ? "Mit meiner Antwort weiter" : "Continue from my answer"}
 																</Button>}
 																{gap && <Button className="mt-2" size="sm" variant="outline" type="button"
 																	onClick={() => setCourseQuestion(prior.startsWith("Start this research lesson: ") ? "" : prior.slice(0, 2000))}>
 																	{de ? "Diese Frage recherchieren" : "Research this question"}
 																</Button>}
-																{part.text ? <ListenAgain chatId={chatId} text={part.text} /> : null}
+																{!retry && part.text ? <ListenAgain chatId={chatId} text={part.text} /> : null}
 															</div>
 														);
 													}

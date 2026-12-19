@@ -42,7 +42,7 @@ Search terms go to Europe PMC (including PubMed), OpenAlex, Crossref and PLOS. T
 
 To check more papers in a draft or an approved course, expand **Other possible sources**. Choose a batch (initially up to 20) or **Select all**, then **Check saved titles** and confirm. This skips discovery and tries likely open copies first. The estimate uses prior course spending per checked paper. Actual charges vary, and providers that report no price can still use plan quota. New findings are proposed for your review. Your approved lessons and progress stay in place until you accept changes.
 
-The tutor checks each lesson goal against its assigned evidence when building the roadmap. If an answer fails verification, the tutor can retry with a narrower answer. **Retry with saved papers** uses your existing sources. **Research this question** looks for additional evidence when the approved papers leave a question open. In a German lesson, these actions are **Mit denselben Quellen erneut versuchen** and **Diese Frage recherchieren**.
+The tutor checks each lesson goal against its assigned evidence when building the roadmap. If an answer fails verification, the tutor can retry with a narrower answer. **Continue from my answer** lets the tutor pick up your saved reply without posting it twice or starting a new search. **Research this question** looks for additional evidence when the approved papers leave a question open. In a German lesson, these actions are **Mit meiner Antwort weiter** and **Diese Frage recherchieren**.
 
 If OpenAlex throttles shared access, you can optionally set OPENALEX_API_KEY in the desktop app’s environment and restart it. The key is used only for OpenAlex requests.
 

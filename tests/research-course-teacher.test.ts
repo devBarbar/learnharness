@@ -247,3 +247,59 @@ it("accepts a verified partial answer with a German gap and a scientific inequal
 	assert.match(wire, /Forschungslücke/);
 	assert.equal(s.verifier.state.callCount, 1);
 });
+
+const stalled = "Die Belege reichen für meine Formulierung nicht aus. Versuche es mit denselben Quellen erneut.";
+const thought = "Vielleicht wählen die Familien diese Sendungen aus oder ob die Inhalte dazu führen.";
+const studyPrompt = "Die Studie fand einen Zusammenhang. [Studie, S. 6](/api/research/courseA/papers/study?v=3&page=6)\n\nWas bleibt offen?";
+const assistant = (id: string, text: string) => ({ ...reply(text), id });
+const history = () => [newUserMessage("Wie wurde das untersucht?"), assistant("study", studyPrompt), newUserMessage(thought), assistant("failed", stalled)];
+
+it("continues a saved German reply without duplicating text or accepting retries of ordinary lessons", async () => {
+	const { mobileInput, mobileSession } = await import("../src/server/companion/mobile-session.ts");
+	const { retryDrops } = await import("../src/core/input-events.ts");
+	const s = setup([], []);
+	const messages = history();
+	const chat = { ...s.chat, messages };
+	const cmd = { action: "resume-lesson", revision: mobileSession(chat).revision };
+	assert.deepEqual(mobileInput(chat, cmd), { type: "retry" });
+	assert.deepEqual([...retryDrops(messages, true)], ["failed"]);
+	assert.deepEqual([...retryDrops([...messages, assistant("again", stalled)], true)], ["again", "failed"]);
+	const repeated = mobileSession({ ...chat, messages: [...messages, newUserMessage(thought), assistant("again", stalled)] });
+	assert.equal(repeated.items.filter(item => item.text === thought).length, 1);
+	assert.equal(repeated.items.filter(item => item.text === stalled).length, 1);
+	const starter = mobileSession({ ...chat, messages: [newUserMessage("Start this research lesson: Grundlagen"),
+		assistant("start", stalled), newUserMessage("Grundlagen"), assistant("result", studyPrompt)] });
+	assert.deepEqual(starter.items.map(item => item.text), ["Grundlagen", studyPrompt]);
+	assert.throws(() => retryDrops(messages));
+	assert.equal(mobileInput(chat, { ...cmd, revision: "stale" }), undefined);
+	assert.equal(mobileInput({ ...chat, course: undefined }, cmd), undefined);
+	const good = { ...chat, messages: [...messages.slice(0, -1), assistant("ok", "Weiter?")] };
+	assert.equal(mobileInput(good, { ...cmd, revision: mobileSession(good).revision }), undefined);
+	assert.throws(() => retryDrops(good.messages, true));
+});
+
+it("uses the last cited study for a reasoning step even if both model replies are rejected", async () => {
+	const responses = [reply("SECRET {{E1}}"), reply("SECRET {{E1}}")];
+	const context = { ...lesson, lesson: { ...lesson.lesson, title: "Wie wurde das untersucht?" },
+		papers: [{ ...lesson.papers[0]!, limitations: "Beobachtungsstudie ohne Kausalschluss. Weitere Grenzen." }],
+		passages: { study: [{ page: 6, text: passage }, { page: 7, text: "The observational design limits causal inference." }] } };
+	let review = "";
+	const s = setup(responses, [request => { review = JSON.stringify(request.messages); return rejected; }, rejected], () => context, thought);
+	s.turn.lesson = context;
+	chatStore.saveMessages(s.chat.id, history());
+	const { saved, wire } = await s.run("prober");
+	assert.match(review, /Was bleibt offen/);
+	assert.match(review, /Familien/);
+	assert.match(wire, /Ursache/);
+	assert.match(wire, /page=7/);
+	assert.equal((saved.messages.at(-1) as { content: { text: string }[] }).content[0]!.text.split(/\?(?!v=)/).length, 2);
+	assert.doesNotMatch(wire, /SECRET|denselben Quellen/);
+});
+
+it("never falls back to coaching on changed passages", async () => {
+	const s = setup([reply("SECRET {{E1}}")], [approved], () => ({ ...lesson, version: 4 }), thought);
+	chatStore.saveMessages(s.chat.id, history());
+	const { wire } = await s.run("prober");
+	assert.match(wire, /Reopen this lesson/);
+	assert.doesNotMatch(wire, /SECRET|papers\/study/);
+});

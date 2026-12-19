@@ -1,7 +1,7 @@
 import type { ChatRecord, PlanBlockData } from "../../core/contracts/chat.ts";
 import { derivedNodeStatus, derivePlanStatuses, latestTree } from "../../core/contracts/plan.ts";
 import { canParseTex, readContentSpans } from "../../core/content-reader.ts";
-import type { ChatInput } from "../../core/input-events.ts";
+import { isCourseNotice, repeatedCourseReply, retryDrops, type ChatInput } from "../../core/input-events.ts";
 import { activeProblemOf, activeProblemOccurrenceOf, pendingPluginQuestionOf, pendingQuestionOf } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "../../core/pending.ts";
 import { buildAnswer, questionDataFromCall, toClientQuestion, type QuestionAnswerData, type QuizToolInput } from "../../core/question-core.ts";
@@ -86,6 +86,16 @@ export function mobileSession(chat: ChatRecord) {
 			}
 		}
 	}
+	// Acknowledgements for failed drafts aren't teaching content. Keep one unresolved notice
+	// at the end and collapse exact duplicate submissions caused by the old retry button.
+	if (chat.course) {
+		for (let i = items.length - 2; i >= 0; i--) {
+			if (items[i]!.role !== "assistant" || !isCourseNotice(items[i]!.text)) continue;
+			const before = items[i - 1], after = items[i + 1];
+			const repeated = before?.role === "user" && after?.role === "user" && repeatedCourseReply(before.text, items[i]!.text, after.text);
+			items.splice(repeated ? i - 1 : i, repeated ? 2 : 1);
+		}
+	}
 	const starter = practiceStarter(chat.messages);
 	const review = reasoningAttempt(chat.id, chat.messages);
 	return {
@@ -128,6 +138,12 @@ export function mobileInput(chat: ChatRecord, body: MobileRequest): ChatInput | 
 		const occurrence = activeProblemOccurrenceOf(chat.messages);
 		if (!occurrence || problem.pluginProblem || body.action !== "thinking" || body.target !== problem.toolCallId || !text) return;
 		return { type: "thinking", problemCallId: problem.toolCallId, text, occurrence };
+	}
+	if (body.action === "resume-lesson" && chat.course && !text) {
+		const last = chat.messages.at(-1);
+		if (last?.role !== "assistant" || last.content[0]?.type !== "text" || !isCourseNotice(last.content[0].text)) return;
+		try { retryDrops(chat.messages, true); } catch { return; }
+		return { type: "retry" };
 	}
 	if (body.action === "next" && chat.kind === "practice" && chat.messages.length && !reasoningTarget(chat.messages)) return { type: "next" };
 	if (body.action === "text" && text) return { type: "text", text };
