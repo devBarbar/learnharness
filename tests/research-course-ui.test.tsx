@@ -80,6 +80,47 @@ test("home does no research on mount, and selecting a saved brief starts no sear
 	} finally { await ui.close(); }
 });
 
+for (const removeTraces of [false, true]) test(`deleting a saved course ${removeTraces ? "removes traces by request" : "keeps the graph by default"}`, async () => {
+	const requests: unknown[] = [];
+	let deleted: string[] | undefined;
+	const ui = await mountPluginChrome({ activate() {} },
+		<ResearchCourses sidebar topic="" disabled={false} onDeleted={ids => { deleted = ids; }} />, {
+			fetch: async (url, init) => {
+				if (init?.method === "DELETE") {
+					requests.push([url, JSON.parse(String(init.body))]);
+					return Response.json({ ok: true, deletedChatIds: ["linked"], graphRevision: 11 });
+				}
+				return Response.json({ courses: requests.length ? [] : [ready] });
+			},
+		});
+	const button = (selector: string) => ui.document.querySelector<HTMLButtonElement>(selector)!;
+	const traces = () => ui.document.querySelector<HTMLInputElement>('[data-testid="delete-traces-checkbox"]')!;
+	try {
+		const revisions: number[] = [];
+		window.addEventListener("lh:graph-revision", event => revisions.push((event as CustomEvent).detail.revision));
+		await ui.click(button("button"));
+		const trash = () => button('[aria-label^="Delete course"]');
+		await ui.click(trash());
+		assert.match(ui.document.body.textContent!, /Delete research course\?/);
+		assert.ok(!traces().checked);
+		traces().checked = true;
+		await ui.click(traces());
+		await ui.click(button('[data-testid="delete-cancel"]'));
+		assert.deepEqual(requests, []);
+		await ui.click(trash());
+		assert.ok(!traces().checked);
+		if (removeTraces) {
+			traces().checked = true;
+			await ui.click(traces());
+		}
+		await ui.click(button('[data-testid="delete-confirm"]'));
+		assert.deepEqual(requests, [["/api/research/course_1", { revision: ready.revision, mode: removeTraces ? "delete-nodes" : "preserve-graph" }]]);
+		assert.deepEqual(deleted, ["linked"]);
+		assert.deepEqual(revisions, [11]);
+		assert.match(ui.document.body.textContent!, /Your courses will appear here/);
+	} finally { await ui.close(); }
+});
+
 test("opening an approved course requests its one chat without a lesson or a new search", async () => {
 	const writes: unknown[] = [];
 	const ui = await mountPluginChrome({ activate() {} }, <CoursePanel id={ready.id} initial={ready} close={() => {}} />, {
