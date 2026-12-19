@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Flashcards: View {
     let client: Client
@@ -82,7 +83,177 @@ struct CardLibrary: Decodable {
         let due: Int
         let cards: [Card]
     }
+    struct Batch: Decodable {
+        let id, kind, status: String
+        let name, deckId: String?
+        let completed, total, added: Int
+        let hasError: Bool?
+        var active: Bool { status == "running" || status == "cancelling" }
+        var canRetry: Bool { kind == "file" && ["partial", "interrupted", "cancelled"].contains(status) }
+        var summary: String {
+            let cards = added == 1 ? "card" : "cards"
+            return "Processed \(completed) of \(total) · \(added) \(cards) added"
+        }
+        var title: String {
+            switch status {
+            case "running": "Generating flashcards"
+            case "cancelling": "Stopping generation"
+            case "cancelled": "Generation cancelled"
+            case "completed": "Generation complete"
+            case "interrupted": "Generation interrupted"
+            default: "Some cards couldn’t be generated"
+            }
+        }
+    }
     let decks: [Deck]
+    let batch: Batch?
+}
+
+private enum CardPreview: Decodable {
+    struct Plan: Decodable {
+        let id: String
+        let estimatedTokens: Int
+        let name: String?
+        let propositionCount: Int?
+        let notices: [String]
+    }
+    struct Existing: Decodable {
+        let existing: Bool
+        let name: String
+        let deckId: String?
+    }
+    case plan(Plan), existing(Existing)
+
+    init(from decoder: Decoder) throws {
+        if let file = try? Existing(from: decoder), file.existing { self = .existing(file) }
+        else { self = .plan(try Plan(from: decoder)) }
+    }
+}
+
+private struct CardGenerator: View {
+    struct Sources: Decodable {
+        struct Node: Decodable, Identifiable { let id, name, statement: String }
+        let nodes: [Node]
+    }
+    let client: Client
+    let library: CardLibrary
+    let started: (CardLibrary) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var sources: Sources?
+    @State private var selection: Set<String> = []
+    @State private var search = ""
+    @State private var pickingFile = false
+    @State private var preview: CardPreview?
+    @State private var working = false
+    @State private var issue: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let issue { Text(issue).foregroundStyle(.red) }
+                if working { ProgressView("Contacting Windows…") }
+                switch preview {
+                case .plan(let plan):
+                    Section("Preview") {
+                        if let name = plan.name { Label(name, systemImage: "doc.text") }
+                        if let count = plan.propositionCount { Text(count == 1 ? "1 concept selected" : "\(count) concepts selected") }
+                        Text("About \(plan.estimatedTokens) input tokens")
+                        ForEach(plan.notices, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                        Text("Your PC will send this material to the configured model. Usage charges may apply.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("Start generation") {
+                        Task {
+                            await perform {
+                                let updated = try await client.send(CardLibrary.self, ["action": "start-generation",
+                                    "preflightId": plan.id, "requestId": plan.id])
+                                started(updated)
+                                dismiss()
+                            }
+                        }
+                    }
+                case .existing(let file):
+                    Section("Already imported") {
+                        if let deck = library.decks.first(where: { $0.id == file.deckId }) {
+                            Text("Cards for \(file.name) are in the deck “\(deck.name)”.")
+                        } else { Text("\(file.name) has already been imported. Refresh Cards to check the deck.") }
+                    }
+                case nil:
+                    picker
+                }
+                if preview != nil {
+                    Button("Change source") { preview = nil; issue = nil }
+                }
+            }
+            .disabled(working)
+            .navigationTitle("Generate flashcards")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) }
+                if preview == nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Preview") {
+                            Task { await prepare(["action": "preflight-cards", "propositionIds": selection.sorted()]) }
+                        }.disabled(working || selection.isEmpty)
+                    }
+                }
+            }
+            .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.pdf, .plainText, UTType(filenameExtension: "md") ?? .plainText]) { result in
+                Task {
+                    await perform { preview = try await client.previewCardFile(CardPreview.self, file: result.get()) }
+                }
+            }
+            .task { await perform { sources = try await client.send(Sources.self, ["action": "card-sources"]) } }
+        }.interactiveDismissDisabled(working)
+    }
+
+    @ViewBuilder private var picker: some View {
+        if let batch = library.batch, batch.canRetry {
+            Section(batch.name ?? "Last file") {
+                Button("Retry unfinished parts") {
+                    Task { await prepare(["action": "retry-card-file", "batchId": batch.id]) }
+                }
+            }
+        }
+        Button { pickingFile = true } label: { Label("Choose PDF or text file", systemImage: "doc.badge.plus") }
+        Section("Learned material · \(selection.count) selected") {
+            if let sources {
+                if sources.nodes.isEmpty {
+                    Text("No learned material yet. Choose a file or complete a lesson.").foregroundStyle(.secondary)
+                } else {
+                    TextField("Search concepts", text: $search)
+                    let matches = sources.nodes.filter { search.isEmpty || ($0.name + " " + $0.statement).localizedCaseInsensitiveContains(search) }
+                    if matches.isEmpty { ContentUnavailableView.search(text: search) }
+                    ForEach(matches) { node in
+                        Button {
+                            if !selection.insert(node.id).inserted { selection.remove(node.id) }
+                        } label: {
+                            HStack {
+                                Image(systemName: selection.contains(node.id) ? "checkmark.circle.fill" : "circle")
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(node.name).font(.headline).foregroundStyle(.primary)
+                                    Text(node.statement).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                        }.accessibilityAddTraits(selection.contains(node.id) ? .isSelected : [])
+                    }
+                }
+            }
+        }
+    }
+
+    private func prepare(_ body: [String: Any]) async {
+        await perform { preview = try await client.send(CardPreview.self, body) }
+    }
+
+    private func perform(_ action: () async throws -> Void) async {
+        guard !working else { return }
+        working = true
+        issue = nil
+        defer { working = false }
+        do { try await action() }
+        catch { if !Task.isCancelled { issue = error.localizedDescription } }
+    }
 }
 
 struct Decks: View {
@@ -92,6 +263,7 @@ struct Decks: View {
     @State private var issue: String?
     @State private var loading = false
     @State private var editing = false
+    @State private var generating = false
     @State private var sheetIssue: String?
     @State private var deckId: String?
     @State private var selected: CardLibrary.Card?
@@ -108,6 +280,22 @@ struct Decks: View {
                 Button("Refresh library") { Task { await run() } }
             }
             if let library {
+                if let batch = library.batch {
+                    Section(batch.title) {
+                        if let name = batch.name { Text(name) }
+                        if batch.active {
+                            ProgressView(value: Double(batch.completed), total: Double(batch.total))
+                        }
+                        Text(batch.summary)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        if batch.hasError == true { Text("Check Flashcards on Windows to finish saving results.").foregroundStyle(.red) }
+                        if batch.status == "running" {
+                            Button("Cancel generation", role: .destructive) { Task { await run(cancel: batch.id) } }.disabled(loading)
+                        }
+                    }
+                }
+                Button { generating = true } label: { Label("Generate flashcards", systemImage: "sparkles") }
+                    .disabled(loading || library.batch?.active == true)
                 NavigationLink(value: "review") { Label("Review all decks", systemImage: "play.fill") }
                 Button { edit(nil) } label: { Label("New deck", systemImage: "folder.badge.plus") }
                 let filtered = library.decks.filter { search.isEmpty || !matches($0).isEmpty }
@@ -119,7 +307,7 @@ struct Decks: View {
                         }
                         Button { edit(deck.id) } label: { Label("Add card", systemImage: "plus") }
                         if search.isEmpty {
-                            DisclosureGroup("\(deck.cards.count) cards") { rows(deck) }
+                            DisclosureGroup(deck.cards.count == 1 ? "1 card" : "\(deck.cards.count) cards") { rows(deck) }
                         } else { rows(deck) }
                     } header: { Text("\(deck.name) · \(deck.due) due") }
                 }
@@ -128,6 +316,21 @@ struct Decks: View {
         .searchable(text: $search, prompt: "Search cards")
         .refreshable { await run() }
         .task(id: active) { if active { await run() } }
+        .task(id: active && library?.batch?.active == true && !editing && !generating) {
+            while active && library?.batch?.active == true && !editing && !generating && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                await run()
+            }
+        }
+        .sheet(isPresented: $generating, onDismiss: { Task { await run() } }) {
+            if let library {
+                CardGenerator(client: client, library: library) { updated in
+                    self.library = updated
+                    issue = nil
+                    search = ""
+                }
+            }
+        }
         .sheet(isPresented: $editing) {
             NavigationStack {
                 Form {
@@ -192,12 +395,13 @@ struct Decks: View {
         editing = true
     }
 
-    private func run(save: Bool = false) async {
+    private func run(save: Bool = false, cancel: String? = nil) async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
         do {
             var payload: [String: Any] = ["action": "card-library"]
+            if let cancel { payload = ["action": "cancel-generation", "batchId": cancel] }
             if save {
                 payload = ["action": deckId == nil ? "create-deck" : selected == nil ? "create-card" : "edit-card",
                            "name": name, "question": question, "answer": answer, "requestId": requestId]

@@ -140,6 +140,35 @@ struct Client {
         return try JSONDecoder().decode(type, from: data)
     }
 
+    func previewCardFile<T: Decodable>(_ type: T.Type, file: URL) async throws -> T {
+        let boundary = UUID().uuidString
+        let name = file.lastPathComponent.components(separatedBy: CharacterSet.controlCharacters
+            .union(CharacterSet(charactersIn: "\"\\"))).joined(separator: "_")
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8)
+        let scoped = file.startAccessingSecurityScopedResource()
+        do {
+            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let limit = 25 * 1024 * 1024
+            var remaining = limit
+            while let bytes = try handle.read(upToCount: min(1024 * 1024, remaining + 1)), !bytes.isEmpty {
+                guard bytes.count <= remaining else { throw Failure(error: "Choose a file up to 25 MiB.") }
+                body.append(bytes)
+                remaining -= bytes.count
+            }
+        }
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        var request = URLRequest(url: try Self.url("/api/mobile"), timeoutInterval: 150)
+        request.httpMethod = "POST"
+        request.setValue(token, forHTTPHeaderField: "X-LearnHarness-Mobile")
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let (data, response) = try await perform(request)
+        try check(data, response)
+        return try JSONDecoder().decode(type, from: data)
+    }
+
     private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let data: Data
         let response: URLResponse
