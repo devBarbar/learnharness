@@ -6,7 +6,9 @@ The iPad companion is a notebook on your iPad for the session open on the deskto
 
 Free-form questions and practice problems can also be answered on the iPad: **Answer** transcribes your pages with the vision model, you correct the text, and **Send answer** submits it with the changed pages attached. Multiple-choice questions stay on the desktop.
 
-## Setup
+For the shared MacBook server, use [Mac hosting](mac-host.md). Its dedicated port is 8448. After a host move, scan a fresh Safari pairing code and replace the old Home Screen shortcut.
+
+## Setup for a standalone desktop
 
 1. Install [Tailscale](https://tailscale.com) on the computer and the iPad, signed in to the **same account**. HTTPS certificates must be enabled for the tailnet (admin console → DNS → HTTPS Certificates).
 2. In LearnHarness: **Settings → iPad companion**, switch it on.

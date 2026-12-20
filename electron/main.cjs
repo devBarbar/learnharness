@@ -50,6 +50,7 @@ const SIDEBAR_AUTOCLOSE = 928;
 // Fork branding (Barbar Learning Harness): its own name → its own userData
 // folder, so it installs and runs beside the original LearnHarness.
 const PRODUCT_NAME = "Barbar Learning Harness";
+const macHost = app.isPackaged && require("../package.json").learningHost;
 
 // APP NAME → userData (owner, 2026-10-10): the Application Support dir is
 // exactly "LearnHarness" in dev AND packaged. Packaged Electron would
@@ -353,7 +354,7 @@ function createWindow(url, beforeLoad) {
 			contextIsolation: true,
 			sandbox: true,
 			nodeIntegration: false,
-			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } : {}),
+			...(macHost || process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions", ...(macHost && macHost !== "local" ? ["--lh-remote-files"] : [])] } : {}),
 			preload: path.join(__dirname, "preload.cjs"),
 		},
 		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
@@ -708,13 +709,28 @@ async function main() {
 		devUrl: process.env.LH_DEV_URL, env: process.env,
 		packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, ".."),
 	});
-	appearance = readAppearance(dataDir);
+	appearance = readAppearance(macHost ? app.getPath("userData") : dataDir);
 	nativeTheme.themeSource = themeSourceFor(appearance.mode);
 
 	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
 	// spawn, no packaging, full HMR. The rest of this shell still applies
 	// (guards, menu, single instance).
-	const devUrl = process.env.LH_DEV_URL;
+	let devUrl = process.env.LH_DEV_URL;
+	if (macHost) {
+		const { connectHost } = require("./mac-host.cjs");
+		const unavailable = () => {
+			dialog.showErrorBox(PRODUCT_NAME, "Cannot reach Learning Harness. Check Tailscale and the MacBook, then reopen the app.");
+			app.quit();
+		};
+		try {
+			devUrl = await connectHost({ destination: macHost, freePort, app, disconnected: unavailable });
+			log("Connected to MacBook server");
+		} catch (error) {
+			log("MacBook unavailable: " + error.message);
+			unavailable();
+			return;
+		}
+	}
 	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
 	if (!devUrl) {
 		desktopAPISecret = randomBytes(32).toString("hex");
@@ -746,7 +762,7 @@ async function main() {
 		await startServer(new URL(url).port);
 		await waitUntilUp(url);
 		log(`server up: ${url}`);
-	} else {
+	} else if (!macHost) {
 		log(`dev mode: ${devUrl} — waiting for server`);
 		const { waitForDevServer } = require("./dev-server-readiness.cjs");
 		const startup = new AbortController();
@@ -801,7 +817,7 @@ async function main() {
 	// renderer supplies no path (and this channel cannot open a file).
 	ipcMain.handle("lh:plugins:open-folder", async (event) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
-		const folder = path.join(dataDir, "plugins");
+		const folder = macHost ? path.join(app.getPath("home"), ".local/share/learnharness/data/plugins") : path.join(dataDir, "plugins");
 		if (!(await fs.promises.lstat(folder)).isDirectory() || await shell.openPath(folder)) throw new Error("Could not open the plugins folder.");
 	});
 
@@ -811,7 +827,7 @@ async function main() {
 	// banner channel is live from first paint; the first check and the 24h
 	// interval fire after it below. setupAutoUpdater's contract: failures
 	// are log lines — this can never block boot.
-	setupAutoUpdater();
+	if (!macHost) setupAutoUpdater();
 	// Same sender rule as lh:update:get/check. ipcMain.on has no reply channel,
 	// so an untrusted request is dropped and logged.
 	ipcMain.on("lh:update-install", (event) => {

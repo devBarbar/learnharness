@@ -122,7 +122,7 @@ async function previewCardFile(request: Request) {
 		return cardPreview(result, notices);
 	} catch (error) {
 		if (isPluginHostError(error) && [400, 413].includes(error.status)) return mobileError(error.message, error.status);
-		return mobileError("Couldn’t prepare this file. Check Flashcards and the selected model on Windows, then try again.", 409);
+		return mobileError("Couldn’t prepare this file. Check Flashcards and the selected model in the desktop app, then try again.", 409);
 	}
 }
 
@@ -181,8 +181,8 @@ async function cards(body: MobileRequest) {
 	} catch {
 		if (body.action === "start-generation") return mobileError("Couldn’t start generation. Refresh Cards and preview your selection again.", 409);
 		if (body.action === "preflight-cards" || body.action === "retry-card-file")
-			return mobileError("Check the selected model in Flashcards on Windows and finish any current generation first.", 409);
-		return mobileError("Check Flashcards on Windows and refresh the deck before trying again.", 409);
+			return mobileError("Check the selected model in Flashcards in the desktop app and finish any current generation first.", 409);
+		return mobileError("Check Flashcards in the desktop app and refresh the deck before trying again.", 409);
 	}
 }
 
@@ -240,7 +240,7 @@ function organize(body: MobileRequest) {
 		return mobileJson({ ok: true });
 	} catch (error) {
 		return error instanceof SourceOrganizationInputError ? mobileError(error.message, 409)
-			: mobileError("Couldn’t save. Check the library on Windows.", 500);
+			: mobileError("Couldn’t save. Check the library in the desktop app.", 500);
 	}
 }
 
@@ -263,7 +263,7 @@ function remove(body: MobileRequest) {
 	} catch (error) {
 		if (error instanceof CourseError) return mobileError(error.message, error.status);
 		console.error("Mobile deletion failed", error);
-		return mobileError("Couldn’t finish deleting. Check the Windows app and try again.", 500);
+		return mobileError("Couldn’t finish deleting. Check the desktop app and try again.", 500);
 	}
 }
 

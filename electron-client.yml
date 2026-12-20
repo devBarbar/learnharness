@@ -1,0 +1,27 @@
+# Thin desktop clients. There is deliberately no local server payload.
+appId: dev.barbar.LearningHarness
+productName: Barbar Learning Harness
+extraMetadata:
+  name: barbar-learning-harness
+  learningHost: local
+npmRebuild: false
+directories:
+  output: dist/client
+files:
+  - "!**/*"
+  - electron/**/*
+  - package.json
+mac:
+  icon: build/icon.icns
+  identity: null
+  extendInfo:
+    NSMicrophoneUsageDescription: "LearnHarness uses the microphone for dictation."
+win:
+  icon: build/icon.ico
+  signExecutable: false
+  verifyUpdateCodeSignature: false
+  artifactName: "Barbar Learning Harness-Client-${version}-setup.${ext}"
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: always

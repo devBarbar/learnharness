@@ -48,9 +48,11 @@ contextBridge.exposeInMainWorld("lh", {
 	dismissStartupMessage: (id) => ipcRenderer.invoke("lh:startup-message:dismiss", id),
 	// Resolve only a renderer-supplied, OS-backed File. No filesystem API,
 	// uploads, copies, or DOM File IPC to main; sandbox/isolation stay on.
-	getPathForFile: (file) => webUtils.getPathForFile(file),
-	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
-	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
+	...(process.argv?.includes("--lh-remote-files") ? { remoteFiles: true } : {
+		getPathForFile: (file) => webUtils.getPathForFile(file),
+		chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
+		openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
+	}),
 	// Host-owned preferences only. Main checks the exact sender and key/codec.
 	uiPreferences: {
 		// One cached snapshot per renderer document, before any layout action.

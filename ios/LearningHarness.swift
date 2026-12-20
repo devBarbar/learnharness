@@ -30,8 +30,8 @@ struct PairView: View {
                 Image(systemName: "books.vertical.fill").font(.system(size: 48)).foregroundStyle(.teal)
                 Text("Learning Harness").font(.largeTitle.bold())
                 Text("Connect your library").font(.title2.bold())
-                Label("Connect to Tailscale with the same account as your Windows PC.", systemImage: "network")
-                Label("On Windows, open Settings → iPad companion. Under iPhone and iPad app, choose Get code.", systemImage: "desktopcomputer")
+                Label("Connect to Tailscale with the same account as your MacBook.", systemImage: "network")
+                Label("In the desktop app, open Settings → iPad companion. Under iPhone and iPad app, choose Get code.", systemImage: "desktopcomputer")
                 TextField("8-digit code", text: $code)
                     .keyboardType(.numberPad).textContentType(.oneTimeCode)
                     .font(.title.monospacedDigit()).multilineTextAlignment(.center)
@@ -396,7 +396,7 @@ struct Home: View {
                 if search.isEmpty {
                     if folders != nil {
                         Button { editing = .create(nil) } label: { Label("New folder", systemImage: "folder.badge.plus") }
-                    } else { Text("Folders unavailable. Check the Windows app.").foregroundStyle(.secondary) }
+                    } else { Text("Folders unavailable. Check the desktop app.").foregroundStyle(.secondary) }
                     if lessons.isEmpty { Text("Use + to start a lesson.") }
                     ForEach(LibraryRow.rows(lessons, folders ?? [], collapsed: collapsed)) { row in
                         switch row {

@@ -12,7 +12,7 @@ interface PathBridge {
 }
 
 /** Execute the actual preload in a VM, without Electron, IPC or app startup. */
-function fixture(resolve: (file: unknown) => string) {
+function fixture(resolve: (file: unknown) => string, argv: string[] = []) {
 	let bridge!: PathBridge;
 	const supplied: unknown[] = [];
 	const sent: unknown[][] = [];
@@ -29,13 +29,21 @@ function fixture(resolve: (file: unknown) => string) {
 		},
 	};
 	runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
-		process: { platform: "darwin", argv: [] },
+		process: { platform: "darwin", argv },
 		require: (name: string) => { imports.push(name); assert.equal(name, "electron"); return electron; },
 	});
 	return { bridge, supplied, sent, invoked, imports, exposed, electron };
 }
 
 describe("path-only preload bridge", () => {
+	it("a remote desktop cannot advertise Windows paths as files on the server", () => {
+		const { bridge } = fixture(() => "", ["--lh-remote-files"]);
+		assert.equal(bridge.remoteFiles, true);
+		assert.equal(bridge.getPathForFile, undefined);
+		assert.equal(bridge.chooseAttachmentFolder, undefined);
+		assert.equal(bridge.openPluginsFolder, undefined);
+	});
+
 	it("forwards the exact supplied File identity to webUtils, returning only the backing path without IPC", () => {
 		const file = new File(["synthetic fixture"], "display-name.pdf", { type: "application/pdf" });
 		let reads = 0;

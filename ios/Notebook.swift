@@ -25,7 +25,7 @@ struct Notebook: View {
                     ContentUnavailableView {
                         Label("Notebook unavailable", systemImage: "wifi.exclamationmark")
                     } description: {
-                        Text("Check Tailscale and keep Learning Harness open on Windows.")
+                        Text("Check Tailscale and make sure the MacBook is awake.")
                     } actions: {
                         Button("Retry") { loadFailed = false }
                     }
@@ -139,7 +139,7 @@ private struct NotebookSheet: UIViewRepresentable {
 
         func allowed(_ url: URL?) -> Bool {
             guard let url else { return false }
-            return url.scheme == "https" && url.host == Client.host && url.port == 8443 && url.path == "/companion"
+            return url.scheme == "https" && url.host == Client.host && url.port == Client.port && url.path == "/companion"
         }
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,

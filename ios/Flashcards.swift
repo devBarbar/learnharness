@@ -156,7 +156,7 @@ private struct CardGenerator: View {
         NavigationStack {
             List {
                 if let issue { Text(issue).foregroundStyle(.red) }
-                if working { ProgressView("Contacting Windows…") }
+                if working { ProgressView("Contacting the MacBook…") }
                 switch preview {
                 case .plan(let plan):
                     Section("Preview") {
@@ -327,7 +327,7 @@ struct Decks: View {
                         }
                         Text(batch.summary)
                             .font(.subheadline).foregroundStyle(.secondary)
-                        if batch.hasError == true { Text("Check Flashcards on Windows to finish saving results.").foregroundStyle(.red) }
+                        if batch.hasError == true { Text("Check Flashcards in the desktop app to finish saving results.").foregroundStyle(.red) }
                         if batch.status == "running" {
                             Button("Cancel generation", role: .destructive) { Task { await run(cancel: batch.id) } }.disabled(loading)
                         }

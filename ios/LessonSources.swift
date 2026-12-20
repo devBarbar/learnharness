@@ -124,7 +124,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
             if let submissionError { Text(submissionError).foregroundStyle(.red) }
             actions()
         }
-        .sheet(isPresented: $browsing) { WindowsBrowser(client: client, draft: $draft) }
+        .sheet(isPresented: $browsing) { HostBrowser(client: client, draft: $draft) }
         .fileImporter(isPresented: $picking, allowedContentTypes: lessonFileTypes, allowsMultipleSelection: true) { result in
             Task { await copy(result) }
         }
@@ -153,7 +153,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
             }.disabled(draft.uploading)
         }
         Section {
-            if draft.uploading { ProgressView("Copying to Windows…") }
+            if draft.uploading { ProgressView("Copying to the MacBook…") }
             else if !draft.ready && issue == nil { ProgressView("Loading sources…") }
             if let issue { Text(issue).foregroundStyle(.red) }
             if folders != nil && !draft.unavailable.isEmpty {
@@ -176,7 +176,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
                 }
             }
             Group {
-                Button { browsing = true } label: { Label("Browse Windows", systemImage: "desktopcomputer") }
+                Button { browsing = true } label: { Label("Browse MacBook", systemImage: "desktopcomputer") }
                 Button { picking = true } label: { Label("Copy from Files", systemImage: "doc.badge.plus") }
                     .disabled(draft.items.count >= 64)
             }.disabled(!draft.ready)
@@ -187,7 +187,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
             Text(folders == nil ? "Sources" : "Session sources")
         } footer: {
             Text((folders == nil ? "" : "Changes apply to this session only. Switching folders replaces this list. ") +
-                 "Windows paths stay live. Copies from Files stay in desktop app data, including synced storage, even if removed here. PDF, text and images up to 25 MiB each.")
+                 "Mac files stay linked. Copies from Files stay on the Mac even if removed here. PDF, text and images up to 25 MiB each.")
         }
         .disabled(draft.uploading)
     }
@@ -208,7 +208,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
     }
 }
 
-private struct WindowsBrowser: View {
+private struct HostBrowser: View {
     struct Page: Decodable { let entries: [LessonSource]; let next: Int? }
     let client: Client
     @Binding var draft: SourceDraft
@@ -245,7 +245,7 @@ private struct WindowsBrowser: View {
                     else if entries.isEmpty { Text("No accessible items here.").foregroundStyle(.secondary) }
                 } header: { Text(trail.isEmpty ? "Home and drives" : "Contents") }
             }
-            .navigationTitle("Windows · \(draft.items.count) selected")
+            .navigationTitle("MacBook · \(draft.items.count) selected")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !trail.isEmpty {

@@ -11,7 +11,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 /** The tailnet HTTPS port the companion is served on. */
-export const COMPANION_HTTPS_PORT = 8443;
+export function companionPort(value: string | undefined): number {
+	if (!value) return 8443;
+	if (!/^\d+$/.test(value) || Number(value) < 1024 || Number(value) > 65535) {
+		throw new Error("LH_COMPANION_PORT must be a dedicated HTTPS port from 1024 to 65535.");
+	}
+	return Number(value);
+}
+export const COMPANION_HTTPS_PORT = companionPort(process.env.LH_COMPANION_PORT);
 
 export interface TailscaleIdentity {
 	/** e.g. desktop-1dnvkh1.tail945cf5.ts.net (no trailing dot). */
@@ -85,7 +92,7 @@ export async function tailscaleIdentity(): Promise<TailscaleIdentity> {
 	return parseTailscaleStatus(stdout);
 }
 
-/** Serve https://<dnsName>:8443 → http://127.0.0.1:<localPort> on the tailnet. */
+/** Serve https://<dnsName>:<companion port> → http://127.0.0.1:<localPort> on the tailnet. */
 export async function startTailscaleServe(localPort: number): Promise<void> {
 	if (!Number.isSafeInteger(localPort) || localPort <= 0 || localPort > 65535) {
 		throw new TailscaleError(`Invalid local port: ${localPort}`);

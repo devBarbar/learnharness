@@ -1,10 +1,10 @@
 # Mobile lessons and practice
 
-The native iPhone and iPad app uses the running Windows app as its server. The same saved sessions, tutor, model choices and flashcard scheduler serve both clients. The phone needs Tailscale, an awake Windows PC and a running desktop app. The Mac is only needed to build releases. No offline edits are queued.
+The MacBook serves the native iPhone and iPad app and both desktops. Keep it awake, logged in and connected to Tailscale. Desktop windows can be closed. No offline edits are queued. See [Mac hosting](mac-host.md).
 
 ## Pair a device
 
-1. Open Barbar Learning Harness on Windows. In Settings → iPad companion, enable the companion if needed.
+1. Open Barbar Learning Harness on either desktop. In Settings → iPad companion, enable the companion if needed.
 2. Connect the phone or tablet to the same Tailscale account. Install Barbar Learning Harness through TestFlight.
 3. In **iPhone and iPad app**, select **Get code**. Enter the eight digits in the native app and tap **Connect**. Repeat with a new code for each device. Leave Notebook pairing alone.
 4. To remove an individual device locally, use the computer menu in the app and choose **Disconnect**. For a lost phone, choose **Revoke all** on Windows. This clears native grants and pending codes. It preserves the Safari notebook. Turning off the companion clears both types of access.
@@ -25,7 +25,7 @@ Open a saved lesson or use + to create a lesson or practice session. For new ses
 
 **Spaced reasoning** on Today uses the same queue as the desktop home screen. Tap **Start** to get one application problem, or **Resume** to continue the open review on this device. Explain your reasoning by typing or using **Write**. After the verdict, tap **Back to reviews**. **Skip until tomorrow** defers the problem without awarding credit. If another device has already changed the queue, refresh the library. An older desktop server won’t offer this feature.
 
-The library refreshes every 12 seconds while visible. An open session checks the server every five seconds, or every two seconds while busy. Pull to refresh sooner. A stale submission is refused. Recheck drafts if you answered on another device. Avoid editing the same OneDrive-backed files from a second desktop server at the same time.
+The library refreshes every 12 seconds while visible. An open session checks the server every five seconds, or every two seconds while busy. Pull to refresh sooner. A stale submission is refused. Recheck drafts if you answered on another device. The MacBook owns the live files. The OneDrive copy from Windows is a backup.
 
 Tap **Plan** in a session with a plan to see the same live topic map as on the desktop. The yellow highlight marks the current topic. Drag to move around after zooming in, pinch or use the zoom buttons, and tap **Fit** to see the whole map again. The outline in the conversation records the plan as first presented.
 
@@ -57,16 +57,16 @@ On iPad, write with Apple Pencil and move the sheet with your fingers. Enable **
 
 ## Access and builds
 
-The desktop continues to bind to loopback. Tailscale Serve forwards HTTPS on port 8443. Mobile endpoints check the owner's Tailscale login. A code is held in server memory for five minutes and at most five guesses. Each successful exchange mints a fresh random device token. The desktop stores its hash and the app stores the token in device-only Keychain. The embedded sheet requests page operations through the native app, which pins them to the selected lesson and keeps the mobile token out of JavaScript. Mobile clients receive student-facing content and cannot invoke arbitrary plugin operations. Mobile tutor messages use the same provider account and enabled tools as desktop messages.
+The MacBook binds to loopback. Tailscale Serve forwards mobile HTTPS on port 8448 (the unconfigured default is 8443). Mobile endpoints check the owner's Tailscale login. A code is held in server memory for five minutes and at most five guesses. Each successful exchange mints a fresh random device token. The desktop stores its hash and the app stores the token in device-only Keychain. The embedded sheet requests page operations through the native app, which pins them to the selected lesson and keeps the mobile token out of JavaScript. Mobile clients receive student-facing content and cannot invoke arbitrary plugin operations. Mobile tutor messages use the same provider account and enabled tools as desktop messages.
 
 Run `node scripts/build-ios-renderer.mjs` from the repository with npm dependencies installed before opening Xcode or copying the project to the Mac. It builds the local web assets in `ios/Renderer`. The TestFlight script runs this step automatically in a full checkout.
 
-For development, open `ios/LearningHarness.xcodeproj` on macOS and set `LEARNING_HOST` to the Windows Tailscale DNS name without protocol or port. The target uses the existing Icon Composer file in `build/icon.icon`. For a Mac build, copy both folders including the generated renderer with that relative layout. Use LF endings for shell scripts.
+For development, open `ios/LearningHarness.xcodeproj` on macOS and set `LEARNING_HOST` to the MacBook Tailscale DNS name without protocol or port and set LEARNING_PORT to 8448. The target uses the existing Icon Composer file in `build/icon.icon`. For a Mac build, copy both folders including the generated renderer with that relative layout. Use LF endings for shell scripts.
 
 ```sh
-LEARNING_HOST=your-pc.your-tailnet.ts.net bash ios/testflight.sh --upload
+LEARNING_PORT=8448 LEARNING_HOST=your-mac.your-tailnet.ts.net bash ios/testflight.sh --upload
 ```
 
 Omit `--upload` to export locally. The script uses Xcode, Node and existing App Store Connect and distribution signing configuration in `~/.config/learnharness` or `~/.config/ai-life-planner`. It writes archives and exports to `~/Library/Caches/learnharness-ios/releases`. No signing keys are stored in the repository. App Store Connect must have an iOS record for `dev.barbar.learnharness`.
 
-On Windows run `npm run build`, `node scripts/build-server.mjs`, and `node scripts/smoke-server.mjs --electron` before updating the installed Electron server. The desktop server and web assets must come from the same build.
+Use the client-only builds in [Mac hosting](mac-host.md) on both desktops.

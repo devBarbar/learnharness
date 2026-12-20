@@ -3,13 +3,17 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")"
 if [[ -f ../scripts/build-ios-renderer.mjs ]]; then
-  node ../scripts/build-ios-renderer.mjs
+  (cd .. && node scripts/build-ios-renderer.mjs)
 fi
 for asset in prose.html prose.js plan.html plan.js katex.min.css; do
   [[ -s "Renderer/$asset" ]] || { echo "Run node scripts/build-ios-renderer.mjs before copying ios to the Mac."; exit 1; }
 done
 : "${LEARNING_HOST:?Set LEARNING_HOST to the desktop Tailscale DNS name}"
 [[ "$LEARNING_HOST" =~ ^[a-z0-9.-]+\.ts\.net$ ]] || exit 2
+LEARNING_PORT=${LEARNING_PORT:-8443}
+LEARNING_PAIRING_ID=${LEARNING_PAIRING_ID:-$LEARNING_HOST}
+[[ "$LEARNING_PORT" =~ ^[1-9][0-9]{3,4}$ && "$LEARNING_PORT" -ge 1024 && "$LEARNING_PORT" -le 65535 ]] || exit 2
+[[ "$LEARNING_PAIRING_ID" =~ ^[a-z0-9.-]+\.ts\.net$ ]] || exit 2
 CACHE="$HOME/Library/Caches/learnharness-ios"
 CONFIG="$HOME/.config/learnharness"
 SHARED="$HOME/.config/ai-life-planner"
@@ -30,7 +34,8 @@ OUT="$CACHE/releases/$BUILD"
 mkdir -p "$OUT"
 xcodebuild -project LearningHarness.xcodeproj -scheme LearningHarness -destination 'generic/platform=iOS' \
   -configuration Release -derivedDataPath "$CACHE/DerivedData" -archivePath "$OUT/App.xcarchive" \
-  LEARNING_HOST="$LEARNING_HOST" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual \
+  LEARNING_HOST="$LEARNING_HOST" LEARNING_PORT="$LEARNING_PORT" LEARNING_PAIRING_ID="$LEARNING_PAIRING_ID" \
+  CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_IDENTITY="$CERT" PROVISIONING_PROFILE_SPECIFIER="$PROFILE" archive
 cat > "$OUT/Export.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

@@ -79,7 +79,7 @@ enum Keychain {
     static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: Bundle.main.bundleIdentifier!,
-         kSecAttrAccount as String: Client.host]
+         kSecAttrAccount as String: Client.pairingID]
     }
     static func read() -> String? {
         var request = query
@@ -114,6 +114,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 struct Client {
     static let host = Bundle.main.object(forInfoDictionaryKey: "LearningHost") as? String ?? ""
+    static let port = Int(Bundle.main.object(forInfoDictionaryKey: "LearningPort") as? String ?? "") ?? 8443
+    // A server move can preserve the original Keychain account for the same library.
+    static var pairingID: String {
+        let id = Bundle.main.object(forInfoDictionaryKey: "LearningPairingID") as? String ?? ""
+        return id.isEmpty ? host : id
+    }
     private static let transport = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
     let token: String
 
@@ -121,7 +127,8 @@ struct Client {
         var components = URLComponents()
         components.scheme = "https"
         components.host = Self.host
-        components.port = 8443
+        guard (1024...65535).contains(Self.port) else { throw Failure(error: "Invalid Learning Harness port.") }
+        components.port = Self.port
         components.path = path
         components.fragment = fragment
         if !query.isEmpty { components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
@@ -188,7 +195,7 @@ struct Client {
         do { (data, response) = try await Self.transport.data(for: request) }
         catch {
             try Task.checkCancellation()
-            throw Failure(error: "Can’t reach Windows. Check Tailscale and keep Learning Harness open on the PC.")
+            throw Failure(error: "Can’t reach the MacBook. Check Tailscale and make sure the Mac is awake.")
         }
         return (data, response)
     }

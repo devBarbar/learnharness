@@ -149,14 +149,14 @@ struct SessionEditor: View {
     }
 
     // The library normally stops polling inside a lesson. A destination may
-    // have been created or renamed on Windows without changing this lesson.
+    // have been created or renamed in the desktop app without changing this lesson.
     private func loadFolders(_ id: String, _ current: String?) async {
         loadError = nil
         destinations = nil
         do {
             let library = try await client.send(Library.self)
             try Task.checkCancellation()
-            guard let folders = library.folders else { throw Failure(error: "Check folders on Windows.") }
+            guard let folders = library.folders else { throw Failure(error: "Check folders in the desktop app.") }
             guard let item = library.lessons.first(where: { $0.id == id }), item.folderId == current else {
                 loadError = "This session moved or was removed. Close and reopen the editor."
                 await reload()

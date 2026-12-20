@@ -59,6 +59,8 @@ const SENSITIVE_HOME_PATHS = [
 	".aws",
 	".azure",
 	".config/gcloud",
+	".config/learnharness",
+	".config/ai-life-planner",
 	".kube",
 	".docker",
 	".netrc",

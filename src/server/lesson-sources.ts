@@ -210,7 +210,7 @@ export async function browseSources(body: Input) {
 		return json({ entries: entries.filter(Boolean), next: next < rows.length ? next : undefined });
 	} catch (e) {
 		if (e instanceof DriveDiscoveryError) return error(e.message, 503);
-		return error("Cannot list this folder. Check access on Windows.", 403);
+		return error("Cannot list this folder. Check access on the host computer.", 403);
 	}
 }
 
@@ -235,7 +235,7 @@ export async function uploadSource(req: Request) {
 			return error("Choose a PDF, text document, or supported image.");
 		const name = file.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(-160);
 		const target = path.join(/* turbopackIgnore: true */ dir, name);
-		if (!localPath(target) || /^\.env(\.|$)/i.test(name)) return error("Unsupported Windows filename. Choose another document.");
+		if (!localPath(target) || /^\.env(\.|$)/i.test(name)) return error("Unsupported filename. Choose another document.");
 		if (path.dirname(target) !== dir || path.relative(sourcePathResolver(await sourcePolicy(drives))(target), target) !== "") return unavailable();
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		await fs.promises.mkdir(dir, { recursive: true });
@@ -244,6 +244,6 @@ export async function uploadSource(req: Request) {
 	} catch (e) {
 		if (e instanceof DriveDiscoveryError) return error(e.message, 503);
 		return e instanceof FormBodyLimitError ? error("Choose a file up to 25 MiB.", 413)
-			: error("Could not copy the file. Check file access and disk space on Windows.", 409);
+			: error("Could not copy the file. Check file access and disk space on the host computer.", 409);
 	}
 }

@@ -71,16 +71,18 @@ function SourceEditor({ items, change, unavailable }: { unavailable?: string[]; 
 			event.target.value = "";
 			add(paths.flatMap(path => path ? [{ path, directory: false }] : []));
 		}} />
-		<div className="flex gap-2">
+		{typeof window !== "undefined" && window.lh?.remoteFiles ?
+			<p className="text-xs text-muted-foreground">Choose files and folders on the MacBook or add documents from the iPhone or iPad app.</p> :
+			<div className="flex gap-2">
 			<button type="button" className={button} onClick={() => input.current?.click()}>Add files</button>
 			<button type="button" className={button} onClick={async () => {
 				try {
 					if (!window.lh?.chooseAttachmentFolder) throw new Error();
 					const path = await window.lh.chooseAttachmentFolder();
 					if (path) add([{ path, directory: true }]);
-				} catch { setNotice("Choose a folder in the Windows app."); }
-			}}>Add Windows folder</button>
-		</div>
+				} catch { setNotice("Choose a folder in the desktop app."); }
+			}}>Add folder</button>
+		</div>}
 		{notice && <p role="alert">{notice}</p>}
 	</>;
 }
