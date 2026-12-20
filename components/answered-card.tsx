@@ -239,11 +239,8 @@ export function AnsweredCard({ answer: savedAnswer, input, chatId, toolCallId }:
 			{/* The confidence record (owner round 6): the slider's rail, disc
 			    removed — the missing handle itself says "this is a record, not a
 			    control". Same paint, same ticks, same ramp, same % read-out as the
-			    live dock. Quiz answers only, and only when a confidence exists:
-			    "I don't know" sent none (its slider was grayed out), explain and
-			    ask never had one, and records from before the feature carry no
-			    field — nothing to show, nothing rendered. */}
-			{isQuiz && answer.confidence != null && (
+			    live dock. Older explanations may have no rating. */}
+			{(isQuiz || isExplain) && answer.confidence != null && (
 				<ConfidenceReadout value={answer.confidence} className="mt-3" data-testid="answered-confidence" />
 			)}
 			{answer.dontKnow && isQuiz && (

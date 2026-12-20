@@ -1,3 +1,4 @@
+import { lessonChecks, retentionReport, type Check } from "../core/retention.ts";
 import { getGraph } from "../core/graph.ts";
 import { chainsForSelection, formatChainLine } from "../core/chains.ts";
 import { newGraphContextMessage } from "../core/native-messages.ts";
@@ -22,8 +23,9 @@ export async function todayHistory() {
 }
 
 export function studyHistory(recent = new Set<string>()) {
-	const { graph, events, lessons, titles } = studyEvidence();
-	return { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), titles };
+	const checks: Check[] = [];
+	const { graph, events, lessons, titles } = studyEvidence(checks);
+	return { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), retention: retentionReport(checks), titles };
 }
 
 // Spaced reviews already have their own per-chain ledger. Only a later
@@ -35,7 +37,7 @@ export function checkFocus(events: Observation[], conclusion: string, since: num
 	return check?.correct === false && check.focus ? check.focus : fallback;
 }
 
-export function studyEvidence() {
+export function studyEvidence(checks?: Check[]) {
 	const graph = getGraph(stores.graphStore);
 	const anchors = new Map<string, Map<string, string[]>>();
 	for (const node of graph.nodes) for (const { chatId } of node.provenance) {
@@ -57,6 +59,7 @@ export function studyEvidence() {
 		const messages = projectNativePoseMessages(record);
 		if (record.kind !== "practice") {
 			lessons.add(record.id);
+			checks?.push(...lessonChecks({ ...record, messages }));
 			titles[record.id] = record.title;
 			for (const message of messages) {
 				if (message.role !== "toolResult" || message.toolName !== "reentry_record" || message.isError) continue;

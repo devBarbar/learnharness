@@ -476,7 +476,7 @@ describe("buildAnswer", () => {
 
 	// Confidence (owner, 2026-10-01): the slider's raw probability rides on
 	// real quiz answers only — never on "I don't know" (no answer, no
-	// probability), never on ask/explain. Clamped defensively.
+	// probability), never on ask. Clamped defensively.
 	it("carries confidence on quiz answers and clamps out-of-range values", () => {
 		assert.equal(buildAnswer(quizData(), { values: ["mercury"], confidence: 90 }).confidence, 90);
 		assert.equal(buildAnswer(quizData(), { values: ["mercury"], confidence: 150 }).confidence, 100);
@@ -484,7 +484,7 @@ describe("buildAnswer", () => {
 		assert.equal(buildAnswer(quizData(), { values: ["mercury"] }).confidence, undefined);
 	});
 
-	it("drops confidence on dontKnow and on non-quiz kinds", () => {
+	it("drops confidence on dontKnow and on open requests", () => {
 		assert.equal(buildAnswer(quizData(), { dontKnow: true, confidence: 70 }).confidence, undefined);
 		const ask = quizData({ kind: "ask", correctIndices: undefined, explanation: undefined });
 		assert.equal(buildAnswer(ask, { other: "x", confidence: 70 }).confidence, undefined);
@@ -667,7 +667,7 @@ describe("explainInputBase / explainInputProblems (the commitment contract)", ()
 		// least, and the order doubles as the authoring order (role, target,
 		// then the question). Mirrors the quiz reorder (see above).
 		const keys = Object.keys(explainInputObject.properties);
-		assert.deepEqual(keys, ["type", "nodeId", ...Object.keys(explainInputBase.properties), "testedStatement"]);
+		assert.deepEqual(keys, ["type", "nodeId", ...Object.keys(explainInputBase.properties), "review", "testedStatement"]);
 	});
 
 	it("an empty commitment is the one authoring problem", () => {

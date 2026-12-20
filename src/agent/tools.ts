@@ -219,6 +219,7 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
 	ctx: PlanToolContext,
+	due?: { nodeId: string; next: "why" | "apply" },
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
@@ -229,6 +230,8 @@ export function teachExplainToolFor(
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...explainInputProblems(input)];
+			if (input.review && (due?.nodeId !== input.nodeId || due?.next !== input.review || input.type !== "check"))
+				problems.push("Review must match the scheduled task and node. Omit review for ordinary questions.");
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
 			if (problems.length > 0) return invalidInputResult("explain", problems);

@@ -1,0 +1,153 @@
+import type { ChatRecord } from "./contracts/chat.ts";
+import { projectSessionEvidence, type SessionEvidenceEvent } from "./session-evidence.ts";
+
+export const targetRecall = 0.8;
+const minute = 60_000;
+const day = 1440 * minute;
+export const grades = ["independent", "assisted", "partial", "missed", "misconception", "unscorable"] as const;
+type Grade = typeof grades[number];
+type Task = "why" | "apply";
+export interface Check {
+	chatId: string;
+	nodeId: string;
+	title: string;
+	answerId: string;
+	at: number;
+	posed: number;
+	task?: Task;
+	grade?: Grade;
+	confidence?: number;
+	skipped?: boolean;
+	needsGrade?: boolean;
+}
+
+// Rebuild from durable question/answer pairs. A grade is bound to the saved
+// answer message, never to a provider call ID (those can recur after retries).
+export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]): Check[] {
+	if (chat.kind === "practice" || !chat.tree?.nodes.length) return [];
+	const nodes = new Map(chat.tree.nodes.map(n => [n.id, n.title]));
+	const verdicts = new Map<string, Grade>();
+	for (const message of chat.messages) {
+		if (message.role !== "toolResult" || message.toolName !== "grade_recall" || message.isError) continue;
+		const data = message.details as { answerId?: string; grade?: Grade } | undefined;
+		if (data?.answerId && data.grade && grades.includes(data.grade) && !verdicts.has(data.answerId))
+			verdicts.set(data.answerId, data.grade);
+	}
+	const checks: Check[] = [];
+	for (const e of evidence ?? projectSessionEvidence(chat)?.events ?? []) {
+		if (e.kind !== "answer" || !e.pose || !e.atMs) continue;
+		const pose = chat.messages[e.pose.messageIndex];
+		if (pose?.role !== "assistant") continue;
+		const part = pose.content[e.pose.partIndex];
+		if (part?.type !== "toolCall" || (part.name !== "quiz" && part.name !== "explain")) continue;
+		const { type, nodeId, review } = part.arguments;
+		if (type !== "check" || typeof nodeId !== "string" || !nodes.has(nodeId)) continue;
+		const task = part.name === "explain" && (review === "why" || review === "apply") ? review : undefined;
+		const grade = e.dontKnow ? "missed" : part.name === "explain" ? verdicts.get(e.messageId)
+			: e.correct === undefined ? undefined : e.correct ? "independent" : "missed";
+		checks.push({ chatId: chat.id, nodeId, title: nodes.get(nodeId)!, answerId: e.messageId, at: e.atMs,
+			posed: e.pose.atMs ?? e.atMs, task, grade, confidence: e.confidence, skipped: e.dismissed,
+			needsGrade: !grade && !e.dismissed && part.name === "explain" });
+	}
+	return checks;
+}
+
+type Attempt = { at: number; gap: number; task: Task; grade: Grade; confidence?: number; previous: number };
+type Topic = {
+	chatId: string; nodeId: string; title: string; last: number; defer: number;
+	strength: number; streak: number; attempts: Attempt[]; next: Task; reason?: Grade;
+};
+
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+export function recallAt(gap: number, interval: number) {
+	return targetRecall ** (Math.max(0, gap) / interval);
+}
+
+function observations(attempts: Attempt[]) {
+	const groups = new Map<string, { label: string; held: number; total: number }>();
+	let rated = 0, confidence = 0, held = 0;
+	for (const a of attempts) {
+		const label = a.gap < 15 * minute ? "<15 min" : a.gap < 30 * minute ? "15–30 min"
+			: a.gap < 60 * minute ? "30–60 min" : a.gap < 3 * 60 * minute ? "1–3 h"
+			: a.gap < day ? "3–24 h" : a.gap < 7 * day ? "1–7 days" : "7+ days";
+		const group = groups.get(label) ?? { label, held: 0, total: 0 };
+		group.total++;
+		if (a.grade === "independent") group.held++;
+		groups.set(label, group);
+		if (a.confidence !== undefined) {
+			rated++;
+			confidence += a.confidence;
+			if (a.grade === "independent") held++;
+		}
+	}
+	return { count: attempts.length, bands: [...groups.values()], rated,
+		confidence: rated ? Math.round(confidence / rated) : null, held };
+}
+
+// Interval is the estimated time to 80% independent retrieval. Start with a
+// 15-minute prior. Only delayed, explicitly scheduled tests train the shared
+// estimate. Ordinary checks reset elapsed time without earning spacing credit.
+export function retentionReport(checks: Check[]) {
+	const topics = new Map<string, Topic>();
+	let personal = 15 * minute;
+	for (const c of checks.toSorted((a, b) => a.at - b.at)) {
+		const key = JSON.stringify([c.chatId, c.nodeId]);
+		let t = topics.get(key);
+		if (c.skipped) {
+			if (t && c.task) t.defer = c.at + 15 * minute;
+			continue;
+		}
+		if (!t) {
+			t = { chatId: c.chatId, nodeId: c.nodeId, title: c.title, last: c.at, defer: 0,
+				strength: 1, streak: 0, attempts: [], next: "why" };
+			topics.set(key, t);
+		}
+		const gap = c.posed - t.last;
+		t.last = c.at;
+		if (c.task && c.grade && c.grade !== "unscorable" && gap >= minute) {
+			const interval = clamp(personal * t.strength, 2 * minute, 180 * day);
+			const success = c.grade === "independent";
+			const error = Number(success) - recallAt(gap, interval);
+			// Pool small prediction corrections across lessons. Keep the much
+			// larger effects of repetition, hints and confidence topic-specific.
+			personal = clamp(personal * Math.exp(0.18 * error), 5 * minute, 60 * minute);
+			t.attempts.push({ at: c.at, gap, task: c.task, grade: c.grade, confidence: c.confidence, previous: t.streak });
+			const certainty = (c.confidence ?? 70) / 100;
+			const growth = 1 + (0.8 + 1.8 * certainty) * clamp(gap / interval, 0, 1.5);
+			t.strength = clamp(t.strength * (success ? growth : c.grade === "assisted" || c.grade === "partial" ? 0.65 : 0.35), 0.2, 180 * day / personal);
+			t.streak = success ? t.streak + 1 : 0;
+			t.next = success && c.task === "why" ? "apply" : "why";
+			t.reason = c.grade;
+		} else if (!c.task && c.grade && c.grade !== "unscorable") {
+			if (c.grade !== "independent") {
+				t.strength = Math.min(t.strength, 0.5);
+				t.streak = 0;
+				t.next = "why";
+				t.reason = c.grade;
+			} else if (!t.attempts.length) {
+				t.strength = 0.65 + 0.5 * (c.confidence ?? 70) / 100;
+			}
+		}
+	}
+	const rows = [...topics.values()].map(t => {
+		const interval = Math.round(clamp(personal * t.strength, 2 * minute, 180 * day));
+		return { ...t, interval, due: Math.max(t.defer, t.last + interval), stats: observations(t.attempts.toSorted((a,b) => a.gap - b.gap)) };
+	}).sort((a,b) => a.due - b.due);
+	const attempts = rows.flatMap(t => t.attempts).sort((a,b) => a.gap - b.gap);
+	return { target: targetRecall, personal: Math.round(personal), topics: rows, stats: observations(attempts),
+		first: observations(attempts.filter(a => !a.previous)), repeated: observations(attempts.filter(a => a.previous)) };
+}
+
+export type RetentionReport = ReturnType<typeof retentionReport>;
+
+export function nextReview(report: RetentionReport, local: Check[], now: number) {
+	const latest = local.at(-1);
+	if (!latest || latest.skipped || (latest.task && now - latest.at < 15 * minute)) return;
+	const current = local.findLast(c => !c.task && !c.skipped);
+	// A review is an interlude. Avoid testing the step just taught and
+	// leave space for the lesson between reviews, even with a long backlog.
+	const lastReview = local.findLast(c => c.task);
+	if (lastReview && now - lastReview.at < 5 * minute) return;
+	return report.topics.find(t => t.chatId === latest.chatId && t.due <= now &&
+		(t.nodeId !== current?.nodeId || now - current.at >= 30 * minute));
+}

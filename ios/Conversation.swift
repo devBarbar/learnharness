@@ -302,7 +302,7 @@ struct Conversation: View {
                                            in: RoundedRectangle(cornerRadius: 14))
                 }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             }
-            if q.kind == "quiz" {
+            if q.kind != "ask" {
                 Text("Confidence").font(.caption.bold())
                 Picker("Confidence", selection: $confidence) {
                     ForEach([0, 30, 50, 70, 90, 100], id: \.self) { n in Text("\(n)%").tag(n) }

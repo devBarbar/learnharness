@@ -20,6 +20,7 @@ export { isCourseHistory } from "./contracts/research-course.ts";
 export { embedLearnerImage } from "./learner-image-svg.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";
+export { recallAt, type RetentionReport } from "./retention.ts";
 export type { StudyReport, Observation } from "./study.ts";
 export { practiceStarter, reasoningAttempt, reasoningTarget, type ReasoningStatus } from "./spaced-reasoning.ts";
 export * from "./source-organization.ts";

@@ -91,6 +91,7 @@ struct StudyTile: View {
 }
 
 struct StudyHistory: Decodable {
+    let retention: RetentionHistory?
     struct Concept: Decodable, Identifiable {
         let id, name, statement, next: String
         let dimensions, related, sources: [String]
@@ -154,6 +155,7 @@ struct StudyBrowser: View {
                         Text("Knowledge graph").tag(0)
                         Text("Attempts").tag(1)
                     }.pickerStyle(.segmented)
+                    if let history = report.retention { RetentionView(history: history, titles: report.titles ?? [:], open: open) }
                     if tab == 0 {
                         if report.mix.count > 1 { Button("Practice across lessons") { practice(report.mix) } }
                         if report.concepts.isEmpty { Text("Your concepts appear here after the tutor extracts them.") }
@@ -193,6 +195,105 @@ struct StudyBrowser: View {
                         Text(Date(timeIntervalSince1970: item.at / 1000), style: .date).font(.caption).foregroundStyle(.secondary)
                     }.padding(.vertical, 5)
                 }.buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+struct RetentionHistory: Decodable {
+    struct Band: Decodable {
+        let label: String
+        let held, total: Int
+    }
+    struct Stats: Decodable {
+        let count, rated, held: Int
+        let confidence: Int?
+        let bands: [Band]
+    }
+    struct Attempt: Decodable {
+        let at, gap: Double
+        let task, grade: String
+        let confidence: Int?
+    }
+    struct Topic: Decodable, Identifiable {
+        let chatId, nodeId, title: String
+        let last, due, interval: Double
+        let attempts: [Attempt]
+        var id: [String] { [chatId, nodeId] }
+    }
+    let personal, target: Double
+    let stats, first, repeated: Stats
+    let topics: [Topic]
+}
+
+private struct RetentionView: View {
+    let history: RetentionHistory
+    let titles: [String: String]
+    let open: (String) -> Void
+    @State private var showExam = false
+    @State private var exam = Date()
+
+    private func duration(_ ms: Double) -> String {
+        let minutes = ms / 60000
+        if minutes < 60 { return "\(Int(minutes.rounded())) min" }
+        return minutes < 1440 ? String(format: "%.1f h", minutes / 60) : String(format: "%.1f d", minutes / 1440)
+    }
+
+    private func bands(_ title: String, _ stats: RetentionHistory.Stats) -> some View {
+        VStack(alignment: .leading) {
+            Text(title).font(.subheadline.bold())
+            ForEach(stats.bands, id: \.label) { band in
+                HStack {
+                    Text(band.label).frame(width: 80, alignment: .leading)
+                    ProgressView(value: Double(band.held), total: Double(band.total))
+                    Text("\(band.held) / \(band.total)")
+                }.font(.caption).monospacedDigit()
+            }
+        }
+    }
+
+    private func topicRow(_ topic: RetentionHistory.Topic) -> some View {
+        DisclosureGroup {
+            Button(titles[topic.chatId] ?? "Resume lesson") { open(topic.chatId) }
+            ForEach(Array(topic.attempts.reversed().enumerated()), id: \.offset) { _, a in
+                VStack(alignment: .leading) {
+                    Text(Date(timeIntervalSince1970: a.at / 1000).formatted() + " · after " + duration(a.gap))
+                    Text((a.task == "why" ? "Explanation" : "New problem") + " · " + a.grade)
+                    if let confidence = a.confidence { Text("\(confidence)% confident") }
+                }.font(.caption)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(topic.title + " · " + duration(topic.interval))
+                Text("Next check \(Date(timeIntervalSince1970: topic.due / 1000).formatted()) · \(topic.attempts.count) scored")
+                    .font(.caption).foregroundStyle(.secondary)
+                if showExam, let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: exam),
+                   noon.timeIntervalSince1970 * 1000 > topic.last {
+                    let gap = noon.timeIntervalSince1970 * 1000 - topic.last
+                    Text("\(Int((100 * pow(history.target, gap / topic.interval)).rounded()))% estimated on exam day").font(.caption)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        DisclosureGroup("Your forgetting curve") {
+            Text("Estimated first interval · \(duration(history.personal)) at \(Int(history.target * 100))% independent success")
+            Text(history.stats.count == 0 ? "Starting estimate. Results appear as you revisit earlier topics in a lesson." :
+                    "Unaided successes out of scored reviews by time since the last check. Small samples and outside study make estimates uncertain.")
+                .font(.caption).foregroundStyle(.secondary)
+            if history.first.count > 0 { bands("First review or after a setback", history.first) }
+            if history.repeated.count > 0 { bands("After an independent success", history.repeated) }
+            if let confidence = history.stats.confidence {
+                Text("Average confidence \(confidence)% · \(history.stats.held) of \(history.stats.rated) rated reviews solved independently").font(.subheadline)
+            }
+            if !history.topics.isEmpty {
+                Toggle("Estimate recall on exam day", isOn: $showExam)
+                if showExam {
+                    DatePicker("Exam date", selection: $exam, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                    Text("Estimate at noon without more practice. Provisional until several reviews.").font(.caption)
+                }
+                ForEach(history.topics) { topicRow($0) }
             }
         }
     }

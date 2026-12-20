@@ -3,14 +3,15 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { BookOpenCheck, X } from "lucide-react";
-import type { StudyReport } from "@/src/core";
+import type { StudyReport, RetentionReport } from "@/src/core";
+import { Retention } from "./retention";
 
 type Picked = Pick<StudyReport["concepts"][number], "id" | "name" | "statement">;
 
 export function StudyToday({ prepare, disabled }: { prepare: (picks: Picked[], prompt: string) => void; disabled: boolean }) {
 	const request = useRef(0);
 	const modal = useRef<HTMLDialogElement>(null);
-	const [report, setReport] = useState<StudyReport>();
+	const [report, setReport] = useState<StudyReport & { retention?: RetentionReport }>();
 	const [query, setQuery] = useState("");
 	const [selected, select] = useState("");
 	const [failed, setFailed] = useState(false);
@@ -70,6 +71,7 @@ export function StudyToday({ prepare, disabled }: { prepare: (picks: Picked[], p
 						<button className={action} disabled={disabled} onClick={() => practice([current.id])}>Prepare practice</button>
 						{current.sources.map((s, i) => <Link key={s} href={"/chat/" + s} className="ml-3 underline">{report.titles[s] || "Lesson " + (i + 1)}</Link>)}
 					</> : <>
+						{report.retention && <Retention report={report.retention} titles={report.titles} />}
 						<h3 className="text-lg font-semibold">{featured?.name ?? "Practice across lessons"}</h3>
 						<p>{featured?.next ?? "Choose a concept or mix material from your lessons."}</p>
 						{featured && <button className={action + " mr-2"} disabled={disabled} onClick={() => practice([featured.id])}>Practice this concept</button>}

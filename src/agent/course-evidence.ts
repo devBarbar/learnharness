@@ -13,7 +13,7 @@ export interface CourseTurn {
 	reader: PiEngine;
 }
 
-const courseTools = new Set(["probe", "recall", "probe_done", "quiz", "explain", "ask_user_question", "plan_init"]);
+const courseTools = new Set(["grade_recall", "probe", "recall", "probe_done", "quiz", "explain", "ask_user_question", "plan_init"]);
 
 export function courseMessages(messages: readonly AgentMessage[], untrustedReference?: string): Message[] {
 	const history = messages.filter((message, index) => {

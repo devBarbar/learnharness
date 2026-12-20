@@ -237,7 +237,7 @@ function questionEvidence(call: CallOccurrence): { pose: SessionEvidenceEvent; a
 		text: text(saved.text), choices: renderedOptions(saved.answers, order), otherText: text(saved.other),
 		thinking: text(saved.thinking ?? saved.note), readingThinking: text(saved.readingThinking),
 		dontKnow: bool(saved.dontKnow), correct: expected === "quiz" && saved.dontKnow !== true ? bool(saved.correct) : undefined,
-		dismissed: bool(saved.dismissed), confidence: expected === "quiz" && saved.dontKnow !== true ? int(saved.confidence) : undefined,
+		dismissed: bool(saved.dismissed), confidence: expected !== "ask" && saved.dontKnow !== true ? int(saved.confidence) : undefined,
 	};
 	// A saved acknowledgement/null or question-only envelope does not expose
 	// the commitment. A learner answer can be a choice, image, reasoning,

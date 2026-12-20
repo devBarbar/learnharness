@@ -1,5 +1,6 @@
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { GraphChain, GraphNode } from "./contracts/graph.ts";
+import { lessonChecks } from "./retention.ts";
 import { projectSessionEvidence } from "./session-evidence.ts";
 import { independentVerdict, tutorReply, reasoningTarget, reasoningAttempt, reviewDay, reviewFocus, type ReviewFocus } from "./spaced-reasoning.ts";
 
@@ -36,6 +37,7 @@ export function studyObservations(chat: ChatRecord, anchors: Map<string, string[
 	const review = reasoningAttempt(chat.id, chat.messages);
 	const results: Observation[] = [];
 	const events = projectSessionEvidence(chat)?.events ?? [];
+	const checks = new Map(lessonChecks(chat, events).map(c => [c.answerId, c]));
 	const submissions = new Map<string, number>();
 	for (const event of events) if (event.kind === "work" && event.pose) {
 		const key = event.pose.messageIndex + ":" + event.pose.partIndex;
@@ -53,10 +55,15 @@ export function studyObservations(chat: ChatRecord, anchors: Map<string, string[
 		if (e.kind === "answer" && block.name === "ask_user_question" && args.reconstruction === true && e.text) {
 			results.push({ ...base, concepts: [], mode: "reconstruction", label: "Lesson reconstruction", detail: e.text.slice(0, 360) });
 		}
-		if (e.kind === "answer" && block.name === "explain" && args.type === "check" && e.text) {
+		if (e.kind === "answer" && block.name === "explain" && args.type === "check" && (e.text || checks.has(e.messageId))) {
 			const ids = typeof args.testedStatement === "string" ? anchors.get(claimKey(args.testedStatement)) ?? [] : [];
-			results.push({ ...base, concepts: ids.length === 1 ? ids : [], label: "Explanation attempted",
-				detail: e.text.slice(0, 360) });
+			const check = checks.get(e.messageId);
+			const grade = check?.grade;
+			const correct = grade === "independent" ? true : grade === "misconception" || grade === "missed" ? false : undefined;
+			const label = check?.task === "apply" ? "New problem" : "Explanation";
+			results.push({ ...base, concepts: ids.length === 1 ? ids : [], confidence: e.confidence, correct,
+				label: grade ? label + " · " + grade : "Explanation attempted",
+				detail: (e.text || check?.title || chat.title).slice(0, 360) });
 		}
 		if (e.kind === "answer" && typeof e.correct === "boolean" && args.type === "check") {
 			const ids = typeof args.testedStatement === "string" ? anchors.get(claimKey(args.testedStatement)) ?? [] : [];
@@ -137,7 +144,7 @@ export function studyReport(nodes: GraphNode[], chains: GraphChain[], observatio
 			mix.add(c.id);
 		}
 	}
-	const confident = timeline.filter(h => (h.confidence ?? 0) >= 90);
+	const confident = timeline.filter(h => h.correct !== undefined && (h.confidence ?? 0) >= 90);
 	return { concepts, timeline: timeline.slice(0, 1000).map(h => {
 		const safe = { ...h };
 		delete safe.chainId;

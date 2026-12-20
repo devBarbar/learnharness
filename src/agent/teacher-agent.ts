@@ -1,5 +1,6 @@
 import { createAppAgent } from "./app-agent.ts";
 import { courseMessages, courseTeaching, type CourseTurn } from "./course-evidence.ts";
+import { gradeRecall, recallPrompt, type RecallTurn } from "./tools/retention.ts";
 import { planTools } from "./tools/plan.ts";
 import { probeDoneTool } from "./tools/probe.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
@@ -82,7 +83,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"grade_recall", "plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -126,6 +127,7 @@ export function lessonSourcePrompt(sources?: import("../core/source-organization
 
 /** Per-request construction options (the handler wires all of these). */
 export interface AgentBuildOptions {
+	recall?: RecallTurn;
 	lessonSources?: import("../core/source-organization.ts").LessonSource[];
 	/** Model + stream function — tests inject a scripted faux engine. */
 	engine?: PiEngine;
@@ -372,7 +374,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
 	const normalPrompt = (contributions?.instructions.length
 		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt) + (course || review ? "" : lessonSourcePrompt(opts.lessonSources));
+		: builtinPrompt) + (course || review ? "" : lessonSourcePrompt(opts.lessonSources)) + recallPrompt(opts.recall);
 	const systemPrompt = review ? normalPrompt + `
 
 Spaced reasoning takes precedence over the normal practice stream and plugin activities.
@@ -524,6 +526,8 @@ export function createCourseAgent(kind: "teacher" | "prober", ctx: ProbeDoneCont
 		: free ? probeExplainTool : probeQuizTool;
 	const tools = healToolRecord({
 		[check.name]: check,
+		...(opts.recall?.due ? { explain: teachExplainToolFor(context, opts.recall.due) } : {}),
+		...(opts.recall?.answer ? { grade_recall: gradeRecall(opts.recall.answer) } : {}),
 		ask_user_question: askUserQuestionTool,
 		...(kind === "teacher" ? planTools(context) : probeDoneTool(ctx)),
 	});
@@ -545,6 +549,8 @@ export function createTeacherAgent(
 	opts: AgentBuildOptions = {},
 ) {
 	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
+	if (!opts.tools && ctx && opts.recall?.due) tools.explain = withArgumentHeal(teachExplainToolFor(ctx, opts.recall.due));
+	if (!opts.tools && opts.recall?.answer) tools.grade_recall = gradeRecall(opts.recall.answer);
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
 		: undefined);

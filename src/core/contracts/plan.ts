@@ -111,6 +111,8 @@ export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarri
 			// is a settings switch; the fold recognizes both (owner 2026-09-27).
 			const snapshot = posedPluginQuestionOfPart(part);
 			if (part.pluginQuestion !== undefined ? snapshot?.variant !== "teach" : part.type !== "tool-quiz" && part.type !== "tool-explain") continue;
+			// A scheduled interlude does not move the learner away from the lesson.
+			if (part.type === "tool-explain" && (part.input as { review?: unknown })?.review) continue;
 			const nodeId = ((snapshot?.input ?? part.input) as { nodeId?: unknown } | undefined)?.nodeId;
 			if (typeof nodeId !== "string" || !ids.has(nodeId)) continue; // untagged/unknown — moves nothing
 			if (runs.at(-1) !== nodeId) runs.push(nodeId);
@@ -166,6 +168,7 @@ export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessag
 			if (block.type !== "toolCall") continue;
 			if (annotation.status !== "absent" ? annotation.status !== "posed" || annotation.snapshot.variant !== "teach" : block.name !== "quiz" && block.name !== "explain") continue;
 			const input = annotation.status === "posed" ? annotation.snapshot.input : block.arguments;
+			if (block.name === "explain" && (input as { review?: unknown })?.review) continue;
 			const nodeId = (input as { nodeId?: unknown } | undefined)?.nodeId;
 			if (typeof nodeId !== "string" || !ids.has(nodeId)) continue;
 			if (runs.at(-1) !== nodeId) runs.push(nodeId);
