@@ -74,3 +74,41 @@ test("mobile cannot mutate file sources or delete folders and never receives pri
 	assert.equal((await post({ action: "delete-folder", id: folder.id })).status, 404);
 	assert.deepEqual(stores.sourceOrganizationStore.read(), org);
 });
+
+test("mobile polling reports a saved tutor failure and clears it on retry or recovery", async () => {
+	const { fauxAssistantMessage } = await import("@earendil-works/pi-ai");
+	const { newUserMessage } = await import("../src/core/native-messages.ts");
+	const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
+	const { id } = stores.chatStore.createChat("Extreme ownership");
+	const prompt = newUserMessage("Ich würde gerne über das Buch lernen");
+	const failure = { ...fauxAssistantMessage([], { stopReason: "error" }), id: "failed",
+		provider: "claude-code", errorMessage: "not signed in" };
+	stores.chatStore.saveMessages(id, [prompt, failure]);
+	const read = async () => (await get("id=" + id)).json();
+	const lesson = await read();
+	const poll = new URLSearchParams({ id, revision: lesson.revision, busy: "false", failed: "false" });
+	const changed = await get(poll.toString());
+	assert.equal(changed.status, 200);
+	assert.equal(lesson.failed, true);
+	assert.equal(lesson.failureReason, "claude-sign-in");
+	poll.set("failed", "true");
+	assert.equal((await get(poll.toString())).status, 204);
+
+	assert.ok(beginTurn(id));
+	try {
+		const retry = await read();
+		assert.equal(retry.failed, false);
+		assert.equal(retry.failureReason, undefined);
+	} finally { endTurn(id); }
+
+	stores.chatStore.saveMessages(id, [prompt, { ...failure, errorMessage: "private provider diagnostics" }]);
+	const other = await read();
+	assert.equal(other.failed, true);
+	assert.equal(other.failureReason, undefined);
+	assert.doesNotMatch(JSON.stringify(other), /private provider diagnostics/);
+
+	stores.chatStore.saveMessages(id, [prompt, failure, { ...fauxAssistantMessage("Ready"), id: "success" }]);
+	const recovered = await read();
+	assert.equal(recovered.failed, false);
+	assert.equal(recovered.failureReason, undefined);
+});

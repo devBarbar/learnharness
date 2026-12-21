@@ -95,7 +95,12 @@ struct Conversation: View {
                         if !s.items.isEmpty {
                             transcript(s)
                         }
-                        if s.failed { Text("The tutor stopped early. Check the desktop for details.").foregroundStyle(.orange) }
+                        if s.failed {
+                            Text(s.failureReason == "claude-sign-in"
+                                ? "Claude Code is signed out. Sign in on the computer running Learning Harness, then try again."
+                                : "The tutor stopped early. Check the desktop for details and try again.")
+                                .foregroundStyle(.orange)
+                        }
                         if s.readOnly == true {
                             Label(german ? "Kursverlauf · Nur lesen" : "Course history · Read only", systemImage: "clock")
                         } else if s.busy { ProgressView("Tutor is working…") }

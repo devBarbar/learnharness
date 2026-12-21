@@ -65,6 +65,7 @@ struct Session: Decodable {
     let reasoning: String?
     let starter: String?
     let busy, desktopOnly, failed: Bool
+    let failureReason: String?
 }
 
 struct Review: Decodable {

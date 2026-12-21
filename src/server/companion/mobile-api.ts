@@ -17,7 +17,8 @@ import { mobileJson, mobileError } from "./mobile-pairing.ts";
 import { mobileSession, mobileInput, revision, type MobileRequest } from "./mobile-session.ts";
 import { companionStore } from "../../store/companion.ts";
 import { reasoningTarget } from "../../core/spaced-reasoning.ts";
-import { dismissAppends } from "../../core/input-events.ts";
+import { CLAUDE_CODE_PROVIDER, ClaudeCodeError } from "../../agent/claude-code/constants.ts";
+import { dismissAppends, failedResponseAtEnd } from "../../core/input-events.ts";
 import { emit } from "../../core/events.ts";
 import { compactionInFlight } from "../compaction.ts";
 import { projectNativePoseMessages } from "../antigravity-pose.ts";
@@ -62,7 +63,12 @@ export async function mobileGet(req: Request) {
 	const chat = lesson(params.get("id"));
 	if (!chat) return mobileError("Lesson not found.", 404);
 	const busy = isTurnRunning(chat.id);
-	const failed = Boolean(turnFailure(chat.id));
+	// Provider errors survive restarts in the transcript. Hide the previous
+	// failure while a retry is running, and never send raw diagnostics to mobile.
+	const failure = busy ? undefined : failedResponseAtEnd(chat.messages);
+	const failed = Boolean(failure || turnFailure(chat.id));
+	const failureReason = failure?.provider === CLAUDE_CODE_PROVIDER && failure.errorMessage === ClaudeCodeError.NotSignedIn
+		? "claude-sign-in" : undefined;
 	// Title and location changes must refresh chrome without invalidating a
 	// quiz submission, clearing drafts or changing the activity timestamp.
 	let folder;
@@ -79,7 +85,7 @@ export async function mobileGet(req: Request) {
 	// A live settlement error can add a synthetic display-only message.
 	// Polling and writes always use the durable record's revision.
 	const session = mobileSession({ ...chat, messages: projectNativePoseMessages(chat) });
-	return mobileJson({ ...session, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, metadata, folder });
+	return mobileJson({ ...session, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, failureReason, metadata, folder });
 }
 
 type CardLibrary = {
