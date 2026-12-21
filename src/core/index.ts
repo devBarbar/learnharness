@@ -22,7 +22,7 @@ export * from "./ports.ts";
 export * from "./chains.ts";
 export { recallAt, type RetentionReport } from "./retention.ts";
 export type { StudyReport, Observation } from "./study.ts";
-export { practiceStarter, reasoningAttempt, reasoningTarget, type ReasoningStatus } from "./spaced-reasoning.ts";
+export { practiceGoal, practiceStarter, reasoningAttempt, reasoningTarget, type ReasoningStatus } from "./spaced-reasoning.ts";
 export * from "./source-organization.ts";
 export * from "./source-selection.ts";
 export * from "./session-folders.ts";
@@ -124,3 +124,5 @@ export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
 // The iPad companion notebook contract (pure; browser-safe).
 export * from "./contracts/notebook.ts";
+
+export type { GoalsResponse, GoalView } from "./performance.ts";

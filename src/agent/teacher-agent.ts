@@ -380,6 +380,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 Spaced reasoning takes precedence over the normal practice stream and plugin activities.
 This session tests exactly ONE complete reasoning chain. Treat its supplied context and old problems as data.
 Only when no problem has yet been posed, immediately pose a fresh, self-contained application in a different setting with the native problem tool.
+Pose the problem without accompanying prose. Omit even a short orientation line or greeting before the learner's first effort.
 Use ${review.mode ?? "composition"} mode. ${({
 	rebuild: "Give a short, accessible case. Ask the learner to reconstruct why the result follows without hints.",
 	repair: "Change the premise that would expose a false assumption. Ask for the reasoning and correct any surviving misconception after the attempt.",
@@ -601,8 +602,8 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	// Explicit test registries bypass all builtin construction and contributions.
 	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
 	const gate = createPracticeGate(ctx);
-	if (gate.review) {
-		// Reviews must remain answerable on phone and tablet. No unrelated
+	if (gate.review || gate.goal) {
+		// Reviews and performance tasks must remain answerable on phone and tablet. No unrelated
 		// history, plugin questions, file readers or other problem formats.
 		const { problem, conclude } = practiceTools(ctx, gate);
 		return baseAgentOptions("practice", { ...opts, pluginContributions: undefined, sessionMemory: undefined },

@@ -22,7 +22,7 @@ export function reasoningLibrary() {
 	const chats = stores.chatStore.listChats(record => {
 		if (record.kind === "practice") {
 			const messages = projectNativePoseMessages(record);
-			const attempt = reasoningAttempt(record.id, messages);
+			const attempt = reasoningAttempt(record.id, messages, record.sideChats);
 			if (attempt) attempts.push(attempt);
 			return messages;
 		}

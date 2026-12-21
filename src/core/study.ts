@@ -2,7 +2,9 @@ import type { ChatRecord } from "./contracts/chat.ts";
 import type { GraphChain, GraphNode } from "./contracts/graph.ts";
 import { lessonChecks } from "./retention.ts";
 import { projectSessionEvidence } from "./session-evidence.ts";
-import { independentVerdict, tutorReply, reasoningTarget, reasoningAttempt, reviewDay, reviewFocus, type ReviewFocus } from "./spaced-reasoning.ts";
+import type { Attempt } from "./performance.ts";
+import { practiceEvidence } from "./practice-evidence.ts";
+import { practiceGoal, reasoningTarget, reasoningAttempt, reviewDay, reviewFocus, type ReviewFocus } from "./spaced-reasoning.ts";
 
 export interface Observation {
 	chatId: string;
@@ -32,17 +34,15 @@ export const recommendations = {
 // provenance. Standalone questions need not share a message with the prose.
 export function claimKey(value: string) { return value.trim().replace(/\s+/g, " "); }
 
-export function studyObservations(chat: ChatRecord, anchors: Map<string, string[]>): Observation[] {
+export function studyObservations(chat: ChatRecord, anchors: Map<string, string[]>, goalAttempt?: Attempt | null): Observation[] {
 	const target = reasoningTarget(chat.messages);
-	const review = reasoningAttempt(chat.id, chat.messages);
+	const wholeTask = practiceGoal(chat.messages)?.kind === "attempt";
+	const review = reasoningAttempt(chat.id, chat.messages, chat.sideChats);
 	const results: Observation[] = [];
-	const events = projectSessionEvidence(chat)?.events ?? [];
+	const evidence = projectSessionEvidence(chat);
+	if (!evidence) return [];
+	const { events } = evidence;
 	const checks = new Map(lessonChecks(chat, events).map(c => [c.answerId, c]));
-	const submissions = new Map<string, number>();
-	for (const event of events) if (event.kind === "work" && event.pose) {
-		const key = event.pose.messageIndex + ":" + event.pose.partIndex;
-		if (!submissions.has(key)) submissions.set(key, event.messageIndex);
-	}
 	for (const e of events) {
 		if (!e.pose || !e.atMs || e.dismissed || e.dontKnow) continue;
 		const pose = chat.messages[e.pose.messageIndex];
@@ -62,6 +62,7 @@ export function studyObservations(chat: ChatRecord, anchors: Map<string, string[
 			const correct = grade === "independent" ? true : grade === "misconception" || grade === "missed" ? false : undefined;
 			const label = check?.task === "apply" ? "New problem" : "Explanation";
 			results.push({ ...base, concepts: ids.length === 1 ? ids : [], confidence: e.confidence, correct,
+				focus: grade === "misconception" ? "repair" : grade === "missed" ? "rebuild" : grade === "independent" ? "apply" : undefined,
 				label: grade ? label + " · " + grade : "Explanation attempted",
 				detail: (e.text || check?.title || chat.title).slice(0, 360) });
 		}
@@ -75,18 +76,22 @@ export function studyObservations(chat: ChatRecord, anchors: Map<string, string[
 		}
 		if (e.kind !== "outcome" || !e.outcome || !["solved", "solvedWithHints", "movedOn", "surrendered"].includes(e.outcome)) continue;
 		if (review && (!review.result || review.result.outcome === "skipped")) continue;
-		if (!review && e.outcome === "movedOn" && !e.missClass && !e.rung) continue;
 		// A chain verdict concerns the inference. Do not mark each premise as
 		// independently failed or mastered. Untagged combinations remain session evidence.
 		const ids = Array.isArray(args.target) ? args.target.filter((id): id is string => typeof id === "string") : [];
 		const concepts = target ? target.targets.slice(-1) : ids.length === 1 ? ids : [];
-		const submitted = submissions.get(e.pose.messageIndex + ":" + e.pose.partIndex);
-		const verdict = e.verdictPosition && chat.messages[e.verdictPosition.messageIndex];
-		const call = verdict?.role === "assistant" && e.verdictPosition ? verdict.content[e.verdictPosition.partIndex] : undefined;
-		if (call?.type !== "toolCall" || !e.verdictPosition) continue;
-		const helped = submitted !== undefined && chat.messages.slice(submitted + 1, e.verdictPosition.messageIndex).some(tutorReply);
-		const independent = review ? review.result?.outcome === "independent" : independentVerdict(call.arguments, submitted !== undefined, helped);
-		if (submitted === undefined && !review && e.outcome === "solved") continue;
+		const assessment = practiceEvidence(chat, evidence, e, !!target?.unaidedOpening || wholeTask);
+		if (!assessment || (!review && assessment.skipped) || (!assessment.submitted && !review && (e.outcome === "solved" || e.outcome === "solvedWithHints"))) continue;
+		// A skipped or deleted goal no longer supplies the cross-session
+		// evidence needed to score its first task. Later practice is ordinary.
+		if (goalAttempt === null && wholeTask) {
+			const first = evidence.events.find(event => event.kind === "problem");
+			if (first?.messageIndex === e.pose.messageIndex && first.partIndex === e.pose.partIndex) continue;
+		}
+		const goalResult = goalAttempt?.at === e.atMs && goalAttempt.posed === e.pose.atMs ? goalAttempt.result : undefined;
+		if (goalResult === "skipped") continue;
+		const independent = review ? review.result?.outcome === "independent"
+			: assessment.independent && (!goalResult || goalResult === "independent");
 		const focus = reviewFocus([review ?? { id: chat.id, started: e.atMs, chainId: "", miss: e.missClass,
 			mode: mode === "recall" || mode === "discrimination" ? mode : "composition",
 			result: { at: e.atMs, outcome: independent ? "independent" : "assisted" } }]);

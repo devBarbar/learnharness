@@ -95,3 +95,34 @@ test("written confidence and one tutor grade survive replay without moving the p
 	assert.deepEqual(report, retentionReport(lessonChecks(structuredClone(chat))));
 	assert.deepEqual(lessonChecks({ ...chat, kind: "practice" }), []);
 });
+
+test("linked written misconceptions override older success while uncertain evidence stays unranked", async () => {
+	const { studyReport } = await import("../src/core/study.ts");
+	const chat = structuredClone(cuedCheck);
+	const template = chat.messages.find(m => m.role === "assistant")!;
+	assert.ok(template.role === "assistant");
+	chat.tree = { version: 1, nodes: [{ id: "a", title: "Rates" }], edges: [] };
+	const statement = "Equal factors cancel.";
+	const input = { nodeId: "a", type: "check" as const, question: "Why?", correctAnswer: statement, testedStatement: statement };
+	const q = questionDataFromCall("explain", "written", input);
+	const ad = buildAnswer(q, { text: "All factors cancel.", confidence: 95 });
+	chat.messages = [{ ...template, id: "pose", timestamp: min, stopReason: "toolUse",
+		content: [{ type: "toolCall", id: q.id, name: "explain", arguments: input }] },
+		{ ...newAnswerResult(q.id, "explain", ad), timestamp: 2 * min }];
+	const answerId = lessonChecks(chat)[0]!.answerId;
+	const grade = { answerId, grade: "misconception" };
+	chat.messages.push({ role: "toolResult", id: "graded", timestamp: 3 * min, toolCallId: "g", toolName: "grade_recall",
+		details: grade, content: [], isError: false });
+	const node = { id: "n", name: "Rates", statement, aliases: [], createdAt: chat.createdAt, provenance: [{ chatId: chat.id, messageId: "pose" }] };
+	function report(ids = ["n"]) {
+		return studyReport([node], [], [{ at: 1, chatId: chat.id, label: "Correct", detail: "", concepts: ["n"], focus: "apply", correct: true },
+			...studyObservations(chat, new Map([[statement, ids]]))], new Set([chat.id])).concepts[0]!;
+	}
+	assert.equal(report().priority, 3);
+	assert.match(report().next, /counterexample/);
+	assert.equal(report(["n", "another"]).priority, 1);
+	grade.grade = "missed";
+	assert.match(report().next, /Reconstruct/);
+	grade.grade = "unscorable";
+	assert.equal(report().priority, 1);
+});

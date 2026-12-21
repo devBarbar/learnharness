@@ -51,6 +51,7 @@ interface SideRun {
 	answerId: string;
 	model: string;
 	updatedAt: string;
+	visibleThrough?: SideChatMessage["visibleThrough"];
 	operationId?: string;
 	listeners: Set<(event: SideStreamEvent) => void>;
 	settled: Promise<void>;
@@ -277,7 +278,11 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		clearSettlementError(chatId, thread.id);
 		const nativeKey = JSON.stringify(["side-thread", nativeNamespace, chatId, thread.id]);
 		const nativeOwner = nativeSideOwner(chatId, thread);
+		const marker = record.messages[0];
+		const linked = marker?.role === "custom" && marker.customType === "graph-context" &&
+			typeof (marker.details as { goalId?: unknown } | undefined)?.goalId === "string";
 		const run: SideRun = {
+			visibleThrough: linked ? [] : undefined,
 			controller: new AbortController(), text: "", answerId: newMessageId(), updatedAt: new Date().toISOString(),
 			model: `${engine.model.provider}:${engine.model.id}`, operationId: input.requestId,
 			listeners: new Set(), settled: Promise.resolve(),
@@ -306,11 +311,23 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 							if (selected instanceof Response || selected.model.provider !== engine.model.provider || selected.model.id !== engine.model.id || selected.level !== engine.level) throw new Error("Native side model selection changed before dispatch");
 						},
 					} } : {}),
-					onText: (text) => { run.text = text; run.updatedAt = new Date().toISOString(); broadcast({ type: "text", text }); },
+					onText: (text) => {
+						const now = Date.now();
+						const timeline = run.visibleThrough;
+						if (timeline) {
+							// A replacement is not an append. Never backdate revised text.
+							if (!text.startsWith(run.text)) timeline.length = 0;
+							if (timeline.at(-1)?.[0] === now) timeline.pop();
+							timeline.push([now, text.length]);
+						}
+						run.text = text;
+						run.updatedAt = new Date(now).toISOString();
+						broadcast({ type: "text", text });
+					},
 				});
 				const at = result.nativeAnswerAt ?? new Date().toISOString();
 				const answer: SideChatMessage = {
-					id: run.answerId, role: "assistant", text: result.text, at, model: run.model, requestId: input.requestId,
+					id: run.answerId, role: "assistant", text: result.text, at, ...(run.visibleThrough && result.text.startsWith(run.text) && { visibleThrough: run.visibleThrough }), model: run.model, requestId: input.requestId,
 					...(result.outcome === "aborted" ? { stopped: true } : {}),
 					...(result.outcome === "error" ? { error: result.errorMessage ?? "The model call failed." } : {}),
 				};
@@ -380,7 +397,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		return (record?.sideChats ?? []).map((thread) => {
 			const run = runs.get(runKey(chatId, thread.id));
 			const messages = run ? [...thread.messages, {
-				id: run.answerId, role: "assistant" as const, text: run.text, at: run.updatedAt, model: run.model, pending: true,
+				id: run.answerId, role: "assistant" as const, text: run.text, at: run.updatedAt, ...(run.visibleThrough && { visibleThrough: run.visibleThrough.slice() }), model: run.model, pending: true,
 			}] : [...thread.messages];
 			return { ...thread, messages };
 		});

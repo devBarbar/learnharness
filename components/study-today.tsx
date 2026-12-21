@@ -4,11 +4,12 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { BookOpenCheck, X } from "lucide-react";
 import type { StudyReport, RetentionReport } from "@/src/core";
+import { PerformanceGoals } from "./performance-goals";
 import { Retention } from "./retention";
 
 type Picked = Pick<StudyReport["concepts"][number], "id" | "name" | "statement">;
 
-export function StudyToday({ prepare, disabled }: { prepare: (picks: Picked[], prompt: string) => void; disabled: boolean }) {
+export function StudyToday({ prepare, disabled, onSetup }: { onSetup?: () => void; prepare: (picks: Picked[], prompt: string) => void; disabled: boolean }) {
 	const request = useRef(0);
 	const modal = useRef<HTMLDialogElement>(null);
 	const [report, setReport] = useState<StudyReport & { retention?: RetentionReport }>();
@@ -51,6 +52,7 @@ export function StudyToday({ prepare, disabled }: { prepare: (picks: Picked[], p
 		<dialog ref={modal} aria-label="Today and progress" className="m-auto max-h-[85dvh] w-[52rem] max-w-[94vw] rounded-3xl border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/35">
 			<div className="sticky top-0 flex items-center justify-between border-b bg-background px-6 py-4">
 				<h2 className="text-xl font-semibold">Today</h2>
+				<PerformanceGoals disabled={disabled} onSetup={onSetup ? () => { modal.current?.close(); onSetup(); } : undefined} />
 				<button aria-label="Close" onClick={() => modal.current?.close()} className="rounded-full p-2 hover:bg-muted"><X className="size-4" /></button>
 			</div>
 			{failed ? <button className="p-6" onClick={open}>Couldn’t load your history. Retry</button> : !report ? <p className="p-6">Reading your saved work…</p> :

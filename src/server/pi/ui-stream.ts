@@ -1,4 +1,6 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
+import type { LhMessage } from "../../core/native-messages.ts";
+import { GoalVisibility } from "./goal-visibility.ts";
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
@@ -74,6 +76,8 @@ export type TurnWireEvent =
 	| { type: "error"; errorText: string };
 
 export interface PiTurnSpec {
+	goalBaseCount?: number;
+	goalHistory?: readonly LhMessage[];
 	/** Fresh reference cargo for an already-selected native run, including
 	 * an admission-recovery run. This hook never schedules a run itself. */
 	beforeCycle?: () => void;
@@ -117,6 +121,7 @@ export interface PiTurnSubscriber {
  *  in-memory event log + the live subscriber set. The POST response and
  *  the reattach stream are both subscribers onto it. */
 export interface PiTurnHandle {
+	goalProse?: GoalVisibility["live"];
 	/** A fresh subscriber stream: FULL replay of the log, then live events
 	 *  until the turn settles (ending [DONE]). Cancelling it detaches the
 	 *  view only — the turn runs on. */
@@ -131,6 +136,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	const { agent, onError, onFinish, onSettleError, onSettleFailure, usedToolCallIds, updateFlushMs = 100, requestCycle } = spec;
 	const uniquifier = usedToolCallIds ? new ToolCallIdUniquifier(usedToolCallIds) : undefined;
 	const questions = pluginQuestionLedgerFor(agent);
+	const visibility = spec.goalBaseCount === undefined ? undefined : new GoalVisibility(spec.goalHistory);
 
 	let settled = false;
 	let sawAbort = false;
@@ -189,6 +195,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		// Strict per-subscriber ordering: anything still pending precedes
 		// this boundary event on the wire, never after it.
 		flushPending();
+		visibility?.observe(event);
 		log.push(event);
 		for (const sub of subscribers) sub.push(event);
 	};
@@ -202,6 +209,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		if (pending.size === 0) return;
 		const batch = [...pending.values()];
 		pending.clear();
+		if (visibility) for (const event of batch) visibility.observe(event);
 		for (const sub of subscribers) for (const event of batch) sub.push(event);
 	};
 	const armFlush = () => {
@@ -235,7 +243,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		try {
 			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system");
 			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
-			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
+			const final = questions?.settled(settled_, mapped) ?? mapped;
+			onFinish(visibility ? visibility.stamp(final, spec.goalBaseCount!) : final, sawAbort);
 		} catch (err) {
 			console.error("[turn] settlement failed:", err);
 			try { onSettleFailure?.(err, reportedErrorText); }
@@ -308,6 +317,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	})();
 
 	return {
+		...(visibility && { goalProse: () => visibility.live() }),
 		subscribe() {
 			let sub: PiTurnSubscriber | undefined;
 			const stream = new ReadableStream<Uint8Array>({

@@ -18,7 +18,8 @@ import { Type, type Static } from "typebox";
 import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
-import { reasoningAttempt, reasoningTarget, type ReasoningTarget } from "../../core/spaced-reasoning.ts";
+import { normalizedTask } from "../../core/practice-evidence.ts";
+import { practiceGoal, reasoningAttempt, reasoningTarget, type ReasoningTarget } from "../../core/spaced-reasoning.ts";
 import { readTool } from "./read.ts";
 import { lsTool } from "./ls.ts";
 import { findTool } from "./find.ts";
@@ -27,7 +28,7 @@ import { jobTools, type JobToolContext } from "./jobs.ts";
 import { proberGraphTools, type GraphToolContext } from "./graph.ts";
 import { createShowImageTool } from "./show-image.ts";
 import type { ChatStore } from "../../core/ports.ts";
-import { activeProblemOf } from "../../core/native-messages.ts";
+import { activeProblemOf, activeProblemOccurrenceOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
@@ -35,6 +36,7 @@ import { healEncodedArguments, healToolRecord } from "./heal.ts";
 
 /** The record-reading context the gates need (the plan-tools idiom). */
 export interface PracticeToolContext {
+	exposedGoalTasks?: (id: string) => string[];
 	chatId: string;
 	chatStore: { getChat(id: string): { messages: LhMessage[]; kind?: string } | null } & Partial<Pick<ChatStore, "saveImageSnapshot">>;
 	/** The WHOLE-graph node list, read fresh per pose (owner round 9 — the
@@ -63,6 +65,7 @@ export interface PracticeToolContext {
 export interface PracticeGate {
 	problemActive: boolean;
 	review?: ReasoningTarget;
+	goal?: { submitted?: boolean; kind: "attempt" | "drill"; previous: string[]; refresh?: () => string[] };
 	reviewClosed?: boolean;
 	reviewSubmitted?: boolean;
 }
@@ -71,9 +74,23 @@ export interface PracticeGate {
  *  only a cleanly-posed problem counts). */
 export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
 	const record = ctx.chatStore.getChat(ctx.chatId);
+	const details = practiceGoal(record?.messages ?? []);
+	const goal: PracticeGate["goal"] = details && {
+		kind: details.kind,
+		previous: Array.isArray(details.previous) ? details.previous.filter(v => typeof v === "string") : [],
+		refresh: details.kind === "attempt" ? () => ctx.exposedGoalTasks?.(details.id) ?? [] : undefined,
+	};
+	if (record && goal) {
+		const active = activeProblemOccurrenceOf(record.messages);
+		const pose = active && record.messages.findIndex(m => m.id === active.messageId);
+		goal.submitted = !!active && pose != null && pose >= 0 && record.messages.slice(pose + 1).some(m =>
+			m.role === "custom" && m.customType === "practice-thinking" &&
+			(m.details as { problemCallId?: string } | undefined)?.problemCallId === active.toolCallId);
+	}
 	const review = record && reasoningTarget(record.messages);
 	const attempt = review && reasoningAttempt(ctx.chatId, record.messages);
 	return {
+		...(goal && { goal }),
 		problemActive: record ? activeProblemOf(record.messages) !== null : false,
 		...(review && {
 			review,
@@ -139,6 +156,14 @@ export function problemTool(
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
 export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[]; statement?: string; mode?: string }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
+	if (gate.goal) {
+		if (toolName !== "problem") return invalidInputResult(toolName, ["Use a native problem for cross-device practice."]);
+		const statement = normalizedTask(input.statement ?? "");
+		const repeated = (s: string) => normalizedTask(s).includes(statement);
+		if (!statement || gate.goal.previous.some(repeated) || gate.goal.refresh?.().some(repeated)) {
+			return invalidInputResult(toolName, ["Use a fresh task under the same conditions."]);
+		}
+	}
 	if (gate.review) {
 		if (gate.reviewClosed) return invalidInputResult(toolName, ["This review is complete. Do not pose another problem."]);
 		const { targets, previous, mode = "composition" } = gate.review;
@@ -156,6 +181,7 @@ export function admitPracticeProblem(gate: PracticeGate, input: { target?: strin
 		const unknown = input.target.filter(target => resolveTargetId(target, list) === null);
 		if (unknown.length) return invalidInputResult(toolName, [`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`]);
 	}
+	if (gate.goal) gate.goal.submitted = false;
 	gate.problemActive = true;
 	return undefined;
 }
@@ -213,7 +239,7 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 			if (!gate.problemActive) {
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
 			}
-			if (gate.review && !gate.reviewSubmitted) {
+			if ((gate.review && !gate.reviewSubmitted) || (gate.goal && !gate.goal.submitted)) {
 				return invalidInputResult("conclude", ["Wait for the learner to submit their work before concluding this review."]);
 			}
 			gate.problemActive = false;

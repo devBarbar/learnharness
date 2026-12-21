@@ -406,6 +406,15 @@ function setup(opts: { tokensPerSecond?: number } = {}) {
 }
 
 describe("side chat service", () => {
+	it("retains the visible prefix lengths of streamed answers in goal sessions", async () => {
+		const { service, chatId, anchor, answer } = setup();
+		chatStore.saveMessages(chatId, [{ role: "custom", customType: "graph-context", display: false,
+			id: "marker", timestamp: Date.now(), content: "Task", details: { goalId: "goal" } }, ...chatStore.getChat(chatId)!.messages]);
+		answer("Here is a worked example.");
+		await readAll(await service.ask(chatId, { anchor, text: "Why?", quotes: [] }));
+		const reply = chatStore.getChat(chatId)!.sideChats![0]!.messages[1]!;
+		assert.equal(reply.visibleThrough?.at(-1)?.[1], reply.text.length);
+	});
 	it("answers a first question: NDJSON wire, saved thread, usage, events, untouched messages", async () => {
 		const { service, chatId, anchor, answer, contexts } = setup();
 		const events: string[] = [];
@@ -427,6 +436,7 @@ describe("side chat service", () => {
 		assert.deepEqual(record.messages, before, "the teaching record never changes");
 		const thread = record.sideChats![0]!;
 		assert.equal(thread.open, true);
+		assert.equal(thread.messages[1]!.visibleThrough, undefined);
 		assert.equal(thread.anchor.messageId, anchor.messageId);
 		assert.equal(thread.anchor.blockIndex, 0);
 		assert.equal(thread.anchor.blockText, "First paragraph.\n\nSecond paragraph.");

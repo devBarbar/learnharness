@@ -121,6 +121,8 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 	/** Antigravity ACP usage_update.used: actual context occupancy, separate
 	 * from cumulative prompt usage. App-only metadata; not model input. */
 	cliContextUsed?: number;
+	/** Host display times for linked goal sessions. Never model input. */
+	goalVisibility?: { at: number; parts: Record<number, [number, number][]> };
 	/** Host-owned occurrence annotations, never model input. */
 	lhQuestions?: PluginQuestionOccurrenceMap;
 	/** Exact binding for genuine plugin-question results (details stays public envelope). */
@@ -327,6 +329,12 @@ export function newPlanBlockMessage(
 /** The practice agent's two tools (the conclude-before-next-problem gate's
  *  vocabulary — the tool-execute layer owns the tools themselves). */
 export const PRACTICE_PROBLEM_TOOL = "problem";
+
+export function isGoalSession(messages: readonly LhMessage[]) {
+	const first = messages[0];
+	return first?.role === "custom" && first.customType === "graph-context" &&
+		typeof (first.details as { goalId?: unknown } | undefined)?.goalId === "string";
+}
 export const PRACTICE_CONCLUDE_TOOL = "conclude";
 
 /** One picked proposition of the graph-context marker (the learner's map
@@ -809,7 +817,7 @@ export function toLlmMessages(messages: readonly AgentMessage[], notebook?: Note
 			continue;
 		}
 		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
-		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
+		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, goalVisibility: _goalVisibility, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
 		const resultAttachments = role === "toolResult" ? notebookAttachmentsOf(m as LhMessage) : [];
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.

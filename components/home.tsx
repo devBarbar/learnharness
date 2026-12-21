@@ -22,6 +22,7 @@ import { AttachFilesButton } from "@/components/attach-files-button";
 import { useSessionSources } from "./lesson-sources";
 import { SessionStarter, SourceSelectionError } from "@/components/start-session";
 import { ResearchCourses } from "./research-course";
+import { PerformanceGoals } from "./performance-goals";
 import { StudyToday } from "./study-today";
 import { SpacedReasoning } from "@/components/spaced-reasoning";
 import type { TurnUsage } from "@/src/core";
@@ -235,13 +236,14 @@ export function Home({
 					    teaching mode with nothing picked renders nothing. */}
 					<div className="mb-2 flex flex-wrap items-start justify-center gap-2">
 						<ResearchCourses topic={topic} disabled={busy || dictation.active} onSetup={configured && !zeroKeys ? undefined : () => setSetupOpen(true)} />
-						<StudyToday disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length}
+						<StudyToday onSetup={configured ? undefined : () => setSetupOpen(true)} disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length}
 							prepare={(picks, draft) => {
 								setMode("practice");
 								setPracticeProps(picks);
 								topicRef.current = draft;
 								setTopic(draft);
 							}} />
+						<PerformanceGoals disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length} onSetup={configured ? undefined : () => setSetupOpen(true)} />
 						<SpacedReasoning disabled={busy || dictation.active} onSetup={configured ? undefined : () => setSetupOpen(true)} />
 					</div>
 					{sources.controls}

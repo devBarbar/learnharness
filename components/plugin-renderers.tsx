@@ -122,6 +122,8 @@ export function ToolPartRenderer({ part }: { part: LhViewPart }) {
 	const Builtin = Object.hasOwn(artifactRenderers, toolName) ? artifactRenderers[toolName] : undefined;
 	const reserved = Builtin || toolName === "plan_init" || (QUESTION_TOOLS as readonly string[]).includes(toolName);
 	if (reserved && part.state === "input-streaming") return <LiveToolCard part={part as ArtifactPartProps["part"]} />;
+	if ((toolName === "problem" || toolName === "show_image" || toolName === "conclude") && !part.input) return null;
+	if (toolName === "conclude" && part.state !== "output-available") return null;
 	if (Builtin) return <Builtin part={part as ArtifactPartProps["part"]} />;
 	if (reserved) return null;
 	return <PluginToolRenderer part={part} />;

@@ -137,6 +137,8 @@ export interface SideChatMessage {
 	quoteCitations?: string[];
 	/** ISO time the message was saved. */
 	at: string;
+	/** Goal sessions only. Visible text length at each stream update. */
+	visibleThrough?: [atMs: number, length: number][];
 	/** assistant only: provider-qualified model ("provider:id"). */
 	model?: string;
 	/** Idempotency identity of the ask/retry producing this reply. */

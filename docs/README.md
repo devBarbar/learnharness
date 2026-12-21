@@ -2,6 +2,8 @@
 
 ## User guides
 
+- [Performance goals](ios.md#performance-goals) — practice a whole task and compare independent attempts on desktop and iOS.
+
 - [iPhone and iPad](ios.md) — pair the native app, resume lessons and practice over Tailscale.
 
 - [Getting started](getting-started.md) — connections, models, sessions, dictation, files, and notes imports.
@@ -20,6 +22,8 @@
 - [Desktop builds and releases](desktop-release.md) — packaging, release gates, and updates.
 
 ## Teaching method
+
+[Ultralearning and Learning Harness](ultralearning.md) compares Scott Young’s principles to the teaching workflow before performance goals.
 
 [The theory of learning and teaching](teaching-methodology.md) is the owner's theory underlying the teaching method. It is not a runtime specification or evidence of measured learning outcomes.
 

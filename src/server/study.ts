@@ -3,6 +3,7 @@ import { getGraph } from "../core/graph.ts";
 import { chainsForSelection, formatChainLine } from "../core/chains.ts";
 import { newGraphContextMessage } from "../core/native-messages.ts";
 import { claimKey, studyObservations, studyReport, type Observation } from "../core/study.ts";
+import { goalAssessments } from "./performance.ts";
 import { stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 
@@ -39,6 +40,7 @@ export function checkFocus(events: Observation[], conclusion: string, since: num
 
 export function studyEvidence(checks?: Check[]) {
 	const graph = getGraph(stores.graphStore);
+	const assessments = goalAssessments();
 	const anchors = new Map<string, Map<string, string[]>>();
 	for (const node of graph.nodes) for (const { chatId } of node.provenance) {
 		if (!anchors.has(chatId)) anchors.set(chatId, new Map());
@@ -71,7 +73,7 @@ export function studyEvidence(checks?: Check[]) {
 					focus: data.outcome === "held" ? "apply" : "rebuild" });
 			}
 		}
-		events.push(...studyObservations({ ...record, messages }, anchors.get(record.id) ?? new Map()));
+		events.push(...studyObservations({ ...record, messages }, anchors.get(record.id) ?? new Map(), assessments.get(record.id) ?? null));
 		return messages;
 	});
 	return { graph, events, lessons, titles };

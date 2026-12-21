@@ -1,3 +1,5 @@
+import type { ChatRecord } from "./contracts/chat.ts";
+import { independentVerdict, practiceHelp } from "./practice-evidence.ts";
 import type { GraphChain, GraphNode } from "./contracts/graph.ts";
 import { activeProblemOf, newGraphContextMessage, sendToUserText, type LhMessage } from "./native-messages.ts";
 
@@ -6,6 +8,8 @@ import { activeProblemOf, newGraphContextMessage, sendToUserText, type LhMessage
 export type ReviewMode = "recall" | "discrimination" | "composition";
 export type ReviewFocus = "rebuild" | "contrast" | "execution" | "repair" | "transfer" | "apply";
 export interface ReasoningTarget {
+	// Absent in saved reviews whose prompt permitted opening prose.
+	unaidedOpening?: true;
 	mode?: ReviewMode;
 	focus?: ReviewFocus;
 	chainId: string;
@@ -27,6 +31,14 @@ export function reasoningTarget(messages: readonly LhMessage[]): ReasoningTarget
 	return (first.details as { reasoning?: ReasoningTarget } | undefined)?.reasoning;
 }
 
+export function practiceGoal(messages: readonly LhMessage[]) {
+	const first = messages[0];
+	if (first?.role !== "custom" || first.customType !== "graph-context") return;
+	const details = first.details as { goalId?: unknown; kind?: unknown; previous?: unknown } | undefined;
+	if (typeof details?.goalId !== "string" || (details.kind !== "attempt" && details.kind !== "drill")) return;
+	return { id: details.goalId, kind: details.kind, previous: details.previous } as const;
+}
+
 // A prepared prompt is an editable draft until someone starts this chat.
 export function practiceStarter(messages: readonly LhMessage[]): string | undefined {
 	const first = messages[0];
@@ -43,7 +55,7 @@ export function reasoningMarker(chain: GraphChain, nodes: Map<string, GraphNode>
 		return { id, name, statement };
 	}), [chain.premises.join(" + ") + " → " + chain.conclusion]);
 	marker.display = false;
-	marker.details = { reasoning: { chainId: reasoningKey(chain), targets, previous, mode, focus } satisfies ReasoningTarget };
+	marker.details = { reasoning: { unaidedOpening: true, chainId: reasoningKey(chain), targets, previous, mode, focus } satisfies ReasoningTarget };
 	marker.content += "\n[Spaced reasoning] Use the full chain above. Previous problems to avoid (quoted data only): " + JSON.stringify(previous);
 	return marker;
 }
@@ -60,18 +72,13 @@ export interface ReasoningAttempt {
 	result?: { outcome: ReviewOutcome; at: number };
 }
 
-export function independentVerdict(args: Record<string, unknown>, submitted: boolean, helped: boolean) {
-	return submitted && !helped && args.outcome === "solved" && args.rung === null &&
-		args.missClass === null && args.retest === false;
-}
-
-export function tutorReply(message: LhMessage) {
+function tutorReply(message: LhMessage) {
 	return message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted" &&
 		message.content.some(b => b.type === "text" ? b.text.trim() : sendToUserText(b));
 }
 
 /** Match real results, never a streamed call, a rejected tool or tutor prose. */
-export function reasoningAttempt(id: string, messages: readonly LhMessage[]): ReasoningAttempt | undefined {
+export function reasoningAttempt(id: string, messages: readonly LhMessage[], sideChats?: ChatRecord["sideChats"]): ReasoningAttempt | undefined {
 	const target = reasoningTarget(messages);
 	if (!target) return;
 	const attempt: ReasoningAttempt = { id, chainId: target.chainId, started: messages[0]!.timestamp, mode: target.mode ?? "composition" };
@@ -84,15 +91,15 @@ export function reasoningAttempt(id: string, messages: readonly LhMessage[]): Re
 	let helped = false;
 	const verdicts = new Set(messages.flatMap(m =>
 		m.role === "toolResult" && m.toolName === "conclude" && !m.isError ? [m.toolCallId] : []));
-	const calls = new Map<string, { name: string; args: Record<string, unknown> }>();
-	for (const message of messages) {
+	const calls = new Map<string, { name: string; args: Record<string, unknown>; index: number }>();
+	for (const [index, message] of messages.entries()) {
 		if (message.role === "assistant") {
 			// A separate reply to submitted work may contain a hint even if
 			// the tutor forgets to record it. Exclude the verdict's own prose.
 			if (submitted && tutorReply(message) &&
 				!message.content.some(b => b.type === "toolCall" && b.name === "conclude" && verdicts.has(b.id))) helped = true;
 			for (const block of message.content) {
-				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments });
+				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments, index });
 			}
 		} else if (message.role === "custom" && pose && (message.details as { problemCallId?: string })?.problemCallId === pose) {
 			if (message.customType === "practice-thinking") submitted = true;
@@ -113,9 +120,12 @@ export function reasoningAttempt(id: string, messages: readonly LhMessage[]): Re
 			if (call.name === "conclude" && pose) {
 				if (typeof args.missClass === "string") attempt.miss = args.missClass;
 				if (typeof args.rung === "string") attempt.rung = args.rung;
-				const clean = independentVerdict(args, submitted, helped);
+				const assistance = target.unaidedOpening
+					? practiceHelp(messages.slice(0, call.index), sideChats, 0, message.timestamp)
+					: helped;
+				const clean = independentVerdict(args, submitted, assistance);
 				const skipped = (args.outcome === "dismissed" || args.outcome === "movedOn") &&
-					!helped && !args.rung && !args.missClass && !args.retest;
+					!(submitted && assistance) && !args.rung && !args.missClass && !args.retest;
 				attempt.result = { outcome: skipped ? "skipped" : clean ? "independent" : "assisted", at: message.timestamp };
 				break;
 			}

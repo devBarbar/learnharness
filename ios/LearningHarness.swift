@@ -256,7 +256,15 @@ struct Home: View {
                 }
             }
             .navigationDestination(for: String.self) { id in
-                if id == "research" {
+                if id == "performance" {
+                    PerformanceGoals(client: client) { chat in
+                        Task {
+                            await load()
+                            if path.last == "performance" { path.append(chat) }
+                        }
+                    }
+                }
+                else if id == "research" {
                     CourseLibrary(client: client, didDelete: courseDeleted) { path.append("course:" + $0) }
                 }
                 else if id.hasPrefix("course:") {
@@ -297,6 +305,7 @@ struct Home: View {
                 } else if lessons == nil && error == nil { ProgressView("Opening library…") }
                 if let reviewError { Text(reviewError).foregroundStyle(.red) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) {
+                    StudyTile(name: "Performance goals", icon: "target", color: .indigo) { path.append("performance") }
                     StudyTile(name: "New lesson", icon: "book.fill", color: .teal) { begin("teach") }
                     StudyTile(name: "Research courses", icon: "books.vertical.fill", color: .teal) { path.append("research") }
                     StudyTile(name: "Practice", icon: "pencil.and.outline", color: .indigo) { begin("practice") }

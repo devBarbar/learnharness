@@ -101,7 +101,7 @@ export function mobileSession(chat: ChatRecord) {
 	}
 	const starter = practiceStarter(chat.messages);
 	if (readOnly && current) add("question", unansweredQuestionText(toClientQuestion(current.question)));
-	const review = reasoningAttempt(chat.id, chat.messages);
+	const review = reasoningAttempt(chat.id, chat.messages, chat.sideChats);
 	return {
 		title: chat.title, revision: revision(chat), items, starter, plan: livePlan(messages),
 		reasoning: review ? review.result?.outcome ?? "active" : reasoningTarget(chat.messages) ? "blocked" : undefined,

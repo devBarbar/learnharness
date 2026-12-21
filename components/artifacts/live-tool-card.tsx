@@ -30,6 +30,12 @@ interface StreamingToolPart {
 export function LiveToolCard({ part }: ArtifactPartProps) {
 	const p = part as StreamingToolPart;
 	const tool = p.type.replace(/^tool-/, "");
+	// Both the pose and a proposed verdict can contain the solution.
+	// Keep the activity label, but never offer its arguments on expand.
+	if (tool === "problem" || tool === "conclude" || tool === "show_image") return <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+		<BrailleSpinner label={toolActivityLabel(tool)} />
+		<Shimmer duration={1} className="text-xs">{toolActivityLabel(tool)}</Shimmer>
+	</div>;
 	const inp = (p.input ?? {}) as Record<string, unknown>;
 	// The headline argument (ToolCallCard's rule, shown as given): path for
 	// read/ls, pattern for find/grep, session for list_propositions.

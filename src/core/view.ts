@@ -34,9 +34,10 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { isGoalSession, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
+import { isReferenceTool } from "./practice-evidence.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
@@ -142,12 +143,30 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
  *  view messages. Pure: the same input always projects to the same list. */
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
+	const linkedGoal = isGoalSession(messages);
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
 	const outputErrors = new Map<string, ToolResultMessage>();
+	// In linked sessions an interrupted output cannot be taken back after
+	// the learner sees it. Wait for the result of this specific occurrence.
+	const awaitingOutput = new Map<string, object>();
+	const delivered = new Set<object>();
+	// Do not display a task, hint or verdict until the corresponding call
+	// succeeds. In particular, aborted calls cannot supply untracked help.
+	const pendingInputs = new Map<LhViewPart, unknown>();
 	for (const message of messages) {
-		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL && message.isError) {
-			outputErrors.set(message.toolCallId, message);
+		if (linkedGoal && message.role === "assistant") {
+			awaitingOutput.clear();
+			for (const block of message.content) {
+				if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL && !block.argumentsError)
+					awaitingOutput.set(block.id, block);
+			}
+		}
+		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL) {
+			if (message.isError) outputErrors.set(message.toolCallId, message);
+			const call = awaitingOutput.get(message.toolCallId);
+			if (call && message.isError === false) delivered.add(call);
+			awaitingOutput.delete(message.toolCallId);
 		}
 	}
 
@@ -219,7 +238,18 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "toolResult") {
-			applyResultTo(findToolPart(m as LhMessage & ToolResultMessage), m as ToolResultMessage);
+			const result = m as LhMessage & ToolResultMessage;
+			const part = findToolPart(result);
+			applyResultTo(part, result);
+			if (part && pendingInputs.has(part) && part.type === "tool-" + result.toolName && result.isError === false) {
+				part.input = pendingInputs.get(part);
+				pendingInputs.delete(part);
+				if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
+					const problem = problemInputForConclude(messages, result.toolCallId);
+					part.problemInput = problem;
+					if (typeof problem?.modelSolution === "string") part.reveal = problem.modelSolution;
+				}
+			}
 			continue;
 		}
 
@@ -248,7 +278,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				if (block.type === "text") {
 					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
 				} else if (block.type === "thinking") {
-					if (!streamingMessage && block.thinking.trim().length === 0) continue;
+					// Scratch work in coaching or a drill can contain a future task.
+					// Keep it out of the learner transcript and the exposure history.
+					if (linkedGoal || (!streamingMessage && block.thinking.trim().length === 0)) continue;
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
@@ -259,7 +291,11 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 							state: nativePoseBlocked(m, messages.slice(mi + 1)) ? "output-error" : annotation.status === "posed" ? "input-available" : streamingMessage ? "input-streaming" : "output-error" });
 						continue;
 					}
-					const part = toolPartOf(block, live, streamingMessage);
+					// An expandable reference is visible evidence. In goal sessions
+					// wait for the same result batch the host records, even if a
+					// single execution has already completed.
+					const reference = linkedGoal && isReferenceTool(block.name);
+					const part = toolPartOf(block, reference ? undefined : live, streamingMessage);
 					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
 					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
@@ -270,7 +306,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						// Failed/aborted generations never execute their calls;
 						// the provider error/abort UI already owns that outcome.
 						if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
-						const error = outputErrors.get(block.id);
+						if (linkedGoal && !delivered.has(block)) continue;
+						const error = linkedGoal ? undefined : outputErrors.get(block.id);
 						if (error) applyResult(part, error);
 						if (part.state === "output-error") {
 							rest.push(part);
@@ -281,15 +318,16 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 							}
 						}
 						// No live tool card or acknowledgement: this channel is
-						// ordinary prose, including while its arguments stream.
+						// ordinary prose. Unlinked sessions still stream arguments.
 						continue;
 					}
-					// The conclusion's reveal join (owner round, 2026-10-05): the
-					// hero of a conclude card is the modelSolution committed at POSE
-					// time — a record fold, enriched here so the card renders pure.
-					if (block.name === PRACTICE_CONCLUDE_TOOL) {
-						part.reveal = modelSolutionForConclude(messages, block.id);
-						part.problemInput = problemInputForConclude(messages, block.id);
+					if (reference || block.name === PRACTICE_CONCLUDE_TOOL || block.name === "problem" || block.name === "show_image") {
+						if (assistant.stopReason !== "aborted" && assistant.stopReason !== "error" && !block.argumentsError)
+							pendingInputs.set(part, block.arguments);
+						delete part.input;
+						delete part.rawInput;
+						// A live execution can still be interrupted before its ack.
+						if (part.state === "output-available") part.state = "input-streaming";
 					}
 					rest.push(part);
 				}

@@ -106,7 +106,7 @@ import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
-import { reasoningAttempt, reasoningTarget } from "@/src/core";
+import { practiceGoal, reasoningAttempt, reasoningTarget } from "@/src/core";
 import { SpacedReasoning } from "./spaced-reasoning";
 import { PracticeDock } from "@/components/practice-dock";
 import { useCompanionFocus } from "@/components/companion-focus";
@@ -1238,7 +1238,7 @@ export function Chat({
 	 * has ever been posed (the fresh session's opening turn is owed, not
 	 * the move-on). Enter-on-empty and the Next chip both key on it. */
 	const isReview = !!reasoningTarget(nativeMessages);
-	const review = useMemo(() => reasoningAttempt(chatId, nativeMessages), [chatId, nativeMessages]);
+	const review = useMemo(() => reasoningAttempt(chatId, nativeMessages, sideThread.threads), [chatId, nativeMessages, sideThread.threads]);
 	const nextReady =
 		!isReview &&
 		kind === "practice" &&
@@ -2159,6 +2159,8 @@ export function Chat({
 														);
 													}
 													case "reasoning":
+														// A reasoning trace can disclose the solution before submission.
+														if (practiceGoal(nativeMessages)?.kind === "attempt" || isReview) return null;
 														return (
 															<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
 																<ReasoningTrigger />

@@ -8,6 +8,8 @@ Find out what the learner wants to understand, then build a model of how they al
 
 Use `ask_user_question` to clarify the goal and the available quizzing tool to measure understanding. A topic request tells you what the learner wants to learn, not what they already understand. If you don't yet have evidence about their understanding, gather it before handing off.
 
+For [Performance goal · coach], use the stated task, conditions, criteria and supplied evidence. Identify the first weak step. Carry the original performance goal and what remains untested into the handoff. If they cannot start, recommend a worked example with progressively less support.
+
 ## Build the picture the lesson needs
 
 The probe should give the teacher a picture precise enough to choose the best route from what the learner can reason from now to what they want to understand. The details that matter are the ones that could change the starting point, the order of ideas, the explanation, or what needs checking. A distinction that would change none of those is not a reason to probe further.

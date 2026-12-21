@@ -2,7 +2,7 @@ import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-wo
 import type { ChatRecord } from "./contracts/chat.ts";
 import { ANTIGRAVITY_PROVIDER, antigravityPoseErrorId } from "./contracts/antigravity.ts";
 import {
-	nativePoseBlocked, pluginQuestionResultMatches, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL,
+	isGoalSession, nativePoseBlocked, pluginQuestionResultMatches, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL,
 	SEND_TO_USER_TOOL, sendToUserText, type LhMessage,
 } from "./native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
@@ -141,7 +141,7 @@ function nativeShape(message: unknown): boolean {
 }
 
 function position(message: LhMessage, messageIndex: number, partIndex = 0): SourcePosition {
-	return { messageId: message.id, messageIndex, partIndex, atMs: int(message.timestamp) ?? null };
+	return { messageId: message.id, messageIndex, partIndex, atMs: (message.role === "toolResult" ? message.goalVisibility?.at : undefined) ?? int(message.timestamp) ?? null };
 }
 
 function toolMetadata(call: CallOccurrence) {
@@ -310,7 +310,10 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 				if (!call || !cleanCall(call, nativeErrors)) continue;
 				if (call.block.name === SEND_TO_USER_TOOL) {
 					const prose = sendToUserText(call.block);
-					if (prose && !call.result?.isError) events.push({ ...call.position, ...toolMetadata(call), kind: "tutor_text", text: prose });
+					const linked = isGoalSession(messages);
+					if (linked && (!call.batchResult || call.result?.isError !== false)) continue;
+					if (prose && !call.result?.isError) events.push({ ...call.position, ...toolMetadata(call),
+						atMs: linked ? (call.result!.goalVisibility?.at ?? call.result!.timestamp) : call.position.atMs, kind: "tutor_text", text: prose });
 					continue;
 				}
 				const question = questionEvidence(call);
@@ -340,6 +343,11 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 				const input = plugin?.input ?? (call.block.name === PRACTICE_PROBLEM_TOOL ? obj(call.block.arguments) : undefined);
 				const statement = text(input?.statement);
 				if (!statement) continue;
+				// The learner can act only once the problem has been accepted.
+				// A provider can timestamp its request well before that point.
+				if (m.goalVisibility || isGoalSession(messages)) {
+					call.position.atMs = Math.max(m.goalVisibility?.at ?? 0, call.result.goalVisibility?.at ?? int(call.result.timestamp) ?? 0) || call.position.atMs;
+				}
 				active = { pose: call, solution: text(input?.modelSolution), plugin };
 				events.push({ ...call.position, ...toolMetadata(call), kind: "problem", text: statement });
 			}

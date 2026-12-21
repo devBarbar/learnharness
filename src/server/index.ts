@@ -83,3 +83,5 @@ export { mobileAdmin, mobilePair } from "./companion/mobile-pairing.ts";
 export { mobileGet, mobilePost } from "./companion/mobile-api.ts";
 // Read-aloud (speech wave, 2026-11-08).
 export { speechSpeak, speechList, speechPiece, speechPreview } from "./speech/api.ts";
+
+export { readGoals, changeGoals } from "./performance.ts";
