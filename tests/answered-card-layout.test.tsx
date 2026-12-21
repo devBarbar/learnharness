@@ -8,7 +8,7 @@ import { AnsweredCard } from "../components/answered-card.tsx";
 import { questionCardStandIn } from "../components/question-dock.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
-import { buildAnswer, normalizeOptions, resolveCorrect, type QuestionData } from "../src/core/question-core.ts";
+import { buildAnswer, normalizeOptions, questionDataFromCall, resolveCorrect, type QuestionData } from "../src/core/question-core.ts";
 
 // Synthetic geometry seam (linkedom has no layout): every box is 100px tall
 // and as wide as its inline width; the card is 1200px inside. Proves the
@@ -57,6 +57,22 @@ const quizQD = (): QuestionData => {
 		createdAt: new Date().toISOString(),
 	};
 };
+
+test("a written check labels the tutor score separately from learner confidence", async () => {
+	const host = document.createElement("div");
+	const root = createRoot(host);
+	const question = questionDataFromCall("explain", "written", { type: "check", nodeId: "motion", question: "Why?", correctAnswer: "Gravity." });
+	const answer = buildAnswer(question, { text: "A force.", confidence: 90 });
+	try {
+		await act(async () => root.render(
+			<AppearanceProvider initialAppearance={{}} initialTheme={DEFAULT_THEME}>
+				<AnsweredCard answer={answer} scorePercent={60} />
+			</AppearanceProvider>,
+		));
+		assert.match(host.textContent ?? "", /Tutor score 60%/);
+		assert.match(host.querySelector('[data-testid="answered-confidence"]')?.textContent ?? "", /90%/);
+	} finally { await act(async () => root.unmount()); }
+});
 
 async function mount(adaptiveQuestions: boolean, toolCallId = "q1") {
 	const host = document.createElement("div"); document.body.append(host);

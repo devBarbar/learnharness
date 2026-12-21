@@ -37,11 +37,11 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * Quiz answers are GRADED: ✓/✗ marks, the correct answers, and the
  * explanation. Ask answers are NOT graded — a plain record of what was said.
  * (The v1 bug this pins: ask answers must never get quiz grading UI.)
- * Explain answers are graded by the MODEL in its next reply, not by the
- * client — the card reveals his answer, the committed correct answer, and
- * the explanation, with NO verdict chips (owner ruling 2026-09-27).
+ * Written checks show a score only after the tutor has assessed the answer.
  */
-export function AnsweredCard({ answer: savedAnswer, input, chatId, toolCallId }: { answer: QuestionAnswerData; input?: unknown; chatId?: string; toolCallId?: string }) {
+export function AnsweredCard({ answer: savedAnswer, input, chatId, toolCallId, scorePercent }: {
+	answer: QuestionAnswerData; input?: unknown; chatId?: string; toolCallId?: string; scorePercent?: number;
+}) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 	const [whyOpen, setWhyOpen] = useDisclosure("why"); // the tucked explanation (predictions, owner 2026-10-03)
@@ -177,6 +177,7 @@ export function AnsweredCard({ answer: savedAnswer, input, chatId, toolCallId }:
 			    cards label Probe/Recall — the phase boundary visible in the
 			    transcript. No `tool` on old records: kind labels as before. */}
 				{label}
+				{isExplain && scorePercent !== undefined && <StatusBadge text={`Tutor score ${scorePercent}%`} />}
 				{isQuiz &&
 					(answer.dontKnow ? (
 						<StatusBadge text="didn't know" />
@@ -241,7 +242,10 @@ export function AnsweredCard({ answer: savedAnswer, input, chatId, toolCallId }:
 			    control". Same paint, same ticks, same ramp, same % read-out as the
 			    live dock. Older explanations may have no rating. */}
 			{(isQuiz || isExplain) && answer.confidence != null && (
-				<ConfidenceReadout value={answer.confidence} className="mt-3" data-testid="answered-confidence" />
+				<div className="mt-3">
+					{isExplain && scorePercent !== undefined && <div className="text-xs text-muted-foreground">Your confidence</div>}
+					<ConfidenceReadout value={answer.confidence} data-testid="answered-confidence" />
+				</div>
 			)}
 			{answer.dontKnow && isQuiz && (
 				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>

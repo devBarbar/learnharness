@@ -81,6 +81,7 @@ export function mobileSession(chat: ChatRecord) {
 			add("user", answer.dismissed ? "Skipped" : answer.dontKnow ? "I don’t know" :
 				[...(answer.answers ?? []).map(a => a.label), answer.text, answer.other, answer.thinking].filter(Boolean).join("\n"));
 			if (!answer.dismissed) {
+				if (part.scorePercent !== undefined) add("feedback", `Tutor score ${part.scorePercent}%`);
 				if (answer.correct !== undefined) {
 					const labels = answer.options?.filter(o => answer.correctIndices?.includes(o.index)).map(o => o.label);
 					add("feedback", answer.correct ? "Correct" : labels?.length ? "Correct answer: " + labels.join(", ") : "Incorrect");

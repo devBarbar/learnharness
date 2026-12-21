@@ -81,8 +81,12 @@ test("written confidence and one tutor grade survive replay without moving the p
 	assert.ok(check.needsGrade);
 	assert.equal(retentionReport(lessonChecks(chat)).stats.count, 0);
 	const grade = gradeRecall(check);
-	const result = await grade.execute("g", { grade: "independent" });
-	await assert.rejects(grade.execute("again", { grade: "missed" }));
+	for (const scorePercent of [-1, 101, 45.5, null])
+		await assert.rejects(grade.execute("bad", { grade: "partial", scorePercent }));
+	await assert.rejects(grade.execute("bad", { grade: "unscorable", scorePercent: 0 }));
+	await gradeRecall(check).execute("ambiguous", { grade: "unscorable", scorePercent: null });
+	const result = await grade.execute("g", { grade: "independent", scorePercent: 100 });
+	await assert.rejects(grade.execute("again", { grade: "missed", scorePercent: 0 }));
 	chat.messages.push({ ...template, id: "grader", timestamp: 19 * min, stopReason: "toolUse",
 		content: [{ type: "toolCall", id: "g", name: grade.name, arguments: { grade: "independent" } }] },
 		{ role: "toolResult", id: "graded", timestamp: 19 * min, toolCallId: "g", toolName: grade.name,

@@ -1,4 +1,5 @@
 import type { ChatRecord } from "./contracts/chat.ts";
+import type { LhMessage } from "./native-messages.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "./session-evidence.ts";
 
 export const targetRecall = 0.8;
@@ -21,18 +22,28 @@ export interface Check {
 	needsGrade?: boolean;
 }
 
-// Rebuild from durable question/answer pairs. A grade is bound to the saved
-// answer message, never to a provider call ID (those can recur after retries).
+export function validScore(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
+}
+
+// Bind to the saved answer, since provider call IDs can recur after retries.
+// Historical categories carry no percentage.
+export function recallVerdicts(messages: readonly LhMessage[]) {
+	const verdicts = new Map<string, { grade: Grade; scorePercent?: number }>();
+	for (const message of messages) {
+		if (message.role !== "toolResult" || message.toolName !== "grade_recall" || message.isError) continue;
+		const data = message.details as { answerId?: string; grade?: Grade; scorePercent?: unknown } | undefined;
+		if (!data?.answerId || !data.grade || !grades.includes(data.grade) || verdicts.has(data.answerId)) continue;
+		const scorePercent = data.grade !== "unscorable" && validScore(data.scorePercent) ? data.scorePercent : undefined;
+		verdicts.set(data.answerId, { grade: data.grade, scorePercent });
+	}
+	return verdicts;
+}
+
 export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]): Check[] {
 	if (chat.kind === "practice" || !chat.tree?.nodes.length) return [];
 	const nodes = new Map(chat.tree.nodes.map(n => [n.id, n.title]));
-	const verdicts = new Map<string, Grade>();
-	for (const message of chat.messages) {
-		if (message.role !== "toolResult" || message.toolName !== "grade_recall" || message.isError) continue;
-		const data = message.details as { answerId?: string; grade?: Grade } | undefined;
-		if (data?.answerId && data.grade && grades.includes(data.grade) && !verdicts.has(data.answerId))
-			verdicts.set(data.answerId, data.grade);
-	}
+	const verdicts = recallVerdicts(chat.messages);
 	const checks: Check[] = [];
 	for (const e of evidence ?? projectSessionEvidence(chat)?.events ?? []) {
 		if (e.kind !== "answer" || !e.pose || !e.atMs) continue;
@@ -43,7 +54,7 @@ export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]
 		const { type, nodeId, review } = part.arguments;
 		if (type !== "check" || typeof nodeId !== "string" || !nodes.has(nodeId)) continue;
 		const task = part.name === "explain" && (review === "why" || review === "apply") ? review : undefined;
-		const grade = e.dontKnow ? "missed" : part.name === "explain" ? verdicts.get(e.messageId)
+		const grade = e.dontKnow ? "missed" : part.name === "explain" ? verdicts.get(e.messageId)?.grade
 			: e.correct === undefined ? undefined : e.correct ? "independent" : "missed";
 		checks.push({ chatId: chat.id, nodeId, title: nodes.get(nodeId)!, answerId: e.messageId, at: e.atMs,
 			posed: e.pose.atMs ?? e.atMs, task, grade, confidence: e.confidence, skipped: e.dismissed,

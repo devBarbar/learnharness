@@ -40,6 +40,7 @@ import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-probl
 import { isReferenceTool } from "./practice-evidence.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
+import { recallVerdicts } from "./retention.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 import type { PlanTree } from "./contracts/plan.ts";
@@ -54,6 +55,7 @@ export interface LhViewPart extends Record<string, unknown> {
 	text?: string;
 	state?: string;
 	toolCallId?: string;
+	scorePercent?: number;
 	/** Native location, retained across display grouping (client-only). */
 	sourceMessageId?: string;
 	sourceContentIndex?: number;
@@ -144,6 +146,7 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
 	const linkedGoal = isGoalSession(messages);
+	const verdicts = recallVerdicts(messages);
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
 	const outputErrors = new Map<string, ToolResultMessage>();
@@ -241,6 +244,10 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const result = m as LhMessage & ToolResultMessage;
 			const part = findToolPart(result);
 			applyResultTo(part, result);
+			if (part?.type === "tool-explain" && result.toolName === "explain" && !result.isError) {
+				const score = verdicts.get(result.id)?.scorePercent;
+				if (score !== undefined) part.scorePercent = score;
+			}
 			if (part && pendingInputs.has(part) && part.type === "tool-" + result.toolName && result.isError === false) {
 				part.input = pendingInputs.get(part);
 				pendingInputs.delete(part);

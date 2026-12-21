@@ -372,9 +372,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && !review && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
+	const gradedLesson = kind === "teacher" && !course && !!opts.recall?.answer;
 	const normalPrompt = (contributions?.instructions.length
 		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt) + (course || review ? "" : lessonSourcePrompt(opts.lessonSources)) + recallPrompt(opts.recall);
+		: builtinPrompt) + (course || review ? "" : lessonSourcePrompt(opts.lessonSources)) + recallPrompt(opts.recall, gradedLesson);
 	const systemPrompt = review ? normalPrompt + `
 
 Spaced reasoning takes precedence over the normal practice stream and plugin activities.
@@ -403,6 +404,7 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 	const providerEvents = opts.chatId && !course ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+	let followUpAfter: AssistantMessage | undefined;
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -431,7 +433,19 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: (turn, signal) => {
+			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn))
+				return { action: "end" };
+			// A successful grade is intermediate. Recover one premature prose stop
+			// in this run only, never a historical grade or a deliberate ending.
+			if (!gradedLesson || followUpAfter || signal?.aborted || turn.message.stopReason !== "stop" || turn.toolResults.length ||
+				!turn.message.content.some(b => b.type === "text" && b.text.trim())) return;
+			if (turn.newMessages.some(m => m.role === "toolResult" && m.toolName === "grade_recall" && !m.isError &&
+				!(m.details as { pause?: boolean } | undefined)?.pause)) {
+				followUpAfter = turn.message;
+				return { action: "continue" };
+			}
+		},
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -446,9 +460,17 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 		// UI-only markers (plan-block) drop, the app's id fields strip, and
 		// an abort's dangling question call gets its INTERRUPTED result. It
 		// must never throw (pi's convertToLlm contract).
-		convertToLlm: course ? messages => courseMessages(messages, course.reference) : (messages) => toLlmMessages(messages, opts.notebookImage
-			? { image: opts.notebookImage, vision: engine.model.input.includes("image") }
-			: undefined),
+		convertToLlm: course ? messages => courseMessages(messages, course.reference) : (messages) => {
+			const projected = toLlmMessages(messages, opts.notebookImage
+				? { image: opts.notebookImage, vision: engine.model.input.includes("image") }
+				: undefined);
+			// Model-only reminder. A queued steer takes precedence over recovery.
+			if (followUpAfter && messages.at(-1) === followUpAfter) projected.push({
+				role: "system", timestamp: followUpAfter.timestamp,
+				content: "Feedback was already delivered. Call the appropriate question tool now for the next exercise. Do not repeat feedback or grade again. Respect a requested pause or completed lesson.",
+			});
+			return projected;
+		},
 		...(opts.contextUpdates ? { prepareNextTurnWithContext: ({ context }: { context: { messages: AgentMessage[] } }) => {
 			const messages = opts.contextUpdates!(context.messages);
 			return messages.length ? { messages } : undefined;
