@@ -53,6 +53,8 @@ In **Research courses**, swipe left or press and hold the course, then tap **Del
 
 Tap the pencil in the toolbar or choose **Write in notebook** from the input menu. The notebook follows the lesson open in the app even if the desktop is showing a different one. Safari still follows the desktop. Both use the same saved pages. Finish saving before switching devices.
 
+From **Contents**, name a chapter and choose a color, or tap a page number to return to your work. **+** adds a fixed page to that chapter. Use the page or book icon to switch between a single page and facing pages. **Earlier notes** keeps your existing endless sheets. See [notebook controls](ipad-companion.md#using-it).
+
 On iPad, write with Apple Pencil and move the sheet with your fingers. Enable **Finger drawing** in the **…** menu to draw by touch. This is on by default on iPhone. The speech bubble shows or hides the current question or practice problem.
 
 - **Transcribe** saves your work and uses the desktop vision model to read changed pages, or the open page if nothing changed. This can incur model usage costs. The text is added to your draft. Correct it and tap the send arrow when ready.

@@ -3,7 +3,7 @@
  * The iPad companion notebook (/companion). Always-on scratch pages for the
  * session the desktop shows: Apple Pencil ink (fingers move the sheet, so a
  * resting palm never draws), camera photos of paper notes, autosave to the
- * desktop. Every ink page is an endless sheet: its strokes are saved in a
+ * desktop. Chapter pages and legacy endless sheets store strokes in a
  * grid of page-sized parts, and it is sent as pictures that follow the ink
  * (see ink.ts). What changed since the last answer rides along with
  * the next answer sent from either device; free-form questions and
@@ -15,7 +15,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Layers, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
+import { BookOpen, BookOpenText, File, Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Layers, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
 import {
 	diffStrokes,
 	exportPicturePng,
@@ -35,6 +35,8 @@ import {
 	type Rect,
 	type Stroke,
 } from "./ink.ts";
+import { Book, Contents } from "./book.tsx";
+import type { ChapterTarget, NotebookPage } from "@/src/core";
 import { Sheet, type SheetView } from "./sheet.ts";
 import { nativeBridge, nativeRequest } from "./native-notebook.ts";
 
@@ -48,13 +50,14 @@ type Prompt =
 	| { type: "problem"; problemCallId: string; statement: string };
 
 interface ServerPage {
+	chapter?: NotebookPage["chapter"];
 	id: string;
 	kind: "ink" | "photo";
 	version: number;
 	sentVersion: number;
 	hasContent: boolean;
 	ext: "png" | "jpg";
-	/** Stored as an endless sheet, part by part (false: not saved that way yet). */
+	/** Stored part by part (false: not saved that way yet). */
 	sheet?: boolean;
 }
 
@@ -104,12 +107,23 @@ export function NotebookApp() {
 	const [connection, setConnection] = useState<Connection>("connecting");
 	const [state, setState] = useState<CompanionState | null>(null);
 	const [pages, setPages] = useState<Page[]>([]);
-	const [current, setCurrent] = useState(0);
+	const [selected, setSelected] = useState<string | null>(null);
+	const [single, setSingle] = useState<boolean | null>(null);
+	const [wide, setWide] = useState(false);
+	useEffect(() => {
+		const query = window.matchMedia("(min-width: 740px)");
+		const resize = () => setWide(query.matches);
+		resize();
+		query.addEventListener("change", resize);
+		return () => query.removeEventListener("change", resize);
+	}, []);
+	const [adding, setAdding] = useState(false);
+	const addingRef = useRef(false);
 	const [tool, setTool] = useState<InkTool | "eraser">("pen");
 	const [color, setColor] = useState(COLORS[0]!.value);
 	const [width, setWidth] = useState(WIDTHS[1]!);
 	const [fingerDraws, setFingerDraws] = useState(false);
-	const [open, setOpen] = useState<"pages" | "width" | "more" | null>(null);
+	const [open, setOpen] = useState<"width" | "more" | null>(null);
 	/** A stroke is running close to the tool pill: the pill steps aside. */
 	const [crowded, setCrowded] = useState(false);
 	/** Undo/redo depth per page, mirrored from the stacks so the buttons can grey out. */
@@ -183,7 +197,7 @@ export function NotebookApp() {
 			const res = await api(`/api/companion/file?chatId=${encodeURIComponent(s.chatId!)}&file=${p.id}-v${p.version}.${p.ext}`);
 			return { ...p, strokes: [], dirty: false, ...(res.ok ? { photoUrl: URL.createObjectURL(await res.blob()) } : {}) };
 		}));
-		if (loadedChat.current === s.chatId && (before !== pagesRef.current || saving.current.size || saveTimers.current.size)) {
+		if (loadedChat.current === s.chatId && (before !== pagesRef.current || addingRef.current || photoPending.current || saving.current.size || saveTimers.current.size)) {
 			for (const p of loaded) if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
 			return;
 		}
@@ -196,11 +210,11 @@ export function NotebookApp() {
 		failedSaves.current.clear();
 		views.current.clear();
 		setHistory({});
-		if (loaded.length === 0) loaded.push(blankPage());
+		if (loadedChat.current !== s.chatId) { setSelected(null); setSingle(null); setOpen(null); setNotice(null); }
 		pagesRef.current = loaded;
 		loadedChat.current = s.chatId;
 		setPages(loaded);
-		setCurrent(index => Math.max(0, loaded.findIndex(p => p.id === before[index]?.id)));
+		setSelected(id => loaded.some(p => p.id === id) ? id : null);
 	}, [api]);
 
 	// ─── polling the desktop ───────────────────────────────────────────────
@@ -230,7 +244,7 @@ export function NotebookApp() {
 				if (next.chatId !== loadedChat.current) {
 					if (next.chatId) await loadNotebook(next);
 					else { loadedChat.current = null; setPages([]); }
-				} else if (next.chatId && before === pagesRef.current && !saving.current.size && !saveTimers.current.size && !pagesRef.current.some(p => p.dirty) &&
+				} else if (next.chatId && before === pagesRef.current && !addingRef.current && !photoPending.current && !saving.current.size && !saveTimers.current.size && !pagesRef.current.some(p => p.dirty) &&
 					(next.pages.some(sp => !pagesRef.current.some(p => p.id === sp.id && p.version === sp.version)) ||
 					pagesRef.current.some(p => p.version && !next.pages.some(sp => sp.id === p.id)))) {
 					// An edit on the other device changed ink, not just its sent flag.
@@ -344,13 +358,19 @@ export function NotebookApp() {
 	}, [savePage]);
 
 	// ─── editing ───────────────────────────────────────────────────────────
-	const page = pages[current];
+	const page = pages.find(p => p.id === selected);
+	const group = pages.filter(p => p.chapter?.id === page?.chapter?.id);
+	const current = group.findIndex(p => p.id === selected);
+	const number = page?.chapter?.number ?? current + 1;
+	const spread = !!page?.chapter && !(single ?? !wide);
+	const choose = (p: Page) => { setOpen(null); setSelected(p.id); };
 
 	// Done and Transcribe must await the last stroke, even inside the debounce
 	// interval. Never dismiss the sheet or read stale pictures after a failure.
 	useEffect(() => {
 		if (!embedded) return;
 		window.prepareNotebook = async () => {
+			if (addingRef.current) throw new Error("Please wait for the page to finish saving.");
 			if (photoPending.current) throw new Error("Please wait for the photo to finish saving.");
 			for (const id of failedSaves.current) {
 				if (!saveTimers.current.has(id) && !saving.current.has(id)) void savePage(id);
@@ -401,29 +421,58 @@ export function NotebookApp() {
 		setStrokes(page.id, prev, false);
 	};
 
-	const addPage = () => {
-		setPages((prev) => [...prev, blankPage()]);
-		setCurrent(pages.length);
+	// Save the blank page before opening it. Its position then survives a reload
+	// even if the learner writes on the facing page first.
+	const addPage = async (chapter: ChapterTarget) => {
+		const chatId = loadedChat.current;
+		if (!chatId || addingRef.current) return;
+		addingRef.current = true;
+		setAdding(true);
+		setNotice(null);
+		try {
+			const res = await api("/api/companion/page", {
+				method: "PUT",
+				body: JSON.stringify({ chatId, pageId: newPageId(), chapter, baseVersion: 0, kind: "ink",
+					hasContent: false, full: true, parts: [], pictures: [] }),
+			});
+			const result = await res.json() as { page?: ServerPage; error?: string };
+			if (chatId !== loadedChat.current) return;
+			if (!res.ok || !result.page?.chapter) {
+				setNotice(result.error ?? "Could not create the page. Reopen the notebook and try again.");
+				return;
+			}
+			const fresh: Page = { ...result.page, sheet: true, dirty: false, strokes: [] };
+			setPages(prev => [...prev, fresh]);
+			choose(fresh);
+		} catch {
+			if (chatId === loadedChat.current) setNotice("Could not save the new page. Check your connection.");
+		} finally {
+			addingRef.current = false;
+			setAdding(false);
+		}
 	};
 
 	const deletePage = async () => {
 		if (!page || !loadedChat.current) return;
-		if (!confirm(`Delete page ${current + 1}? Pages already sent with an answer stay in that answer.`)) return;
-		clearTimeout(saveTimers.current.get(page.id));
-		saveTimers.current.delete(page.id);
-		await saving.current.get(page.id);
+		const chatId = loadedChat.current;
+		if (!confirm(`Delete page ${number} from ${page.chapter?.title ?? "Earlier notes"}?${page.chapter && group.length === 1 ? " This removes the empty chapter too." : ""} Pages already sent with an answer stay in that answer.`)) return;
+		await flushSaves();
+		if (chatId !== loadedChat.current) return;
+		try {
+			const res = await api(`/api/companion/page?chatId=${encodeURIComponent(chatId)}&pageId=${page.id}`, { method: "DELETE" });
+			if (chatId !== loadedChat.current) return;
+			if (!res.ok) { setNotice("Could not delete the page."); return; }
+		} catch { setNotice("Could not delete the page."); return; }
 		failedSaves.current.delete(page.id);
 		dirtyParts.current.delete(page.id);
 		dirtyInk.current.delete(page.id);
 		savedPictures.current.delete(page.id);
 		views.current.delete(page.id);
-		if (page.version > 0) await api(`/api/companion/page?chatId=${encodeURIComponent(loadedChat.current)}&pageId=${page.id}`, { method: "DELETE" });
+		undo.current.delete(page.id);
+		redo.current.delete(page.id);
 		if (page.photoUrl) URL.revokeObjectURL(page.photoUrl);
-		setPages((prev) => {
-			const next = prev.filter((p) => p.id !== page.id);
-			return next.length > 0 ? next : [blankPage()];
-		});
-		setCurrent((c) => Math.max(0, Math.min(c, pages.length - 2)));
+		setPages(prev => prev.filter(p => p.id !== page.id));
+		setSelected(group[current + 1]?.id ?? group[current - 1]?.id ?? null);
 	};
 
 	/** "Keep only last page": every page but the last goes, in one server call. */
@@ -456,7 +505,7 @@ export function NotebookApp() {
 			if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
 		}
 		setPages((prev) => prev.filter((p) => p.id === last.id));
-		setCurrent(0);
+		setSelected(last.id);
 	};
 
 	const onPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -469,15 +518,17 @@ export function NotebookApp() {
 		try {
 			const image = await photoToJpeg(file);
 			const pageId = newPageId();
-			const res = await api("/api/companion/page", { method: "PUT", body: JSON.stringify({ chatId, pageId, kind: "photo", hasContent: true, image }) });
+			const res = await api("/api/companion/page", { method: "PUT", body: JSON.stringify({ chatId, pageId, chapter: page?.chapter?.id, baseVersion: 0, kind: "photo", hasContent: true, image }) });
 			if (!res.ok) {
 				const detail = await res.json().catch(() => null) as { error?: string } | null;
 				setNotice(detail?.error ?? "The photo could not be added.");
 				return;
 			}
 			const { page: saved } = await res.json() as { page: ServerPage };
-			setPages((prev) => [...prev, { ...saved, strokes: [], dirty: false, photoUrl: URL.createObjectURL(file) }]);
-			setCurrent(pagesRef.current.length);
+			if (chatId !== loadedChat.current) return;
+			const photo = { ...saved, strokes: [], dirty: false, photoUrl: URL.createObjectURL(file) };
+			setPages(prev => [...prev, photo]);
+			choose(photo);
 			setNotice(null);
 		} catch {
 			setNotice("The photo could not be read.");
@@ -535,10 +586,10 @@ export function NotebookApp() {
 	}
 
 	const changed = (p: Page) => p.hasContent && (p.dirty || p.version > p.sentVersion);
-	const anyChanged = pages.some(changed);
-	const hasSession = loadedChat.current !== null;
+
+	const hasSession = loadedChat.current !== null && loadedChat.current === state?.chatId;
 	const close = () => setOpen(null);
-	const toggle = (which: "pages" | "width" | "more") => setOpen((o) => o === which ? null : which);
+	const toggle = (which: "width" | "more") => setOpen((o) => o === which ? null : which);
 	const stacks = page ? history[page.id] : undefined;
 	// The last known state says nothing once the computer is unreachable.
 	const busy = connection === "ok" && state?.busy === true;
@@ -549,12 +600,33 @@ export function NotebookApp() {
 	const glyphColor = color === COLORS[0]!.value ? "var(--foreground)" : color;
 
 	const sheetOpen = hasSession && page?.kind === "ink";
+	const addToChapter = () => { if (page?.chapter) void addPage(page.chapter.id); };
+	const renderPage = (leaf: Page) => leaf.kind === "photo" ? (
+		// eslint-disable-next-line @next/next/no-img-element -- blob URL
+		<img src={leaf.photoUrl} alt={`Photo page ${leaf.chapter?.number ?? number}`} className={leaf.chapter ? "absolute inset-0 size-full object-contain" : "mx-auto w-full max-w-[1400px] rounded-sm bg-white"} />
+	) : (
+		<InkSurface
+			key={leaf.id}
+			fixed={!!leaf.chapter}
+			pageId={leaf.id}
+			views={views}
+			fitRequest={fitRequest}
+			strokes={leaf.strokes}
+			tool={tool}
+			color={inkColor}
+			width={tool === "highlighter" ? 26 : width}
+			fingerDraws={fingerDraws}
+			onChange={(strokes, recordUndo) => { setSelected(leaf.id); setStrokes(leaf.id, strokes, recordUndo); }}
+			avoid={pill}
+			onCrowded={setCrowded}
+		/>
+	);
 
 	return (
 		<div className="flex h-dvh flex-col select-none [-webkit-touch-callout:none]" style={{ paddingTop: "env(safe-area-inset-top)" }}>
 			{/* The one bar: session status · pager · Answer and menu. The paper gets everything else. */}
-			<header className="relative z-30 grid h-11 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-border bg-background px-3 font-ui">
-				<div className="flex min-w-0 items-center gap-2">
+			<header className="relative z-30 flex h-11 shrink-0 items-center justify-between border-b border-border bg-background px-1 font-ui sm:px-3">
+				<div className={`min-w-0 flex-1 items-center gap-2 ${page ? "hidden sm:flex" : "flex"}`}>
 					<span className={`size-2 shrink-0 rounded-full ${connection === "ok" ? "bg-success" : connection === "offline" ? "bg-error" : "bg-warning"}`} />
 					<span className="min-w-0 truncate text-sm text-muted-foreground">
 						{connection === "offline" ? "Can't reach your computer" : state?.title ?? (embedded ? "Opening notebook…" : "No session open on the desktop")}
@@ -571,73 +643,46 @@ export function NotebookApp() {
 				</div>
 
 				<div className="flex items-center">
-					{hasSession && pages.length > 0 && (
+					{hasSession && page && (
 						<>
-							<BarButton label="Previous page" disabled={current === 0} onClick={() => { close(); setCurrent(current - 1); }}>
+							<BarButton label="Contents" onClick={() => { close(); setSelected(null); }}>
+								<BookOpenText className="size-5" />
+							</BarButton>
+							<BarButton label="Previous page" disabled={current <= 0} onClick={() => choose(group[current - 1]!)}>
 								<ChevronLeft className="size-5" />
 							</BarButton>
-							<div className="relative" data-pop>
-								<button
-									type="button"
-									aria-label={`Page ${current + 1} of ${pages.length}. Show all pages`}
-									aria-expanded={open === "pages"}
-									onClick={() => toggle("pages")}
-									className="group flex h-11 items-center"
-								>
-									<span className={`flex h-9 min-w-20 items-center justify-center gap-2 rounded-lg px-2 text-sm tabular-nums ${open === "pages" ? "bg-accent" : "group-active:bg-accent"}`}>
-										{current + 1} / {pages.length}
-										{page && changed(page) && <span className="size-2 rounded-full bg-blue-400" />}
-									</span>
-								</button>
-								{open === "pages" && (
-									<div className="absolute top-full left-1/2 mt-1 w-64 -translate-x-1/2 rounded-2xl border border-border bg-popover p-1 shadow-xl">
-										<div className="max-h-[55dvh] overflow-y-auto">
-											{pages.map((p, i) => (
-												<button
-													key={p.id}
-													type="button"
-													aria-current={i === current ? "page" : undefined}
-													onClick={() => { setCurrent(i); close(); }}
-													className={`flex h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-[15px] ${i === current ? "bg-accent text-foreground" : "text-muted-foreground active:bg-accent"}`}
-												>
-													<span className="flex-1">{p.kind === "photo" ? `Photo ${i + 1}` : `Page ${i + 1}`}</span>
-													{changed(p) && <span aria-label="Changed since your last answer" className="size-2 rounded-full bg-blue-400" />}
-												</button>
-											))}
-										</div>
-										{anyChanged && (
-											<p className="mt-1 flex items-center gap-2 border-t border-border px-3 pt-2 pb-1.5 text-xs text-muted-foreground">
-												<span className="size-2 shrink-0 rounded-full bg-blue-400" />
-												Sent with your next answer
-											</p>
-										)}
-									</div>
-								)}
-							</div>
-							<BarButton label="Next page" disabled={current >= pages.length - 1} onClick={() => { close(); setCurrent(current + 1); }}>
+							<span className="flex items-center justify-center gap-1 text-sm tabular-nums">
+								{number}/{group.at(-1)?.chapter?.number ?? group.length}
+								{changed(page) && <span className="size-2 rounded-full bg-blue-400" />}
+							</span>
+							<BarButton label="Next page" disabled={current >= group.length - 1} onClick={() => choose(group[current + 1]!)}>
 								<ChevronRight className="size-5" />
 							</BarButton>
-							<span className="mx-1.5 h-5 w-px bg-border" />
-							<BarButton label="New page" onClick={() => { close(); addPage(); }}>
-								<Plus className="size-5" />
-							</BarButton>
+							{page.chapter && <>
+								<BarButton label={spread ? "Single page" : "Facing pages"} onClick={() => { close(); setSingle(spread); }}>
+									{spread ? <File className="size-5" /> : <BookOpen className="size-5" />}
+								</BarButton>
+								<BarButton label="New page" disabled={adding} onClick={() => { close(); addToChapter(); }}>
+									<Plus className="size-5" />
+								</BarButton>
+							</>}
 						</>
 					)}
 				</div>
 
 				{/* The menu button is outermost so it never moves when Answer comes and goes. */}
-				<div className="flex items-center justify-end gap-1">
+				<div className="flex items-center justify-end gap-1 sm:flex-1">
 					{canAnswer && (
 						<button
 							type="button"
 							onClick={() => { close(); setAnswer({ text: "", busy: null, error: null }); void transcribe(); }}
 							className="flex h-11 items-center"
 						>
-							<span className="flex h-9 items-center rounded-full bg-foreground px-4 text-sm font-medium text-background">Answer</span>
+							<span className="flex h-9 items-center rounded-full bg-foreground px-2 text-sm font-medium text-background sm:px-4">Answer</span>
 						</button>
 					)}
 					<div className="relative" data-pop>
-						<BarButton label="More" active={open === "more"} expanded={open === "more"} disabled={!hasSession} onClick={() => toggle("more")}>
+						<BarButton label="More" active={open === "more"} expanded={open === "more"} disabled={!hasSession || !page} onClick={() => toggle("more")}>
 							<Ellipsis className="size-5" />
 						</BarButton>
 						{open === "more" && (
@@ -646,9 +691,9 @@ export function NotebookApp() {
 									<span className="flex-1">Finger drawing</span>
 									{fingerDraws && <Check className="size-[18px]" />}
 								</MenuItem>
-								<MenuItem icon={<Maximize className="size-[18px]" />} disabled={!sheetOpen || page.strokes.length === 0} onClick={() => { close(); setFitRequest((n) => n + 1); }}>Show everything</MenuItem>
+								<MenuItem icon={<Maximize className="size-[18px]" />} disabled={!sheetOpen || (!page.chapter && page.strokes.length === 0)} onClick={() => { close(); setFitRequest((n) => n + 1); }}>Show everything</MenuItem>
 								<MenuItem icon={<Camera className="size-[18px]" />} onClick={() => { close(); photoInput.current?.click(); }}>Add photo</MenuItem>
-								<MenuItem icon={<Layers className="size-[18px]" />} destructive disabled={pages.length < 2} onClick={() => { close(); void keepLastPage(); }}>Keep only last page</MenuItem>
+								{!pages.some(p => p.chapter) && <MenuItem icon={<Layers className="size-[18px]" />} destructive disabled={pages.length < 2} onClick={() => { close(); void keepLastPage(); }}>Keep only last page</MenuItem>}
 								<MenuItem icon={<Trash2 className="size-[18px]" />} destructive disabled={!page} onClick={() => { close(); void deletePage(); }}>Delete page</MenuItem>
 							</div>
 						)}
@@ -664,25 +709,12 @@ export function NotebookApp() {
 						<Centered>
 							<p className="text-sm text-muted-foreground">{embedded ? (connection === "offline" ? "Check Tailscale and keep Learning Harness open on Windows." : "Opening notebook…") : "Open a session on the desktop. Its notebook will appear here."}</p>
 						</Centered>
-					) : page?.kind === "photo" ? (
-						// eslint-disable-next-line @next/next/no-img-element -- blob URL
-						<img src={page.photoUrl} alt={`Photo page ${current + 1}`} className="mx-auto w-full max-w-[1400px] rounded-sm bg-white" />
-					) : page ? (
-						<InkSurface
-							key={page.id}
-							pageId={page.id}
-							views={views}
-							fitRequest={fitRequest}
-							strokes={page.strokes}
-							tool={tool}
-							color={inkColor}
-							width={tool === "highlighter" ? 26 : width}
-							fingerDraws={fingerDraws}
-							onChange={(strokes, recordUndo) => setStrokes(page.id, strokes, recordUndo)}
-							avoid={pill}
-							onCrowded={setCrowded}
-						/>
-					) : null}
+					) : !page ? (
+						<Contents key={state?.chatId} pages={pages} title={state?.title ?? "Notebook"} busy={adding}
+							onCreate={chapter => void addPage(chapter)} onOpen={choose} changed={changed} />
+					) : page.chapter ? (
+						<Book group={group} active={page} spread={spread} choose={choose} render={renderPage} add={addToChapter} changed={changed} />
+					) : renderPage(page)}
 				</main>
 
 				{notice && (
@@ -798,10 +830,6 @@ export function NotebookApp() {
 	);
 }
 
-function blankPage(): Page {
-	return { id: newPageId(), kind: "ink", version: 0, sentVersion: 0, hasContent: false, ext: "png", strokes: [], dirty: false };
-}
-
 function Centered({ children }: { children: React.ReactNode }) {
 	return <div className="flex h-full min-h-60 flex-col items-center justify-center p-6 text-center">{children}</div>;
 }
@@ -847,7 +875,7 @@ function BarButton({
 			disabled={disabled}
 			onClick={onClick}
 			{...(expanded === undefined ? {} : { "aria-expanded": expanded })}
-			className="group flex size-11 items-center justify-center text-foreground disabled:opacity-30"
+			className="group flex size-11 items-center justify-center text-foreground disabled:opacity-30 max-[370px]:w-9"
 		>
 			<span className={`flex size-9 items-center justify-center rounded-lg ${active ? "bg-accent" : "group-active:bg-accent"}`}>{children}</span>
 		</button>
@@ -871,11 +899,12 @@ function MenuItem({
 	);
 }
 
-/** The writing surface: an endless sheet (see sheet.ts for how it draws and
+/** The writing surface (see sheet.ts for how it draws and
  *  what each pointer does). This component only carries props to the engine. */
 function InkSurface({
-	pageId, views, fitRequest, strokes, tool, color, width, fingerDraws, onChange, avoid, onCrowded,
+	fixed, pageId, views, fitRequest, strokes, tool, color, width, fingerDraws, onChange, avoid, onCrowded,
 }: {
+	fixed: boolean;
 	pageId: string;
 	/** Where each sheet was last looked at; kept by the caller across page switches. */
 	views: React.RefObject<Map<string, SheetView>>;
@@ -911,6 +940,7 @@ function InkSurface({
 		};
 		const remembered = views.current;
 		const engine = new Sheet({
+			fixed,
 			wrap: wrap.current!,
 			tiles: tiles.current!,
 			live: live.current!,
@@ -926,7 +956,7 @@ function InkSurface({
 			// A page switched away mid-stroke must not leave the tool pill faded.
 			crowd(null);
 		};
-	}, [pageId, views, avoid]);
+	}, [fixed, pageId, views, avoid]);
 
 	useEffect(() => { sheet.current?.setStrokes(strokes); }, [strokes]);
 	useEffect(() => { sheet.current?.setBrush({ tool, color, width, fingerDraws }); }, [tool, color, width, fingerDraws]);

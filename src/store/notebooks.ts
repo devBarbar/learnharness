@@ -36,6 +36,7 @@ import {
 	notebookFileName,
 	notebookPartFileName,
 	notebookPictureFileName,
+	type ChapterTarget,
 	type NotebookAttachment,
 	type NotebookPage,
 	type NotebookPageKind,
@@ -125,7 +126,21 @@ function write(record: NotebookRecord): void {
 	writeAtomic(recordFile(record.chatId), JSON.stringify(record, null, "\t"));
 }
 
+/** Append in the same synchronous transaction that allocates the page.
+ * Keep global attachment order independent of the book's facing pages. */
+function appendPage(record: NotebookRecord, page: NotebookPage, target?: ChapterTarget) {
+	if (typeof target === "string") {
+		const last = record.pages.findLast(p => p.chapter?.id === target)?.chapter;
+		if (!last) throw new NotebookStoreError("This chapter no longer exists. Reopen Contents.");
+		page.chapter = { ...last, number: last.number + 1 };
+	} else if (target) {
+		page.chapter = { id: page.id, title: target.title.trim(), color: target.color, number: 1 };
+	}
+	record.pages.push(page);
+}
+
 export interface SavePageInput {
+	chapter?: ChapterTarget;
 	pageId: string;
 	kind: NotebookPageKind;
 	hasContent: boolean;
@@ -153,7 +168,7 @@ function savePage(chatId: string, input: SavePageInput): NotebookPage {
 	if (!page) {
 		if (record.pages.length >= MAX_NOTEBOOK_PAGES) throw new NotebookStoreError("This notebook has too many pages.");
 		page = { id: input.pageId, kind: input.kind, version: 0, sentVersion: 0, hasContent: false, ext: input.ext, updatedAt: "" };
-		record.pages.push(page);
+		appendPage(record, page, input.chapter);
 	} else if (page.kind !== input.kind) {
 		throw new NotebookStoreError("A page cannot change kind.");
 	} else if (page.parts) {
@@ -194,6 +209,7 @@ export interface SaveSheetPicture {
 }
 
 export interface SaveSheetInput {
+	chapter?: ChapterTarget;
 	pageId: string;
 	hasContent: boolean;
 	/** The parts of the storage grid this save touched. */
@@ -236,7 +252,7 @@ function saveSheet(chatId: string, input: SaveSheetInput): NotebookPage {
 	if (!page) {
 		if (record.pages.length >= MAX_NOTEBOOK_PAGES) throw new NotebookStoreError("This notebook has too many pages.");
 		page = { id: input.pageId, kind: "ink", version: 0, sentVersion: 0, hasContent: false, ext: "png", updatedAt: "", parts: [], pictures: [] };
-		record.pages.push(page);
+		appendPage(record, page, input.chapter);
 	} else if (page.kind !== "ink") {
 		throw new NotebookStoreError("A page cannot change kind.");
 	}

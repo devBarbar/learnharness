@@ -5,7 +5,7 @@
  * thinking — never plain composer text) carries what CHANGED since the
  * previous answer, as images the model reads directly.
  *
- * An ink page is an endless SHEET. It reaches the model as PICTURES that
+ * Ink pages use sheet storage, including fixed chapter pages. It reaches the model as PICTURES that
  * follow the ink: one of the whole sheet, or several (cut through blank
  * paper) once the sheet is very large, of which only the changed ones are
  * sent. Its strokes are stored in a grid of page-sized PARTS, which the
@@ -52,8 +52,29 @@ export interface NotebookPicture {
 	sentVersion: number;
 }
 
+const CHAPTER_COLORS = ["Blue", "Green", "Amber", "Rose", "Violet", "Teal"] as const;
+
+export interface Chapter {
+	id: string;
+	title: string;
+	color: typeof CHAPTER_COLORS[number];
+}
+
+/** The first page gives a chapter its ID. Later pages name just that ID. */
+export type ChapterTarget = Omit<Chapter, "id"> | string;
+
+export function isChapterTarget(value: unknown): value is ChapterTarget {
+	if (typeof value === "string") return isNotebookPageId(value);
+	if (!value || typeof value !== "object") return false;
+	const { title, color } = value as Partial<Chapter>;
+	return typeof title === "string" && title.trim().length > 0 && title.length <= 80 &&
+		color !== undefined && CHAPTER_COLORS.includes(color);
+}
+
 /** One stored page (the notebook.json entry). */
 export interface NotebookPage {
+	/** Stable chapter-local page number. Deleting a page never shifts its neighbors. */
+	chapter?: Chapter & { number: number };
 	id: string;
 	kind: NotebookPageKind;
 	/** Bumped on every saved change; 0 = never saved (an empty new page). */

@@ -59,7 +59,7 @@ import {
 	PICTURE_OVERLAP,
 	type Stroke,
 } from "../components/companion/ink.ts";
-import { fitView, homeView, panBy, tileRange, zoomAt, MIN_ZOOM, TILE } from "../components/companion/sheet.ts";
+import { fitView, homeView, paperView, panBy, tileRange, zoomAt, MIN_ZOOM, TILE } from "../components/companion/sheet.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 
 process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
@@ -823,5 +823,43 @@ describe("companion Tailscale serve sync", () => {
 		} finally {
 			off();
 		}
+	});
+});
+
+describe("notebook chapters", () => {
+	it("bounds a book page at full size and after zooming", () => {
+		assert.deepEqual(paperView({ x: -50, y: 170, k: 0.1 }, 800, 1100), { x: 0, y: 0, k: 0.5 });
+		assert.deepEqual(paperView({ x: 2000, y: 2000, k: 1 }, 800, 1100), { x: 800, y: 1100, k: 1 });
+	});
+
+	it("keeps facing pages in place across chapters, reloads, edits and deletion", async () => {
+		const chat = chatStore.createChat("Test: book");
+		createdChats.push(chat.id);
+		const put = (pageId: string, chapter: unknown, extra: object = {}) => companionSavePage(new Request("http://localhost:3000/api/companion/page", {
+			method: "PUT", body: JSON.stringify({ chatId: chat.id, pageId, baseVersion: 0, chapter, kind: "ink",
+				hasContent: false, parts: [], pictures: [], full: true, ...extra }),
+		}));
+		const first = "pg_first001";
+		const chapter = { title: "Equations", color: "Blue" };
+		for (const bad of [{ ...chapter, title: " " }, { ...chapter, color: "constructor" }, "pg_unknown1"]) {
+			assert.equal((await put(first, bad)).status, 400);
+		}
+		assert.equal((await put("pg_legacy01", undefined)).status, 200);
+		assert.equal((await put(first, chapter)).status, 200);
+		assert.equal((await put("pg_second02", { title: "Functions", color: "Green" })).status, 200);
+		assert.equal((await put("pg_third003", first)).status, 200);
+		assert.deepEqual(changedPageAttachments(notebookStore.read(chat.id)), []);
+		assert.equal((await put("pg_third003", undefined, { baseVersion: 1, hasContent: true,
+			parts: [{ col: 0, row: 0, strokes: "x" }],
+			pictures: [{ x: 0, y: 0, width: 100, height: 100, image: PNG.toString("base64") }],
+		})).status, 200);
+		assert.equal((await put("pg_third003", chapter)).status, 409);
+		assert.deepEqual(companionStateFor(chat.id).pages.map(p => p.chapter?.number), [undefined, 1, 1, 2]);
+		notebookStore.deletePage(chat.id, first);
+		assert.equal((await put("pg_fourth04", first, { kind: "photo", parts: undefined, hasContent: true, image: PNG.toString("base64") })).status, 200);
+		const pages = companionStateFor(chat.id).pages;
+		assert.deepEqual(pages[2]?.chapter, { ...chapter, id: first, number: 2 });
+		assert.equal(pages[3]?.chapter?.number, 3);
+		assert.deepEqual(changedPageAttachments(notebookStore.read(chat.id)).map(a => a.pageId), ["pg_third003", "pg_fourth04"]);
 	});
 });

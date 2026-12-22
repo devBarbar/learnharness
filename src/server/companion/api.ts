@@ -7,6 +7,7 @@
 
 import {
 	changedPageAttachments,
+	isChapterTarget,
 	isGridPicture,
 	isNotebookFileName,
 	isNotebookPageId,
@@ -127,8 +128,8 @@ export interface CompanionState {
 	kind: "teach" | "practice" | null;
 	busy: boolean;
 	prompt: CompanionPrompt | null;
-	/** `sheet`: the page is stored as an endless sheet (part by part). */
-	pages: Array<Pick<NotebookPage, "id" | "kind" | "version" | "sentVersion" | "hasContent" | "ext"> & { sheet: boolean }>;
+	/** `sheet`: the page stores strokes part by part. */
+	pages: Array<Pick<NotebookPage, "id" | "kind" | "version" | "sentVersion" | "hasContent" | "ext" | "chapter"> & { sheet: boolean }>;
 }
 
 function promptOf(messages: Parameters<typeof danglingQuestionOf>[0]): CompanionPrompt | null {
@@ -165,7 +166,7 @@ export function companionStateFor(chatId: string | null): CompanionState {
 		kind: record.kind === "practice" ? "practice" : "teach",
 		busy: isTurnRunning(chatId),
 		prompt: promptOf(record.messages),
-		pages: (notebook?.pages ?? []).map(({ id, kind, version, sentVersion, hasContent, ext, parts }) => ({ id, kind, version, sentVersion, hasContent, ext, sheet: parts !== undefined })),
+		pages: (notebook?.pages ?? []).map(({ id, kind, version, sentVersion, hasContent, ext, parts, chapter }) => ({ id, kind, version, sentVersion, hasContent, ext, ...(chapter && { chapter }), sheet: parts !== undefined })),
 	};
 }
 
@@ -224,13 +225,17 @@ function sheetPictures(value: unknown[]): SaveSheetPicture[] | string {
 export async function companionSavePage(req: Request): Promise<Response> {
 	const body = (await req.json().catch(() => null)) as {
 		chatId?: unknown; pageId?: unknown; kind?: unknown; hasContent?: unknown; image?: unknown; strokes?: unknown;
-		parts?: unknown; pictures?: unknown; full?: unknown; baseVersion?: unknown;
+		parts?: unknown; pictures?: unknown; full?: unknown; baseVersion?: unknown; chapter?: unknown;
 	} | null;
 	if (!body) return error("Invalid JSON body.", 400);
 	const target = targetChat(req, body.chatId);
 	if (target instanceof Response) return target;
 	if (!stores.chatStore.getChat(target.chatId)) return error("Unknown chat", 404);
 	if (!isNotebookPageId(body.pageId)) return error("Invalid page id.", 400);
+	const chapter = body.chapter;
+	if (chapter !== undefined && (!isChapterTarget(chapter) || body.baseVersion !== 0)) {
+		return error("Choose a chapter or enter a chapter name and color for a new page.", 400);
+	}
 	if (body.baseVersion !== undefined) {
 		const saved = stores.notebookStore.read(target.chatId)?.pages.find(p => p.id === body.pageId);
 		if ((saved?.version ?? 0) !== body.baseVersion) return error("This page changed on another device. Save your writing on a new page.", 409);
@@ -246,7 +251,7 @@ export async function companionSavePage(req: Request): Promise<Response> {
 		if (typeof pictures === "string") return error(pictures, 400);
 		try {
 			const page = stores.notebookStore.saveSheet(target.chatId, {
-				pageId: body.pageId,
+				pageId: body.pageId, chapter,
 				hasContent: body.hasContent !== false,
 				parts,
 				pictures,
@@ -266,7 +271,7 @@ export async function companionSavePage(req: Request): Promise<Response> {
 	if (body.strokes !== undefined && typeof body.strokes !== "string") return error("Invalid strokes.", 400);
 	try {
 		const page = stores.notebookStore.savePage(target.chatId, {
-			pageId: body.pageId,
+			pageId: body.pageId, chapter,
 			kind: body.kind,
 			hasContent: body.hasContent !== false,
 			image,

@@ -2,7 +2,7 @@
 
 This page covers the Safari notebook. For the native iPhone and iPad app, see [Mobile lessons and practice](ios.md).
 
-The iPad companion is a notebook on your iPad for the session open on the desktop. You write and sketch with the Apple Pencil (notes, mind maps, diagrams) or photograph paper notes. Every ink page is an endless sheet: it has no edges. **Every answer you send — multiple choice, free-form, dictated, or practice thinking — carries what changed in the notebook since your previous answer.** The teacher reads it as images. Plain chat messages never carry pages.
+The iPad companion is a notebook on your iPad for the session open on the desktop. You write and sketch with the Apple Pencil (notes, mind maps, diagrams) or photograph paper notes. New pages have fixed edges and a permanent place in a chapter. **Every answer you send — multiple choice, free-form, dictated, or practice thinking — carries what changed in the notebook since your previous answer.** The teacher reads it as images. Plain chat messages never carry pages.
 
 Free-form questions and practice problems can also be answered on the iPad: **Answer** transcribes your pages with the vision model, you correct the text, and **Send answer** submits it with the changed pages attached. Multiple-choice questions stay on the desktop.
 
@@ -20,11 +20,13 @@ While switched on, the app re-points the serve entry at its current port on ever
 
 ## Using it
 
-- **The paper owns the screen.** One slim bar on top holds the session title, the pager and **Answer**. The drawing tools float in a pill at the bottom and step aside when a stroke comes close. The question itself is read on the desktop.
-- **Pencil draws, fingers move the sheet.** One finger drags it in any direction. Two fingers zoom, from 25% to 300%. A hand resting on the glass while the Pencil writes never leaves marks and never moves the sheet. A mouse wheel or trackpad moves it too (Ctrl + wheel zooms).
+- Start in **Contents**. Name a chapter, choose a color and select **Create chapter**. Tap a chapter name to open its first page, or a number to go straight to that page. The contents icon returns here.
+- Use **+** for each new question. Each chapter pairs pages 1 and 2, 3 and 4, and so on. Adding to another chapter or deleting an earlier page leaves the other pages in place. Deleting a chapter’s final page removes that chapter.
+- Write on either side of the book. The colored underline marks the active page for undo, redo and deletion. Tap a page heading to select it. Use the page or book icon to switch between one page and a spread. Narrow screens start with one page.
+- **Pencil draws, fingers move the paper.** Pinch to zoom in up to 3× and drag with a finger to move around the page. A mouse wheel or trackpad moves it too (Ctrl + wheel zooms). **Earlier notes** keeps all existing sheets at their original size, including ink outside a normal page.
 - **⋯ → Finger drawing** lets one finger draw; two fingers still drag and zoom. While it is on, a hand button sits beside the tools. Tap it to switch back.
-- **⋯ → Show everything** zooms out until all the ink on the sheet is on screen.
-- Tools: four pen colours, highlighter, stroke eraser, three widths (tap the dot), undo/redo. Pen widths belong to the sheet, so ink looks thicker when you zoom in. **⋯** also holds Add photo and Delete page. `‹ n / m ›` steps through pages, **+** adds one, and tapping `n / m` lists them all.
+- **⋯ → Show everything** returns to the whole page or fits the ink on an earlier sheet.
+- Tools: four pen colours, highlighter, stroke eraser, three widths (tap the dot), undo/redo. Pen widths belong to the sheet, so ink looks thicker when you zoom in. **⋯** also holds Add photo and Delete page. Use the arrows to step through the active chapter.
 - Pages autosave about a second after you stop writing. A blue dot beside the page number, and on each page in the page list, means that page changed since your last answer and goes out with the next one.
 - The notebook follows the session shown on the desktop. Each session has its own notebook.
 - On the desktop, answered cards show previews of the pages that answer carried. Click a preview to open it full size.

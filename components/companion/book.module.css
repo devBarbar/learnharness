@@ -1,0 +1,58 @@
+.desk, .book {
+	position: absolute;
+	inset: 0;
+	background: #353733;
+	color: #292921;
+	font-family: var(--font-sans3), sans-serif;
+}
+.desk {
+	overflow-y: auto;
+	padding: clamp(12px, 3vw, 40px);
+}
+.contents {
+	margin: 0 auto;
+	max-width: 680px;
+	min-height: 100%;
+	padding: clamp(24px, 5vw, 56px);
+	border-left: 9px solid #626c60;
+	border-radius: 4px 12px 12px 4px;
+	background: linear-gradient(90deg, #dedbce, #fcfaf2 20px);
+	box-shadow: 2px 3px #d6d3c8, 4px 6px #aba99f, 0 16px 36px #0004;
+}
+.book {
+	container-type: size;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 10px 8px calc(78px + env(safe-area-inset-bottom));
+}
+.leaf {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	width: min(100cqw, (100cqh - 44px) * 8 / 11);
+	background: #fffef9;
+	border-radius: 5px;
+	overflow: hidden;
+	box-shadow: 0 2px #c9c6ba, 0 4px #a9a599, 0 9px 24px #0003;
+}
+.leaf > div { aspect-ratio: 8 / 11 }
+.leaf:has(+ .leaf), .leaf + .leaf {
+	width: min(50cqw, (100cqh - 44px) * 8 / 11);
+	border-radius: 6px 1px 1px 6px;
+}
+.leaf + .leaf { border-radius: 1px 6px 6px 1px }
+.leaf:has(+ .leaf)::after, .leaf + .leaf::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	background: linear-gradient(to left, #5247372e, transparent 6%);
+}
+.leaf + .leaf::after { transform: scaleX(-1) }
+.leaf:has(> button:only-child), .leaf:empty {
+	aspect-ratio: 8 / 11;
+	box-sizing: content-box;
+	padding-block: 22px;
+	background: #f5f3ea;
+}

@@ -1,5 +1,5 @@
 /**
- * The endless sheet's engine (no React): a view that pans and zooms over
+ * The notebook drawing engine (no React): a view that pans and zooms over
  * the ink, and the pointer handling on top of it.
  *
  * Committed ink is drawn once into a grid of canvas tiles. Dragging the
@@ -13,7 +13,7 @@
  * fingers move the sheet.
  */
 
-import { PAGE_WIDTH, diffStrokes, drawStroke, eraseAt, intersects, strokeBounds, unionBounds, type InkTool, type Rect, type Stroke } from "./ink.ts";
+import { PAGE_HEIGHT, PAGE_WIDTH, diffStrokes, drawStroke, eraseAt, intersects, strokeBounds, unionBounds, type InkTool, type Rect, type Stroke } from "./ink.ts";
 
 /** `x`/`y`: the sheet coordinates at the screen's top-left corner.
  *  `k`: CSS pixels per logical unit. */
@@ -31,6 +31,8 @@ export interface SheetBrush {
 }
 
 export interface SheetHost {
+	/** Book pages have a fixed paper rectangle. Older sheets remain unbounded. */
+	fixed?: boolean;
 	/** Takes the pointer input and clips the sheet. */
 	wrap: HTMLElement;
 	/** Receives the ink tiles. */
@@ -89,6 +91,17 @@ export function zoomAt(view: SheetView, px: number, py: number, factor: number, 
 /** The opening view: part 0/0 across the screen, centred when the screen is wider. */
 export function homeView(width: number, base: number): SheetView {
 	return { k: base, x: (PAGE_WIDTH - width / base) / 2, y: 0 };
+}
+
+/** Book paper always fills its aspect-ratio matched viewport, even after a pinch. */
+export function paperView(view: SheetView, width: number, height: number): SheetView {
+	const base = Math.max(width / PAGE_WIDTH, height / PAGE_HEIGHT);
+	const k = clamp(view.k, base, base * MAX_ZOOM);
+	return {
+		k,
+		x: clamp(view.x, 0, Math.max(0, PAGE_WIDTH - width / k)),
+		y: clamp(view.y, 0, Math.max(0, PAGE_HEIGHT - height / k)),
+	};
 }
 
 /** The view that shows all of `ink`, never closer than 100%. */
@@ -210,6 +223,7 @@ export class Sheet {
 	/** Show all the ink (or the origin, on a blank sheet). */
 	fit(): void {
 		if (!this.width) return;
+		if (this.host.fixed) { this.setView({ x: 0, y: 0, k: this.base }); return; }
 		const ink = unionBounds(this.strokes);
 		this.setView(ink ? fitView(ink, this.width, this.height, this.base) : homeView(this.width, this.base));
 	}
@@ -217,8 +231,8 @@ export class Sheet {
 	// ─── the view ──────────────────────────────────────────────────────────
 
 	private setView(view: SheetView): void {
-		this.view = view;
-		this.host.onView(view);
+		this.view = this.host.fixed ? paperView(view, this.width, this.height) : view;
+		this.host.onView(this.view);
 		if (!this.frame) this.frame = requestAnimationFrame(this.apply);
 	}
 
@@ -242,10 +256,11 @@ export class Sheet {
 		this.width = width;
 		this.height = height;
 		this.dpr = dpr;
-		this.base = Math.min(width, FIT_WIDTH_MAX) / PAGE_WIDTH;
+		this.base = this.host.fixed ? Math.max(width / PAGE_WIDTH, height / PAGE_HEIGHT) : Math.min(width, FIT_WIDTH_MAX) / PAGE_WIDTH;
 		live.width = Math.round(width * dpr);
 		live.height = Math.round(height * dpr);
-		if (first) this.view = this.host.view ?? homeView(width, this.base);
+		if (this.host.fixed) this.view = { x: 0, y: 0, k: this.base };
+		else if (first) this.view = this.host.view ?? homeView(width, this.base);
 		this.view = { ...this.view, k: clamp(this.view.k, this.base * MIN_ZOOM, this.base * MAX_ZOOM) };
 		if (first || sharper) this.retile();
 		else this.apply();
@@ -401,7 +416,11 @@ export class Sheet {
 	private toSheet(e: PointerEvent): [number, number, number] {
 		const p = this.at(e);
 		const { x, y } = this.origin();
-		return [x + p.x / this.view.k, y + p.y / this.view.k, e.pressure];
+		const sx = x + p.x / this.view.k;
+		const sy = y + p.y / this.view.k;
+		return this.host.fixed
+			? [clamp(sx, 0, PAGE_WIDTH - 0.1), clamp(sy, 0, PAGE_HEIGHT - 0.1), e.pressure]
+			: [sx, sy, e.pressure];
 	}
 
 	private capture(e: PointerEvent): void {
