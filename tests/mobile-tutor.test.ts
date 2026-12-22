@@ -56,7 +56,7 @@ test("mobile model selection is authenticated, session-local and guarded against
 
 test("only visible tutor replies can stream speech, preserving desktop speed, voice and cache", async t => {
 	const { id } = stores.chatStore.createChat("Audio");
-	stores.chatStore.saveMessages(id, [newUserMessage("Private learner text"), { ...fauxAssistantMessage([fauxText("Tutor explanation")]), id: "reply" }]);
+	stores.chatStore.saveMessages(id, [newUserMessage("Private learner text"), { ...fauxAssistantMessage([fauxText("This sentence is long enough to finish the first audio chunk. The next sentence.")]), id: "reply" }]);
 	const chat = stores.chatStore.getChat(id)!;
 	const session = await (await get("id=" + id)).json();
 	assert.equal(session.items[0].speechKey, undefined);
@@ -65,14 +65,11 @@ test("only visible tutor replies can stream speech, preserving desktop speed, vo
 	assert.equal((await post({ ...listen, speechKey: speechKey("Private learner text") })).status, 404);
 	t.mock.method(stores.settingsStore, "readSettings", () => ({ version: 1, speech: { speed: 1.25, voice: "nova", instructions: "private style" } }));
 	const stream = await mobileSpeech(chat, listen.speechKey, new AbortController().signal, {
-		async *streamScript(text) {
-			assert.equal(text, "Tutor explanation");
-			yield "This sentence is long enough to finish the first audio chunk. ";
-			yield "The next sentence.";
-		},
+		async *streamScript() { throw new Error("Plain text must not be rewritten."); },
 		async synthesize(input, voice, instructions) {
 			assert.equal(voice, "nova");
-			assert.equal(instructions, "private style");
+			assert.match(instructions, /private style/);
+			assert.match(instructions, /Never translate/);
 			return Buffer.from(input);
 		},
 	});

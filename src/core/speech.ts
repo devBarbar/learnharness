@@ -4,7 +4,7 @@
  * on, and the streaming chunker that turns the rewritten script into
  * speakable pieces.
  *
- * Owner decisions (2026-11-08): tutor messages are rewritten into natural
+ * Owner decisions (2026-11-08): structured messages are rewritten into natural
  * spoken text by GPT-6 Luna (reasoning low) with SRE MathSpeak readings as
  * the structural reference for every formula, then spoken by OpenAI's
  * gpt-4o-mini-tts. Reading is automatic only (a settings switch, default
@@ -44,7 +44,7 @@ export const SPEECH_INSTRUCTIONS_MAX = 2000;
 
 /** The factory speaking instruction — the "vibe" the owner tested on openai.fm. */
 export const DEFAULT_SPEECH_INSTRUCTIONS = [
-	"Sprache: Deutsch. Rolle: geduldiger, freundlicher Mathe-Tutor.",
+	"Rolle: geduldiger, freundlicher Mathe-Tutor.",
 	"Tempo: ruhig, etwas langsamer als normal, kurze Pausen vor und nach Formeln.",
 	"Betonung: Zahlen und Fachbegriffe wie „Fakultät“ und „Binomialkoeffizient“ deutlich aussprechen.",
 	"Ton: ermutigend, aber nicht übertrieben.",
@@ -123,7 +123,7 @@ export class SpeechChunker {
 	private take(): string | null {
 		const min = this.emitted === 0 ? FIRST_CHUNK_MIN : CHUNK_MIN;
 		const paragraph = this.buffer.search(/\n\s*\n/);
-		if (paragraph !== -1 && paragraph >= 1) {
+		if (paragraph >= 1 && paragraph <= CHUNK_MAX) {
 			const piece = this.buffer.slice(0, paragraph);
 			// A short paragraph (a heading line) rides with the next one.
 			if (piece.trim().length >= min || this.buffer.length > CHUNK_MAX) {
@@ -135,7 +135,7 @@ export class SpeechChunker {
 		let cut = -1;
 		for (let m = SENTENCE_END.exec(this.buffer); m; m = SENTENCE_END.exec(this.buffer)) {
 			const end = m.index + m[0].length;
-			if (end > CHUNK_MAX && cut !== -1) break;
+			if (end > CHUNK_MAX) break;
 			cut = end;
 			if (end >= min) break;
 		}

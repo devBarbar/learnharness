@@ -48,7 +48,7 @@ export interface FormulaReference {
 /** SRE's shipped locales (lib/mathmaps), minus the non-language maps. */
 const SRE_LOCALES = new Set(["af", "ca", "da", "de", "en", "es", "fr", "hi", "it", "ko", "nb", "nn", "sv"]);
 
-/** The SRE locale for a dictation language code ("de-CH" → "de"); English
+/** The SRE locale for a source language code ("de-CH" → "de"); English
  *  when SRE has no map for it. */
 export function sreLocale(language: string): string {
 	const base = language.toLowerCase().split("-")[0] ?? "en";

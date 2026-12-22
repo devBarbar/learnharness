@@ -64,6 +64,12 @@ describe("SpeechChunker", () => {
 		for (const p of pieces) assert.ok(p.length <= 900);
 	});
 
+	it("bounds complete paragraphs when the script is validated before chunking", () => {
+		const c = new SpeechChunker();
+		const pieces = [...c.push("word ".repeat(500) + "finished.\n\nNext paragraph."), ...c.flush()];
+		assert.ok(pieces.every(p => p.length <= 900));
+	});
+
 	it("cuts a run-on without sentence ends at a space", () => {
 		const c = new SpeechChunker();
 		const pieces = [...c.push("wort ".repeat(400)), ...c.flush()];
@@ -104,7 +110,7 @@ describe("formula reference", () => {
 		]);
 	});
 
-	it("maps dictation languages onto SRE locales", () => {
+	it("maps source languages onto SRE locales", () => {
 		assert.equal(sreLocale("de"), "de");
 		assert.equal(sreLocale("de-CH"), "de");
 		assert.equal(sreLocale("ja"), "en");
@@ -116,10 +122,11 @@ describe("formula reference", () => {
 	});
 
 	it("feeds the script model the message plus one reference line per formula", () => {
-		const input = speechScriptInput("Also $0! = 1$.", [{ tex: "0! = 1", display: false, reading: "0 Fakultät ist gleich 1" }]);
-		assert.match(input, /Tutor-Nachricht:\n"""\nAlso \$0! = 1\$\.\n"""/);
+		const input = speechScriptInput("Also $0! = 1$.", [{ tex: "0! = 1", display: false, reading: "0 Fakultät ist gleich 1" }], "de");
+		assert.match(input, /ISO 639-1.*de\./);
+		assert.match(input, /Tutor message:\n"""\nAlso \$0! = 1\$\.\n"""/);
 		assert.match(input, /1\. \$0! = 1\$ → 0 Fakultät ist gleich 1/);
-		assert.match(SPEECH_SCRIPT_SYSTEM_PROMPT, /übernimm nie ihren Wortlaut/);
+		assert.match(SPEECH_SCRIPT_SYSTEM_PROMPT, /Never translate/);
 	});
 });
 
@@ -155,8 +162,84 @@ function post(chatId: string, text: string): Request {
 }
 
 describe("POST /api/speech", () => {
-	it("streams pieces, stores them, and replays from disk without calling the services", async t => {
+	it("repairs a translated recording on Listen, then reuses the corrected audio", async t => {
+		t.mock.method(settingsStore, "readSettings", () => ({
+			version: 1, dictation: { language: "de" }, speech: { voice: "cedar", instructions: "Sprache: Deutsch. Tempo: ruhig." },
+		}));
+		const { id } = chatStore.createChat("Language");
+		createdChats.push(id);
+		const text = "You're right that the **score** will drop. Memory fades without use.";
+		const key = speechKey(text);
+		speechStore.begin(id, key);
+		speechStore.commit(id, {
+			key, text, pieces: ["Du hast recht, die Punktzahl wird sinken. Ohne Nutzung verblasst die Erinnerung."],
+			files: [speechStore.writePiece(id, key, 0, Buffer.from("old"))], voice: "cedar",
+			instructions: "Sprache: English.", scriptModel: "old", ttsModel: "old", createdAt: "2026-01-01",
+		});
+		const spoken: string[] = [];
+		const deps = {
+			streamScript: async function* () { throw new Error("Prose must bypass translation"); },
+			synthesize: async (piece: string, voice: string, instructions: string) => {
+				assert.equal(voice, "cedar");
+				assert.match(instructions, /Tempo: ruhig/);
+				assert.match(instructions, /source language is English/);
+				assert.doesNotMatch(instructions, /Sprache: Deutsch/);
+				spoken.push(piece);
+				return Buffer.from(piece);
+			},
+		};
+		const first = await events(await speechSpeak(post(id, text), deps));
+		assert.deepEqual(first.at(-1), { type: "done", cached: false });
+		assert.equal(spoken.join(" "), text.replaceAll("**", ""));
+		assert.ok(first[0]?.type === "chunk" && first[0].url.includes("?"));
+		const replay = await events(await speechSpeak(post(id, text), deps));
+		assert.deepEqual(replay.at(-1), { type: "done", cached: true });
+		assert.deepEqual(replay[0], first[0]);
+		assert.equal(spoken.join(" "), text.replaceAll("**", ""));
+	});
+
+	it("keeps English math in English even with German dictation and a translated rewrite", async t => {
 		t.mock.method(settingsStore, "readSettings", () => ({ version: 1, dictation: { language: "de" } }));
+		const { id } = chatStore.createChat("Math language");
+		createdChats.push(id);
+		const spoken: string[] = [];
+		const response = await speechSpeak(post(id, "The following equation is true because of the definition of factorial: $0! = 1$."), {
+			async *streamScript(_, refs) {
+				assert.match(refs[0]!.reading, /equals/);
+				yield "Die folgende Gleichung ist richtig, weil die Fakultät von null gleich eins ist.";
+			},
+			async synthesize(piece) { spoken.push(piece); return Buffer.from(piece); },
+		});
+		assert.equal((await events(response)).at(-1)?.type, "done");
+		assert.match(spoken.join(" "), /The following equation.*equals/);
+		assert.doesNotMatch(spoken.join(" "), /folgende|Fakultät/);
+	});
+
+	it("reads the original words across languages, links and inline code despite a fixed voice preset", async t => {
+		t.mock.method(settingsStore, "readSettings", () => ({ version: 1, speech: { instructions: "Sprache: English. Ton: ruhig." } }));
+		const { id } = chatStore.createChat("Read original prose");
+		createdChats.push(id);
+		for (const [text, expected] of [
+			["Das ist **richtig**. Lies den [Hinweis](https://example.com) dazu.", "Das ist richtig. Lies den Hinweis dazu."],
+			["La réponse est correcte. Utilisez `print` ici.", "La réponse est correcte. Utilisez print ici."],
+			["First try it yourself. Jetzt bist du dran.", "First try it yourself. Jetzt bist du dran."],
+		] as const) {
+			const spoken: string[] = [];
+			const result = await events(await speechSpeak(post(id, text), {
+				async *streamScript() { throw new Error("Unexpected rewrite"); },
+				async synthesize(piece, _, instructions) {
+					assert.doesNotMatch(instructions, /Sprache: English/);
+					spoken.push(piece);
+					return Buffer.from(piece);
+				},
+			}));
+			assert.equal(result.at(-1)?.type, "done");
+			assert.equal(spoken.join(" "), expected);
+		}
+	});
+
+	it("streams pieces, stores them, and replays from disk without calling the services", async t => {
+		t.mock.method(settingsStore, "readSettings", () => ({ version: 1, dictation: { language: "en" } }));
 		const chat = chatStore.createChat("Test: speech");
 		createdChats.push(chat.id);
 		const text = "Man legt $0! = 1$ fest.";

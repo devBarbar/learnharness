@@ -1,21 +1,13 @@
-/**
- * Read-aloud HTTP surface (speech wave, 2026-11-08). One tutor text →
- * formula references (SRE, local) → spoken script (GPT-6 Luna, streamed)
- * → pieces (SpeechChunker) → audio (gpt-4o-mini-tts, one request per
- * piece, in order) → disk. POST /api/speech streams NDJSON events as each
- * piece lands, so playback starts on the first sentence; a complete cached
- * entry answers instantly and costs nothing ("listen again").
- *
- * A changed voice or instruction does NOT invalidate cached audio (owner
- * decision a, 2026-11-08): only new texts are generated with the new
- * settings, so nothing ever costs money unasked.
- */
+/** Read the source text directly when possible. Check any structured
+ * rewrite before sending even its first sentence to the voice service.
+ * Voice and speed changes alone never invalidate a cached recording. */
 
 import { SPEECH_SCRIPT_MODEL, SPEECH_TTS_MODEL, SpeechChunker, isSpeechKey, isSpeechVoice, speechKey, type SpeechStreamEvent } from "../../core/speech.ts";
 import { speechStore, isSpeechPieceFile, type SpeechManifest } from "../../store/speech.ts";
 import { providerKeyPresent } from "../keys.ts";
 import { effectiveSettings, stores } from "../stores.ts";
-import { formulaReferences } from "./math.ts";
+import { deliveryInstructions, speechLanguage, speechSource, translated } from "./language.ts";
+import { formulaReferences, sreLocale } from "./math.ts";
 import { streamSpeechScript } from "./script.ts";
 import { SpeechSynthesisError, synthesizeSpeech } from "./tts.ts";
 
@@ -28,8 +20,9 @@ const NO_KEY = "No OpenAI key — add OPENAI_API_KEY under Settings → Provider
  *  text must not wipe the entry the first one is writing. */
 const inFlight = new Set<string>();
 
-function pieceUrl(chatId: string, key: string, file: string): string {
-	return `/api/speech/${encodeURIComponent(chatId)}/${key}/${file}`;
+function pieceUrl(chatId: string, key: string, file: string, createdAt: string): string {
+	// Audio responses are immutable. Repaired recordings need fresh URLs.
+	return `/api/speech/${encodeURIComponent(chatId)}/${key}/${file}?v=${encodeURIComponent(createdAt)}`;
 }
 
 function line(event: SpeechStreamEvent): Uint8Array {
@@ -59,10 +52,12 @@ export async function speechSpeak(request: Request, deps: SpeechDeps = {}): Prom
 	if (text.length > MAX_SPEECH_TEXT) return Response.json({ message: "This message is too long to read aloud." }, { status: 413 });
 
 	const key = speechKey(text);
+	const source = speechSource(text);
+	const language = await speechLanguage(source.prose);
 	const cached = speechStore.getComplete(chatId, key, text);
-	if (cached) {
+	if (cached && !(await translated(language, cached.pieces.join(" ")))) {
 		const events: SpeechStreamEvent[] = [
-			...cached.files.map((file, index) => ({ type: "chunk" as const, index, url: pieceUrl(chatId, key, file) })),
+			...cached.files.map((file, index) => ({ type: "chunk" as const, index, url: pieceUrl(chatId, key, file, cached.createdAt) })),
 			{ type: "done", cached: true },
 		];
 		return new Response(events.map((e) => JSON.stringify(e)).join("\n") + "\n", {
@@ -75,8 +70,10 @@ export async function speechSpeak(request: Request, deps: SpeechDeps = {}): Prom
 	inFlight.add(flightKey);
 
 	const settings = effectiveSettings();
-	const { voice, instructions } = settings.speech;
+	const { voice } = settings.speech;
+	const instructions = deliveryInstructions(settings.speech.instructions, language);
 	const abort = new AbortController();
+	if (request.signal.aborted) abort.abort();
 	const onClientGone = () => abort.abort();
 	request.signal.addEventListener("abort", onClientGone, { once: true });
 
@@ -94,32 +91,44 @@ export async function speechSpeak(request: Request, deps: SpeechDeps = {}): Prom
 			const run = async () => {
 				const pieces: string[] = [];
 				const files: string[] = [];
-				// Synthesis runs one piece at a time, in order, while the
-				// script keeps streaming — the chain is the order.
-				let chain: Promise<void> = Promise.resolve();
-				const synth = (piece: string) => {
-					const index = pieces.length;
-					pieces.push(piece);
-					chain = chain.then(async () => {
-						const audio = await synthesize(piece, voice, instructions, abort.signal);
-						const file = speechStore.writePiece(chatId, key, index, audio);
-						files[index] = file;
-						emit({ type: "chunk", index, url: pieceUrl(chatId, key, file) });
-					});
-					// A failed piece stops the script too (no paying for text
-					// that can no longer be spoken in order).
-					chain.catch(() => abort.abort());
-				};
+				let scriptModel = "source";
+				let started = false;
 				try {
-					const references = await formulaReferences(text, settings.dictation.language);
-					speechStore.begin(chatId, key);
-					const chunker = new SpeechChunker();
-					for await (const delta of streamScript(text, references, abort.signal)) {
-						for (const piece of chunker.push(delta)) synth(piece);
+					abort.signal.throwIfAborted();
+					let script: string;
+					if (!source.needsScript) {
+						script = source.render([]);
+					} else {
+						const refs = await formulaReferences(text, language ?? "en");
+						// A foreign MathSpeak reference can bias a rewrite. Leave
+						// unsupported locales to the model's own reading of TeX.
+						if (language && sreLocale(language) !== language) {
+							for (const ref of refs) ref.reading = "";
+						}
+						let rewrite = "";
+						for await (const delta of streamScript(text, refs, abort.signal, language)) rewrite += delta;
+						if (await translated(language, rewrite)) {
+							script = source.render(refs);
+						} else {
+							script = rewrite;
+							scriptModel = `${SPEECH_SCRIPT_MODEL.provider}/${SPEECH_SCRIPT_MODEL.id}@${SPEECH_SCRIPT_MODEL.thinkingLevel}`;
+						}
 					}
-					for (const piece of chunker.flush()) synth(piece);
-					await chain;
-					if (pieces.length === 0) throw new Error("The script model returned no text.");
+					const chunker = new SpeechChunker();
+					pieces.push(...chunker.push(script), ...chunker.flush());
+					if (pieces.length === 0) throw new Error("No spoken text was available.");
+					const createdAt = new Date().toISOString();
+					for (const [index, piece] of pieces.entries()) {
+						abort.signal.throwIfAborted();
+						const audio = await synthesize(piece, voice, instructions, abort.signal);
+						if (!started) {
+							speechStore.begin(chatId, key);
+							started = true;
+						}
+						const file = speechStore.writePiece(chatId, key, index, audio);
+						files.push(file);
+						emit({ type: "chunk", index, url: pieceUrl(chatId, key, file, createdAt) });
+					}
 					const manifest: SpeechManifest = {
 						key,
 						text,
@@ -127,17 +136,14 @@ export async function speechSpeak(request: Request, deps: SpeechDeps = {}): Prom
 						files,
 						voice,
 						instructions,
-						scriptModel: `${SPEECH_SCRIPT_MODEL.provider}/${SPEECH_SCRIPT_MODEL.id}@${SPEECH_SCRIPT_MODEL.thinkingLevel}`,
+						scriptModel,
 						ttsModel: SPEECH_TTS_MODEL,
-						createdAt: new Date().toISOString(),
+						createdAt,
 					};
 					speechStore.commit(chatId, manifest);
 					emit({ type: "done", cached: false });
-				} catch (error) {
-					// The chain's own failure is the real cause when the script
-					// stream merely reports the abort it triggered.
-					const cause = await chain.then(() => error, (chainError: unknown) => chainError);
-					speechStore.discard(chatId, key);
+				} catch (cause) {
+					if (started) speechStore.discard(chatId, key);
 					if (!request.signal.aborted) {
 						const message = cause instanceof SpeechSynthesisError || (cause instanceof Error && !isAbort(cause))
 							? cause.message
@@ -203,7 +209,7 @@ export async function speechPreview(request: Request): Promise<Response> {
 	if (!isSpeechVoice(body?.voice)) return Response.json({ message: "Unsupported voice." }, { status: 400 });
 	const instructions = typeof body?.instructions === "string" ? body.instructions : "";
 	try {
-		const audio = await synthesizeSpeech(SPEECH_PREVIEW_TEXT, body.voice, instructions, request.signal);
+		const audio = await synthesizeSpeech(SPEECH_PREVIEW_TEXT, body.voice, deliveryInstructions(instructions, "de"), request.signal);
 		return new Response(new Uint8Array(audio), { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
 	} catch (error) {
 		if (isAbort(error)) return new Response(null, { status: 499 });

@@ -102,7 +102,7 @@ export function SpeechSection({
 							</button>
 						</>
 					) : (
-						"New tutor messages are rewritten for listening (GPT-6 Luna) and spoken by gpt-4o-mini-tts."
+						"Reads each reply in its original language with gpt-4o-mini-tts. GPT-6 Luna helps narrate formulas, tables and code."
 					)
 				}
 			>
@@ -164,7 +164,7 @@ export function SpeechSection({
 				<span className="flex items-center justify-between gap-4">
 					<span className="min-w-0">
 						<span className="block font-prose text-(length:--lh-prose-size)">Speaking instruction</span>
-						<span className="block text-xs text-muted-foreground/70">How the voice should sound — sent with every new message.</span>
+						<span className="block text-xs text-muted-foreground/70">Sets the voice style. The language follows the tutor’s text.</span>
 					</span>
 					{current.instructions !== DEFAULT_SPEECH_INSTRUCTIONS && (
 						<Button
