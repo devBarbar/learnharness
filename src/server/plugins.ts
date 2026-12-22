@@ -12,6 +12,7 @@ import corePluginIds from "../../core-plugins.json";
 import { assertGraphFormat } from "../store/graph-format.ts";
 import { createPluginLearningData } from "./plugin-learning.ts";
 import { sideChats } from "./side-chat.ts";
+import { readAloud } from "./speech/read-aloud.ts";
 import { createPluginInference } from "./plugin-inference.ts";
 import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin-background-tools.ts";
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
@@ -78,6 +79,7 @@ function runtime(): Runtime {
 				onChange: workerActivity,
 			});
 			return { learning, inference: inference.inference, agents, workers,
+				readAloud: (text: string) => readAloud(text, signal),
 				createBackgroundTool(context, definition) {
 					return createPluginBackgroundTool({
 						pluginId: manifest.id, context, definition, workers, signal, jobStore: stores.jobStore,

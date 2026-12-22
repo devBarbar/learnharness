@@ -56,6 +56,14 @@ Review opens on the host's dimmed, blurred main-pane surface, leaving the sideba
 
 Ready learning/relearning comes first, then due reviews, then new propositions. New allowance defaults to 20 per deck/day; due reviews are uncapped. A first rating counts in every containing deck; only the admitting/studied deck controls admission. Whole-library review finds an eligible deck without creating a separate global allowance.
 
+### AI review
+
+Open a scheduled review on desktop, iPhone or iPad. Before revealing the answer, choose **AI review**. The app reads the question using the desktop voice and speed. Type or dictate into the answer field and press Enter or **Submit answer**. On desktop, Shift + Enter adds a line. After speaking the feedback the app advances automatically. Use **Next card** to skip playback or continue if audio fails.
+
+The configured Flashcards model receives the question, reference and submitted answer. It accepts correct paraphrases. Complete recall earns Good, exceptionally precise recall earns Easy. Partial and incorrect answers receive different corrections and both count as Again. The same cue returns after three other attempts or sooner when the queue runs out. A missed retry returns again. Leaving the session keeps the normal FSRS due date. Closing a review stops playback. A submitted grade can still finish.
+
+Grading and OpenAI speech can incur charges. The review log saves the verdict and scheduling data. Answers you submit and spoken corrections stay out of that log.
+
 ### Delete Flashcards content
 
 Selecting anything reveals an accessible icon-only trash button immediately right of Review selected / Practice selected. Cue preview/menu Delete and Deck settings → Delete deck… use the same single confirmation, with a muted rendered body explanation and **Delete empty decks too** checked by default. No replacement-deck picker is needed.

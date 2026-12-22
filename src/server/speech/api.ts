@@ -7,7 +7,7 @@ import { speechStore, isSpeechPieceFile, type SpeechManifest } from "../../store
 import { providerKeyPresent } from "../keys.ts";
 import { effectiveSettings, stores } from "../stores.ts";
 import { deliveryInstructions, speechLanguage, speechSource, translated } from "./language.ts";
-import { formulaReferences, sreLocale } from "./math.ts";
+import { spokenScript } from "./read-aloud.ts";
 import { streamSpeechScript } from "./script.ts";
 import { SpeechSynthesisError, synthesizeSpeech } from "./tts.ts";
 
@@ -91,29 +91,10 @@ export async function speechSpeak(request: Request, deps: SpeechDeps = {}): Prom
 			const run = async () => {
 				const pieces: string[] = [];
 				const files: string[] = [];
-				let scriptModel = "source";
 				let started = false;
 				try {
 					abort.signal.throwIfAborted();
-					let script: string;
-					if (!source.needsScript) {
-						script = source.render([]);
-					} else {
-						const refs = await formulaReferences(text, language ?? "en");
-						// A foreign MathSpeak reference can bias a rewrite. Leave
-						// unsupported locales to the model's own reading of TeX.
-						if (language && sreLocale(language) !== language) {
-							for (const ref of refs) ref.reading = "";
-						}
-						let rewrite = "";
-						for await (const delta of streamScript(text, refs, abort.signal, language)) rewrite += delta;
-						if (await translated(language, rewrite)) {
-							script = source.render(refs);
-						} else {
-							script = rewrite;
-							scriptModel = `${SPEECH_SCRIPT_MODEL.provider}/${SPEECH_SCRIPT_MODEL.id}@${SPEECH_SCRIPT_MODEL.thinkingLevel}`;
-						}
-					}
+					const { script, scriptModel } = await spokenScript(text, source, language, abort.signal, streamScript);
 					const chunker = new SpeechChunker();
 					pieces.push(...chunker.push(script), ...chunker.flush());
 					if (pieces.length === 0) throw new Error("No spoken text was available.");

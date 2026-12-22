@@ -862,3 +862,55 @@ test('practice preserves currently owned focus without stealing focus from Setti
     assert.deepEqual(h.calls, []);
   } finally { h.dispose(); }
 });
+
+test('AI review keeps typed text out of shortcuts, stops the question and waits for feedback before advancing', async () => {
+  const h = await setup(), players = [];
+  const previous = global.Audio;
+  global.Audio = class {
+    play() { players.push(this); return Promise.resolve(); }
+    pause() { this.stopped = true; }
+  };
+  try {
+    h.overrides['speak-review'] = () => [{ audio: 'bXAz', speed: 1.5 }];
+    h.overrides['grade-review'] = () => ({ verdict: 'partial', rating: 1, feedback: 'You also need the second condition.' });
+    h.controller.open({ deckIds: ['d'] }); await flush();
+    h.click('AI review'); await flush();
+    const input = h.card.querySelector('textarea');
+    assert.equal(h.document.activeElement, input);
+    assert.equal(players[0].playbackRate, 1.5);
+    input.value = ' Explained in my own words ';
+    h.key(input, ' '); h.key(input, 'Enter', { isComposing: true }); h.key(input, 'Enter', { shiftKey: true });
+    assert.equal(h.calls.length, 2);
+    h.key(input, 'Enter'); h.key(input, 'Enter'); await flush();
+    assert.equal(players[0].stopped, true);
+    assert.equal(h.refreshed, 1);
+    assert.match(h.card.textContent, /second condition/);
+    const submission = h.calls[2][1];
+    assert.equal(submission.response, 'Explained in my own words');
+    assert.deepEqual(h.calls.map(([name]) => name), ['next-review', 'speak-review', 'grade-review', 'speak-review']);
+    players[1].onended(); await flush();
+    assert.deepEqual(h.calls[4], ['next-review', { deckIds: ['d'], sessionId: submission.sessionId }]);
+    assert.ok(h.card.querySelector('textarea'));
+    h.surface.close(); assert.equal(players[2].stopped, true);
+  } finally { h.dispose(); global.Audio = previous; }
+});
+
+test('AI review preserves a draft after a grading error and keeps silent feedback readable', async () => {
+  const h = await setup();
+  try {
+    h.overrides['speak-review'] = () => { throw Error('Offline'); };
+    h.overrides['grade-review'] = () => { throw Error('Try again'); };
+    h.controller.open({}); await flush(); h.click('AI review'); await flush();
+    const input = h.card.querySelector('textarea');
+    input.value = 'My draft'; h.key(input, 'Enter'); await flush();
+    assert.equal(input.value, 'My draft'); assert.equal(input.disabled, false);
+    assert.equal(h.refreshed, 0);
+    h.overrides['grade-review'] = () => ({ verdict: 'correct', feedback: 'Correct.' });
+    h.click('Submit answer'); await flush();
+    assert.equal(h.refreshed, 1);
+    assert.match(h.card.textContent, /Correct\./);
+    assert.equal(h.calls.filter(([name]) => name === 'next-review').length, 1);
+    h.click('Next card'); await flush();
+    assert.ok(h.card.querySelector('textarea'));
+  } finally { h.dispose(); }
+});

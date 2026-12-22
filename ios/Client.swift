@@ -144,7 +144,8 @@ struct Client {
 
     func send<T: Decodable>(_ type: T.Type, _ body: [String: Any]? = nil, query: [String: String] = [:]) async throws -> T {
         let url = try Self.url(token == "pair" ? "/api/mobile/pair" : "/api/mobile", query: query)
-        var request = URLRequest(url: url, timeoutInterval: 30)
+        let reviewAI = ["grade-review", "speak-review"].contains(body?["action"] as? String ?? "")
+        var request = URLRequest(url: url, timeoutInterval: reviewAI ? 90 : 30)
         request.setValue(token, forHTTPHeaderField: "X-LearnHarness-Mobile")
         if let body {
             request.httpMethod = "POST"

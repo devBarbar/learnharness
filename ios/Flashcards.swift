@@ -1,11 +1,29 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct CardGrade: Decodable {
+    let verdict, feedback: String
+
+    var summary: String {
+        switch verdict {
+        case "excellent": "Excellent · Easy"
+        case "correct": "Correct · Good"
+        case "partial": "Partly correct · Retry this session"
+        default: "Incorrect · Retry this session"
+        }
+    }
+}
+
 struct Flashcards: View {
     let client: Client
     var deckId: String? = nil
     @State private var review: Review?
     @State private var reveal: Reveal?
+    @StateObject private var audio = TutorAudio()
+    @State private var sessionId: String?
+    @State private var response = ""
+    @State private var grade: CardGrade?
+    @FocusState private var answering: Bool
     @State private var working = false
     @State private var issue: String?
 
@@ -15,12 +33,15 @@ struct Flashcards: View {
                 if let issue {
                     Text(issue).foregroundStyle(.red)
                     Button("Refresh review") { Task { await run("next-review") } }
-                } else if let review {
+                }
+                if let review, issue == nil || sessionId != nil {
                     if let card = review.ticket {
                         Text("\(review.remaining) remaining").font(.subheadline.bold()).foregroundStyle(.teal)
                         Prose(card.question, role: "card")
                         Divider()
-                        if let reveal {
+                        if sessionId != nil {
+                            aiControls(card)
+                        } else if let reveal {
                             Prose(reveal.answer)
                             LazyVGrid(columns: [.init(.adaptive(minimum: 135))]) {
                                 ForEach(1...4, id: \.self) { rating in
@@ -39,6 +60,13 @@ struct Flashcards: View {
                             Button { Task { await run("reveal-review") } } label: {
                                 Text("Show answer").frame(maxWidth: .infinity)
                             }.buttonStyle(.borderedProminent).controlSize(.large)
+                            Button {
+                                sessionId = UUID().uuidString
+                            } label: {
+                                Label("AI review", systemImage: "waveform").frame(maxWidth: .infinity)
+                            }.buttonStyle(.bordered).controlSize(.large)
+                            Text("Hear questions and feedback in your desktop voice. AI grades your answers and schedules reviews. API charges may apply.")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
                     } else {
                         ContentUnavailableView("All caught up", systemImage: "checkmark.circle", description: Text("No flashcards are due right now."))
@@ -50,23 +78,65 @@ struct Flashcards: View {
             }.disabled(working).padding(24).frame(maxWidth: 650).background(.background, in: RoundedRectangle(cornerRadius: 22)).padding()
         }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("Review")
             .task { if review == nil { await run("next-review") } }
+            .onDisappear { audio.stop() }
+    }
+
+    @ViewBuilder private func aiControls(_ card: Review.Card) -> some View {
+        if let grade {
+            Text(grade.summary).font(.subheadline.bold()).foregroundStyle(.teal)
+            Text(grade.feedback).font(.body)
+                .task(id: card.id) {
+                    audio.readCard(card.id, part: "feedback", client: client) {
+                        Task { await run("next-review") }
+                    }
+                }
+            Button("Next card") { Task { await run("next-review") } }
+                .buttonStyle(.bordered)
+        } else {
+            TextField("Type or dictate your answer", text: $response)
+                .textFieldStyle(.roundedBorder).focused($answering)
+                .submitLabel(.send).onSubmit { submit() }
+                .task(id: card.id) {
+                    answering = true
+                    audio.readCard(card.id, part: "question", client: client) {}
+                }
+            Button { submit() } label: {
+                Label("Submit answer", systemImage: "arrow.up.circle.fill").frame(maxWidth: .infinity)
+            }.buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        TutorAudioControls(audio: audio)
+    }
+
+    private func submit() {
+        guard !working, grade == nil, !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        answering = false
+        Task { await run("grade-review") }
     }
 
     private func run(_ action: String, _ rating: Int = 0) async {
         guard !working else { return }
+        audio.stop()
         working = true
         defer { working = false }
         var payload: [String: Any] = ["action": action, "ticketId": review?.ticket?.id ?? "", "rating": rating]
         do {
             if let deckId { payload["deckId"] = deckId }
             issue = nil
-            if action == "reveal-review" {
+            if action == "grade-review", let sessionId {
+                payload["sessionId"] = sessionId
+                payload["response"] = response.trimmingCharacters(in: .whitespacesAndNewlines)
+                grade = try await client.send(CardGrade.self, payload)
+            } else if action == "reveal-review" {
                 reveal = try await client.send(Reveal.self, payload)
             } else {
                 if action == "rate-review" { _ = try await client.send(Receipt.self, payload) }
                 var next: [String: Any] = ["action": "next-review"]
                 if let deckId { next["deckId"] = deckId }
+                if let sessionId { next["sessionId"] = sessionId }
                 review = try await client.send(Review.self, next)
+                grade = nil
+                response = ""
                 reveal = nil
             }
         } catch { if !Task.isCancelled { issue = error.localizedDescription } }

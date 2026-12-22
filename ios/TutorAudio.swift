@@ -53,7 +53,35 @@ struct SpeechPart: Decodable {
         advance()
     }
 
+    private var reviewFinished: (() -> Void)?
+
+    func readCard(_ ticket: String, part: String, client: Client, finished: @escaping () -> Void) {
+        stop()
+        let key = ticket + "/" + part
+        current = key
+        reviewFinished = finished
+        stream = Task { [weak self] in
+            do {
+                let parts = try await client.send([SpeechPart].self, [
+                    "action": "speak-review", "ticketId": ticket, "part": part
+                ])
+                guard let self, !Task.isCancelled, self.current == key else { return }
+                guard !parts.isEmpty else { self.fail("Audio unavailable."); return }
+                self.chunks = parts
+                self.stream = nil
+                self.playNext()
+            } catch {
+                if !Task.isCancelled { self?.fail(error.localizedDescription) }
+            }
+        }
+    }
+
     private func advance() {
+        if let finished = reviewFinished {
+            stop()
+            finished()
+            return
+        }
         guard let (client, id) = connection, !pending.isEmpty else { stop(); return }
         let key = pending.removeFirst()
         current = key
@@ -125,6 +153,7 @@ struct SpeechPart: Decodable {
     private func fail(_ message: String) { stop(); issue = message }
 
     func stop() {
+        reviewFinished = nil
         stream?.cancel()
         stream = nil
         player?.stop()

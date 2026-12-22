@@ -2,6 +2,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const path = require('node:path');
 const { openStore } = require('./store.cjs');
+const { grade } = require('./grade.cjs');
 const scheduler = require('./scheduler.cjs');
 const { statistics } = require('./statistics.cjs');
 const fileGeneration = require('./file-generation.cjs');
@@ -509,6 +510,27 @@ function activate(ctx) {
     if (pinned && !scope.cueIds.includes(pinned.id)) return [];
     return active.filter(c => scope.cueIds.includes(c.id));
   }
+  // Only an outstanding miss in this session can be reviewed ahead of FSRS.
+  // Read committed history so a lost response or a second window cannot enqueue
+  // a duplicate or resurrect a card that has since been passed elsewhere.
+  function retries(s, sessionId, candidates) {
+    const queue = new Map();
+    if (sessionId === undefined) return queue;
+    if (typeof sessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(sessionId)) fail('Invalid review session.');
+    const eligible = new Map(candidates.map(p => [p.id, p]));
+    let position = 0;
+    for (const review of s.reviews) {
+      queue.delete(review.propositionId);
+      if (review.sessionId !== sessionId) continue;
+      position++;
+      const p = eligible.get(review.propositionId);
+      if (review.rating === 1 && p?.learningCueId === review.cueId && p.version === review.version) {
+        queue.set(p.id, { p, after: position + 3 });
+      }
+    }
+    for (const item of queue.values()) item.ready = position >= item.after;
+    return queue;
+  }
   function validTicket(id, mustReveal = false, now = Date.now()) {
     const t = tickets.get(id) ?? fail('This review expired. Load the next card.');
     const s = store.get(), p = prop(s, t.propositionId);
@@ -519,16 +541,18 @@ function activate(ctx) {
     const c = reviewCues(p, t.scope).find(c => c.id === t.cueId) ?? fail('This card is no longer available in the review selection.');
     if (mustReveal && !t.revealed) fail('Reveal the answer before rating.');
     if (p.schedule.state === 0) { const d = deck(s, t.admittingDeckId); if (counts(s, now)[d.id] >= d.newLimit) fail('The new-proposition limit has been reached for this deck.'); }
-    else if (!scheduler.isDue(p.schedule, now, s.settings.dayStart)) fail('This proposition is not due.');
+    else if (!t.retry && !scheduler.isDue(p.schedule, now, s.settings.dayStart)) fail('This proposition is not due.');
     return { t, p, c, s };
   }
   register('next-review', scope => {
     const s = store.get(), live = liveIds(s), now = Date.now();
     const selection = scopeIds(s, scope), used = counts(s, now);
     const candidates = selection.ids.map(id => s.propositions[id]).filter(p => p && live.has(p.id) && reviewCues(p, scope).length);
-    const ready = candidates.filter(p => p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart));
+    const pending = retries(s, scope.sessionId, candidates);
+    const first = pending.values().next().value;
+    const ready = candidates.filter(p => !pending.has(p.id) && p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart));
     ready.sort((a, b) => ((a.schedule.state === 1 || a.schedule.state === 3) ? 0 : 1) - ((b.schedule.state === 1 || b.schedule.state === 3) ? 0 : 1) || a.schedule.due - b.schedule.due);
-    let p = ready[0], admittingDeckId = null;
+    let p = first?.ready ? first.p : ready[0], admittingDeckId = null;
     if (!p) {
       for (const d of selection.decks) {
         if (used[d.id] >= d.newLimit) continue;
@@ -536,13 +560,15 @@ function activate(ctx) {
         if (p) { admittingDeckId = d.id; break; }
       }
     }
+    // A short deck drains retries immediately instead of ending or waiting.
+    p ??= first?.p;
     if (!p) {
       const future = candidates.filter(p => [1, 3].includes(p.schedule.state) && p.schedule.due > now).map(p => p.schedule.due);
       return { ticket: null, ...(future.length ? { nextDue: Math.min(...future) } : {}), remaining: 0 };
     }
     // Count introductions in the same deterministic admission order without
     // consuming allowances, changing schedules, or making additional cue choices.
-    let remaining = ready.length;
+    let remaining = ready.length + pending.size;
     const simulated = { ...used }, introduced = new Set();
     for (const d of selection.decks) for (const candidate of candidates) {
       if (simulated[d.id] >= d.newLimit) break;
@@ -553,7 +579,7 @@ function activate(ctx) {
     const active = reviewCues(p, scope);
     const chosen = ([1, 3].includes(p.schedule.state) && active.find(c => c.id === p.learningCueId)) || scheduler.chooseCue(active);
     const id = randomUUID();
-    tickets.set(id, { id, propositionId: p.id, cueId: chosen.id, version: p.version, settingsHash: reviewConfiguration(s.settings), day: scheduler.studyDay(now, s.settings.dayStart), scope: structuredClone(scope), admittingDeckId, revealed: false });
+    tickets.set(id, { id, propositionId: p.id, cueId: chosen.id, version: p.version, settingsHash: reviewConfiguration(s.settings), day: scheduler.studyDay(now, s.settings.dayStart), scope: structuredClone(scope), admittingDeckId, retry: pending.has(p.id), revealed: false });
     return { ticket: { id, propositionId: p.id, cueId: chosen.id, question: chosen.question, propositionName: p.name }, remaining };
   });
   register('reveal-review', ({ ticketId }) => {
@@ -562,23 +588,61 @@ function activate(ctx) {
     const previews = scheduler.preview(p.schedule, now, s.settings);
     return { answer: c.answer, intervals: Object.fromEntries([1, 2, 3, 4].map(r => [r, previews[r].state === 2 ? previews[r].scheduled_days * 86400000 : previews[r].due - now])) };
   });
-  register('rate-review', ({ ticketId, rating, requestId }) => {
+  register('rate-review', ({ ticketId, rating, requestId }) => rate(ticketId, rating, requestId));
+  function rate(ticketId, rating, requestId, ai) {
     requiredText(requestId, 'Request ID');
     const previous = store.get().reviews.find(r => r.requestId === requestId);
     if (previous) { if (previous.ticketId !== ticketId || previous.rating !== rating) fail('This request ID was already used for different work.'); return { ok: true }; }
     if (![1, 2, 3, 4].includes(rating)) fail('Invalid rating.');
-    const now = Date.now(), { t } = validTicket(ticketId, true, now);
+    const now = Date.now(), { t } = validTicket(ticketId, !ai, now);
+    if (ai && t.revealed) fail('This answer was already revealed.');
     change(s => {
       const p = prop(s, t.propositionId), c = p.cues.find(c => c.id === t.cueId);
       const before = p.schedule, introduced = p.firstReviewedAt == null;
       p.schedule = scheduler.rate(before, rating, now, s.settings);
       p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
-      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
+      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, ...(ai && { ...ai, version: p.version }), at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
     });
     tickets.delete(ticketId); return { ok: true };
+  }
+
+  // Keep only short-lived feedback for playback and transport retries. Never
+  // store the learner's response or generated feedback in the review log.
+  const grades = new Map();
+  register('grade-review', async ({ ticketId, sessionId, response }) => {
+    requiredText(response, 'Answer');
+    if (response.length > 8000 || typeof sessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(sessionId)) fail('Invalid review submission.');
+    const key = fingerprint([sessionId, response]);
+    const prior = grades.get(ticketId);
+    if (prior) {
+      if (prior.key !== key) fail('This card was already submitted.');
+      return prior.result;
+    }
+    const { t, c } = validTicket(ticketId);
+    if (t.revealed || (t.scope.sessionId && t.scope.sessionId !== sessionId)) fail('Reload the next card.');
+    const result = (async () => {
+      const { spec } = await resolveModel(store.get().settings);
+      const scored = await grade(ctx.inference, spec, c, response);
+      alive();
+      rate(ticketId, scored.rating, 'ai-' + ticketId, { sessionId, verdict: scored.verdict });
+      return scored;
+    })();
+    grades.set(ticketId, { key, result });
+    try {
+      const scored = await result;
+      while (grades.size > 100) grades.delete(grades.keys().next().value);
+      return scored;
+    } catch (error) { grades.delete(ticketId); throw error; }
   });
-  const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
+  register('speak-review', async ({ ticketId, part }) => {
+    let text;
+    if (part === 'question') text = validTicket(ticketId).c.question;
+    if (part === 'feedback') text = (await grades.get(ticketId)?.result)?.feedback;
+    if (!text || !ctx.readAloud) fail('Review audio unavailable.');
+    return ctx.readAloud(text);
+  });
+  const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); grades.clear(); };
   ctx.cleanup(cleanup);
 }
 module.exports = { activate, pack, validateResult, estimate, instructions, resultSchema, validateSettings };

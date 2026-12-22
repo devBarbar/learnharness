@@ -1,4 +1,5 @@
 // Page-bound review, using only the public plugin UI and RPC contracts.
+import { aiReview } from './ai-review.js';
 import { uuid } from './uuid.js';
 const ratings = ["Again", "Hard", "Good", "Easy"];
 const ratingOptions = label => {
@@ -51,7 +52,10 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
     // Progress belongs to the logical session, not a replayable presentation.
-    let practiceIndex = 0;
+    let practiceIndex = 0, sessionId;
+    const refresh = () => {
+      try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }
+    };
     let handle, closed = false;
     const close = () => {
       if (closed) return;
@@ -142,12 +146,12 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         const pending = reset();
         footer.append(el("p", "fc-review-meta", "Loading next card…"));
         try {
-          const result = await ctx.call("next-review", scope);
+          const result = await ctx.call("next-review", sessionId ? { ...scope, sessionId } : scope);
           if (pending.aborted) return;
           const cs = reset();
           if (!result.ticket) {
             footer.append(el("p", "fc-review-meta", result.nextDue ? `No cards ready. Next due ${new Date(result.nextDue).toLocaleString()}.` : "No cards due in this selection."));
-            if (result.nextDue) {
+            if (result.nextDue && !sessionId) {
               const arm = () => {
                 if (cs.aborted) return;
                 const delay = result.nextDue - Date.now();
@@ -159,7 +163,16 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
           }
           const ticket = result.ticket;
           const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
+          const startAI = () => {
+            if (cs.aborted || revealed || revealBusy) return;
+            sessionId ??= uuid();
+            revealAction = null;
+            actions.replaceChildren();
+            error.textContent = "";
+            aiReview({ ctx, ticket, sessionId, signal: cs, answer, actions, error, button, onRated: refresh, nextReview });
+          };
           let revealButton, retryButton, revealBusy = false, ratingBusy = false;
+          if (sessionId) { startAI(); return; }
           const requests = new Map();
           const failed = cause => {
             if (cs.aborted) return;
@@ -199,7 +212,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                   if (!cs.aborted && !accepted) ratingButtons.forEach(handle => handle.update({ disabled: false }));
                 }
                 // Refresh is independent of whether this surface still exists.
-                try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }
+                refresh();
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
@@ -212,6 +225,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             }
           };
           revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
+          button(actions, "AI review", startAI, cs, { title: "Read questions and feedback aloud and grade automatically. Model and speech charges may apply." });
         } catch (cause) {
           if (pending.aborted) return;
           const cs = reset();

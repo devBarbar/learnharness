@@ -157,6 +157,15 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	assert.equal((await sendMobile({ ...patch, version: 1 })).status, 200);
 	assert.equal((await sendMobile({ action: "next-review", deckId: "one" })).status, 200);
 	assert.deepEqual(calls.at(-1), { action: "next-review", args: { deckIds: ["one"] } });
+	const sessionId = "11111111-2222-4333-8444-555555555555", ticketId = "22222222-2222-4333-8444-555555555555";
+	assert.equal((await sendMobile({ action: "next-review", deckId: "one", sessionId })).status, 200);
+	assert.deepEqual(calls.at(-1), { action: "next-review", args: { deckIds: ["one"], sessionId } });
+	assert.equal((await sendMobile({ action: "grade-review", sessionId, ticketId, response: "Partial", rating: 4 })).status, 200);
+	assert.deepEqual(calls.at(-1), { action: "grade-review", args: { sessionId, ticketId, response: "Partial" } });
+	assert.equal((await sendMobile({ action: "speak-review", ticketId, part: "feedback", text: "Injected" })).status, 200);
+	assert.deepEqual(calls.at(-1), { action: "speak-review", args: { ticketId, part: "feedback" } });
+	assert.equal((await sendMobile({ action: "speak-review", ticketId, part: "reference" })).status, 400);
+	assert.equal((await sendMobile({ action: "grade-review", sessionId, ticketId, response: " " })).status, 400);
 	handler.mock.restore();
 	const library = await (await mobileGet(new Request(api, { headers }))).json();
 	assert.equal(library.reasoning.token, status.token);

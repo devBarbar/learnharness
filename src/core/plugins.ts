@@ -157,6 +157,8 @@ export interface PluginBackendContext {
 	learning: PluginLearningData;
 	/** Host-authenticated raw model requests, scoped to activation; can incur cost. */
 	inference: PluginInference;
+	/** Generate temporary MP3 chunks with desktop speech settings. May incur API costs. */
+	readAloud?(text: string): Promise<Array<{ type: string; audio: string; speed: number }>>;
 	/** Persistent plugin conversations, not native data/chats sessions. */
 	agents: PluginAgentService;
 	/** Durable bounded tasks, independent of frontend views; can incur model cost. */

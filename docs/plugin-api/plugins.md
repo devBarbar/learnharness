@@ -275,6 +275,11 @@ export interface PluginBackendContext {
     cleanup(dispose: PluginCleanup): void;
     learning: PluginLearningData;
     inference: PluginInference;
+    readAloud?(text: string): Promise<Array<{
+        type: string;
+        audio: string;
+        speed: number;
+    }>>;
     agents: PluginAgentService;
     workers: PluginWorkerService;
     createBackgroundTool<T extends TSchema>(context: PluginToolContext, definition: PluginBackgroundTool<T>): AgentTool<T>;
@@ -301,6 +306,7 @@ export interface PluginBackendContext {
 - [cleanup](#pluginbackendcontext-cleanup)
 - [learning](#pluginbackendcontext-learning)
 - [inference](#pluginbackendcontext-inference)
+- [readAloud](#pluginbackendcontext-readaloud)
 - [agents](#pluginbackendcontext-agents)
 - [workers](#pluginbackendcontext-workers)
 - [createBackgroundTool](#pluginbackendcontext-createbackgroundtool)
@@ -374,6 +380,24 @@ Host-authenticated raw model requests, scoped to activation; can incur cost.
 ```ts
 inference: PluginInference;
 ```
+
+### PluginBackendContext readAloud
+
+Generate temporary MP3 chunks with desktop speech settings. May incur API costs.
+
+```ts
+readAloud?(text: string): Promise<Array<{
+    type: string;
+    audio: string;
+    speed: number;
+}>>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `text` | `string` |
+
+**Returns:** `Promise<Array<{         type: string;         audio: string;         speed: number;     }>>`.
 
 ### PluginBackendContext agents
 

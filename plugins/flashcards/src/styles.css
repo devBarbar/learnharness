@@ -100,3 +100,6 @@
 .fc-root .fc-model-overrides { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; }
 .fc-root .fc-model-row, .fc-root .fc-thinking-row { display: inline-flex; }
 @media (max-width: 600px) { .fc-library { padding: 10px; } .fc-root.fc-review-surface { padding: 40px 12px 24px; } .fc-root .fc-review-card { padding: 20px; } }
+.fc-root .fc-answer textarea.fc-input { box-sizing: border-box; min-height: 5.5rem; padding: 12px; text-align: left; }
+.fc-root .fc-answer .fc-review-meta { margin: 10px 0 0; }
+.fc-root .fc-answer p { overflow-wrap: anywhere; }

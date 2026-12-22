@@ -214,15 +214,28 @@ export function mobileReviewScope(deckId: unknown) {
 async function review(body: MobileRequest) {
 	try {
 		const host = await getPluginHost();
-		if (body.action === "next-review") return mobileJson(await host.call("flashcards", "next-review", mobileReviewScope(body.deckId)));
+		if (body.action === "next-review") {
+			const scope = mobileReviewScope(body.deckId);
+			return mobileJson(await host.call("flashcards", "next-review", body.sessionId === undefined ? scope : { ...scope, sessionId: body.sessionId }));
+		}
 		const ticketId = body.ticketId;
 		if (typeof ticketId !== "string" || !/^[a-f0-9-]{36}$/i.test(ticketId)) return mobileError("Invalid card.");
+		if (body.action === "grade-review") {
+			if (typeof body.response !== "string" || !body.response.trim() || body.response.length > 8000 ||
+				typeof body.sessionId !== "string" || !/^[a-f0-9-]{36}$/i.test(body.sessionId)) return mobileError("Invalid answer.");
+			return mobileJson(await host.call("flashcards", "grade-review", { ticketId, response: body.response, sessionId: body.sessionId }));
+		}
+		if (body.action === "speak-review" && (body.part === "question" || body.part === "feedback")) {
+			return mobileJson(await host.call("flashcards", "speak-review", { ticketId, part: body.part }));
+		}
 		if (body.action === "reveal-review") return mobileJson(await host.call("flashcards", "reveal-review", { ticketId }));
 		if (body.action === "rate-review" && [1, 2, 3, 4].includes(Number(body.rating))) {
 			return mobileJson(await host.call("flashcards", "rate-review", { ticketId, rating: body.rating, requestId: "ios-" + ticketId }));
 		}
 		return mobileError("Invalid rating.");
 	} catch {
+		if (body.action === "grade-review") return mobileError("Couldn’t grade this answer. Try again or refresh the card. Check the Flashcards model on the Mac.", 409);
+		if (body.action === "speak-review") return mobileError("Audio unavailable. Check Read aloud on the Mac.", 409);
 		return mobileError(body.action === "next-review" ? "Check that Flashcards is enabled on the desktop." : "This card changed or expired. Refresh your review.", 409);
 	}
 }
@@ -308,7 +321,7 @@ export async function mobilePost(req: Request) {
 	}
 	if (["card-library", "create-deck", "create-card", "edit-card", "card-sources", "preflight-cards",
 		"retry-card-file", "start-generation", "cancel-generation"].includes(body.action)) return cards(body);
-	if (["next-review", "reveal-review", "rate-review"].includes(body.action)) return review(body);
+	if (["next-review", "reveal-review", "rate-review", "grade-review", "speak-review"].includes(body.action)) return review(body);
 	// Complete asynchronous provider discovery before reading the session for
 	// an edit. Check liveness and the previous selection immediately before saving.
 	if (body.action === "set-tutor-model" || (body.action === "create" && body.tutorModel !== undefined))

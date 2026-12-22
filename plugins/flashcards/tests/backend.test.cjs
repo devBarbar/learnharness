@@ -89,7 +89,8 @@ function harness(t, initialGraph = graph('p1')) {
     h.dispose(); handlers = new Map(); controller = new AbortController();
     activate({ dataDirectory: directory, signal: controller.signal,
       workers: workers.service, learning: { graph: () => structuredClone(h.graph) },
-      inference: { catalog: async () => { h.catalogReads++; return h.resolveCatalog ? h.resolveCatalog() : structuredClone(h.catalog); } },
+      readAloud: text => h.speak(text),
+      inference: { complete: request => h.completeGrade(request), catalog: async () => { h.catalogReads++; return h.resolveCatalog ? h.resolveCatalog() : structuredClone(h.catalog); } },
       events: { emit() {} }, handle: (name, handler) => handlers.set(name, handler),
       cleanup: fn => { assert.equal(typeof fn, 'function'); cleanups.push(fn); },
     });
@@ -1236,4 +1237,90 @@ test('mobile deck retries are idempotent and successive scoped tickets stay in o
     await h.call('rate-review', { ticketId: ticket.id, rating: 4, requestId: 'rating-' + expected });
   }
   assert.equal((await h.call('next-review', {})).ticket.question, 'Unrelated');
+});
+
+const completion = (verdict, feedback = 'Short correction.') => ({
+  stopReason: 'stop', content: [{ type: 'text', text: JSON.stringify({ verdict, feedback }) }],
+});
+
+test('AI retry is scoped, repeats the same cue after three cards and never duplicates an introduction', async t => {
+  const ids = ['p1', 'p2', 'p3', 'p4', 'p5'];
+  const h = harness(t, graph(...ids));
+  await h.generate(...ids.map(id => cards(id, id + ' A', id + ' B')));
+  const sessionId = randomUUID();
+  const next = () => h.call('next-review', { sessionId });
+  const first = (await next()).ticket;
+  const submission = { ticketId: first.id, sessionId, response: 'My explanation', rating: 4 };
+  let calls = 0;
+  h.completeGrade = request => {
+    calls++;
+    assert.equal(request.model.id, 'cheap');
+    assert.deepEqual(JSON.parse(request.context.messages[0].content), {
+      question: first.question, reference: 'Answer: ' + first.question, response: submission.response,
+    });
+    return completion('partial');
+  };
+  h.speak = text => text;
+  assert.equal(await h.call('speak-review', { ticketId: first.id, part: 'question', text: 'injected' }), first.question);
+  await assert.rejects(h.call('speak-review', { ticketId: first.id, part: 'feedback' }));
+  const [a, b] = await Promise.all([h.call('grade-review', submission), h.call('grade-review', submission)]);
+  assert.deepEqual(a, b);
+  assert.equal(a.rating, 1);
+  assert.deepEqual(await h.call('grade-review', submission), a);
+  assert.equal(calls, 1);
+  assert.equal(await h.call('speak-review', { ticketId: first.id, part: 'feedback' }), a.feedback);
+  assert.equal(h.disk().reviews.length, 1);
+  assert.doesNotMatch(JSON.stringify(h.disk().reviews), /My explanation|Short correction/);
+  assert.equal((await next()).remaining, 5);
+  h.completeGrade = () => completion('excellent');
+  for (let i = 0; i < 3; i++) {
+    const { ticket } = await next();
+    assert.notEqual(ticket.propositionId, first.propositionId);
+    assert.equal((await h.call('grade-review', { ...submission, ticketId: ticket.id })).rating, 4);
+  }
+  assert.notEqual((await h.call('next-review', { sessionId: randomUUID() })).ticket.propositionId, first.propositionId);
+  const retry = (await next()).ticket;
+  assert.equal(retry.cueId, first.cueId);
+  h.completeGrade = () => completion('correct');
+  assert.equal((await h.call('grade-review', { ...submission, ticketId: retry.id })).rating, 3);
+  assert.equal(h.disk().reviews.at(-1).introduced, false);
+  assert.equal((await next()).remaining, 1);
+});
+
+test('short decks repeat incorrect and partial answers until passed, independent of the due clock', async t => {
+  const h = harness(t);
+  await h.generate(cards('p1', 'Why?'));
+  const sessionId = randomUUID();
+  for (const verdict of ['incorrect', 'partial', 'correct']) {
+    const { ticket } = await h.call('next-review', { sessionId });
+    h.completeGrade = () => completion(verdict);
+    await h.call('grade-review', { ticketId: ticket.id, sessionId, response: 'Attempt' });
+    assert.equal((await h.call('next-review')).ticket, null);
+  }
+  assert.equal((await h.call('next-review', { sessionId })).ticket, null);
+  assert.deepEqual(h.disk().reviews.map(r => r.rating), [1, 1, 3]);
+});
+
+test('AI errors preserve the ticket, reject revealed answers and fence changed cards during inference', async t => {
+  const h = harness(t);
+  await h.generate(cards('p1', 'Why?'));
+  const sessionId = randomUUID(), { ticket } = await h.call('next-review');
+  const payload = { ticketId: ticket.id, sessionId, response: 'A response' };
+  await assert.rejects(h.call('grade-review', { ...payload, response: '   ' }));
+  h.completeGrade = () => completion('pass');
+  await assert.rejects(h.call('grade-review', payload), /Could not grade/);
+  h.completeGrade = () => ({ ...completion('correct'), stopReason: 'error' });
+  await assert.rejects(h.call('grade-review', payload));
+  let finish;
+  h.completeGrade = () => new Promise(resolve => { finish = resolve; });
+  const pending = h.call('grade-review', payload);
+  await flush();
+  const p = h.state().propositions[0];
+  await h.call('save-cue', { propositionId: p.id, cueId: ticket.cueId, question: 'Updated?', answer: 'Updated.', version: p.version });
+  finish(completion('correct'));
+  await assert.rejects(pending, /changed elsewhere/);
+  const ticketId = (await h.call('next-review')).ticket.id;
+  await h.call('reveal-review', { ticketId });
+  await assert.rejects(h.call('grade-review', { ...payload, ticketId }));
+  assert.equal(h.disk().reviews.length, 0);
 });

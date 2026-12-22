@@ -26,6 +26,7 @@ import { parseSpeechSettingsBody } from "../src/server/settings-body.ts";
 import { extractFormulas, formulaReferences, sreLocale } from "../src/server/speech/math.ts";
 import { SPEECH_SCRIPT_SYSTEM_PROMPT, speechScriptInput } from "../src/server/speech/script.ts";
 import { speechList, speechPiece, speechSpeak } from "../src/server/speech/api.ts";
+import { readAloud } from "../src/server/speech/read-aloud.ts";
 import { speechStore } from "../src/store/speech.ts";
 import { settingsStore } from "../src/store/settings.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -160,6 +161,22 @@ function post(chatId: string, text: string): Request {
 		body: JSON.stringify({ chatId, text }),
 	});
 }
+
+it("reads short flashcards without a chat, using desktop voice, language and speed", async t => {
+	t.mock.method(settingsStore, "readSettings", () => ({
+		version: 1, speech: { voice: "cedar", speed: 1.5, instructions: "Sprache: Deutsch. Tempo: ruhig." },
+	}));
+	const text = "Which two properties make a graph a **tree**?";
+	const chunks = await readAloud(text, new AbortController().signal, async (piece, voice, instructions) => {
+		assert.equal(piece, text.replaceAll("**", ""));
+		assert.equal(voice, "cedar");
+		assert.match(instructions, /Tempo: ruhig/);
+		assert.doesNotMatch(instructions, /Sprache: Deutsch/);
+		return Buffer.from("mp3");
+	});
+	assert.deepEqual(chunks, [{ type: "chunk", audio: "bXAz", speed: 1.5 }]);
+	await assert.rejects(readAloud(text, AbortSignal.abort()), { name: "AbortError" });
+});
 
 describe("POST /api/speech", () => {
 	it("repairs a translated recording on Listen, then reuses the corrected audio", async t => {
