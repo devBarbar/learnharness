@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DefaultSources } from "./lesson-sources";
 import { DeleteGroupDialog, DeleteSessionDialog, folderDeleteCopy, type GroupDeletionTarget } from "@/components/delete-session-dialog";
+import { PerformanceGoals } from "./performance-goals";
 import { ResearchCourses } from "./research-course";
 import { useModelSetup } from "./setup-cta";
 import { SetupDialog } from "./setup-dialog";
@@ -919,6 +920,8 @@ function SessionsSidebar() {
 						<span className="sr-only">create a new practice session</span>
 					</button>
 					<ResearchCourses sidebar topic="" disabled={false} onDeleted={onGroupDeleted}
+						onSetup={configured && !zeroKeys ? undefined : () => setSetupOpen(true)} />
+					<PerformanceGoals sidebar disabled={false}
 						onSetup={configured && !zeroKeys ? undefined : () => setSetupOpen(true)} />
 				</PluginSidebarActions>
 				<SetupDialog open={setupOpen} onClose={() => setSetupOpen(false)} onDone={() => setSetupOpen(false)} />

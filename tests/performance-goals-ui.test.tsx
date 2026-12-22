@@ -34,6 +34,9 @@ test("the desktop goal dialog resumes the right chat and recovers after another 
 		await f.click(button("Refresh"));
 		assert.equal(dialog.querySelector("a")?.getAttribute("href"), "/chat/chat_resume");
 		assert.doesNotMatch(dialog.textContent!, /Goals changed/);
+		dialog.close = () => { dialog.open = false; };
+		await f.click(dialog.querySelector("a")!);
+		assert.equal(dialog.open, false);
 	} finally { await f.close(); }
 });
 
@@ -43,8 +46,8 @@ test("desktop goal sources use the native picker and save only confirmed changes
 	const goal = { id: "g", task: "Assess a trial", conditions: "No hints", criteria: "Cite the design", days: 7,
 		sessions: [], attempts: [], comparison: [], next: "Try the whole task unaided", sources: [file], unavailable: [file.path] };
 	const saved: unknown[] = [];
-	const f = await mountPluginChrome({ activate() {} }, <PerformanceGoals disabled={false} />, {
-		pathname: "/",
+	const f = await mountPluginChrome({ activate() {} }, <PerformanceGoals sidebar disabled={false} />, {
+		pathname: "/chat/chat_open",
 		prepareDom: ({ window }) => {
 			Object.defineProperty(window, "lh", { configurable: true, value: { chooseAttachmentFolder: async () => folder.path } });
 			return () => { Reflect.deleteProperty(window, "lh"); };
@@ -61,6 +64,7 @@ test("desktop goal sources use the native picker and save only confirmed changes
 		const dialog = document.querySelector("dialog")!;
 		dialog.showModal = () => { dialog.open = true; };
 		await f.click(button("Performance goals"));
+		assert.equal(button("Performance goals").getAttribute("aria-haspopup"), "dialog");
 		assert.ok(button("Add files") && button("Add folder"));
 		await f.click(dialog.querySelector<HTMLButtonElement>("nav button[aria-pressed]")!);
 		assert.match(dialog.textContent!, /Unavailable on this computer/);

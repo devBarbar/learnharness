@@ -12,7 +12,7 @@ const button = "rounded-xl border px-3 py-2 font-medium hover:bg-accent disabled
 const primary = "rounded-xl bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-50";
 type Save = (data: Record<string, unknown>) => Promise<boolean>;
 
-export function PerformanceGoals({ disabled, onSetup }: { disabled: boolean; onSetup?: () => void }) {
+export function PerformanceGoals({ disabled, onSetup, sidebar }: { disabled: boolean; sidebar?: boolean; onSetup?: () => void }) {
 	const modal = useRef<HTMLDialogElement>(null);
 	const router = useRouter();
 	const lock = useRef(false);
@@ -53,9 +53,11 @@ export function PerformanceGoals({ disabled, onSetup }: { disabled: boolean; onS
 		} finally { lock.current = false; setBusy(false); }
 	}
 	return <>
-		<button type="button" className="flex items-center gap-2 rounded-full border bg-card px-3 py-2 text-xs font-medium shadow-sm hover:bg-accent"
+		<button type="button" aria-haspopup="dialog" className={sidebar
+			? "col-span-full flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+			: "flex items-center gap-2 rounded-full border bg-card px-3 py-2 text-xs font-medium shadow-sm hover:bg-accent"}
 			disabled={disabled} onClick={() => { modal.current?.showModal(); void request(); }}>
-			<Target className="size-4" /> Performance goals
+			<Target className={sidebar ? "size-3 shrink-0" : "size-4"} aria-hidden /> Performance goals
 		</button>
 		<dialog ref={modal} aria-label="Performance goals" className="m-auto max-h-[85dvh] w-[52rem] max-w-[94vw] rounded-3xl border bg-background text-sm text-foreground shadow-xl backdrop:bg-black/35">
 			<div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-background px-6 py-4">
@@ -72,7 +74,7 @@ export function PerformanceGoals({ disabled, onSetup }: { disabled: boolean; onS
 						{g.task}<span className="mt-1 block text-xs text-muted-foreground">{g.next}</span>
 					</button>)}
 				</nav>
-				{goal ? <GoalDetail key={goal.id} goal={goal} save={request} /> :
+				{goal ? <GoalDetail key={goal.id} goal={goal} save={request} close={() => modal.current?.close()} /> :
 					<form className="space-y-4" onSubmit={e => {
 						e.preventDefault();
 						const fields = Object.fromEntries(new FormData(e.currentTarget));
@@ -97,7 +99,7 @@ export function PerformanceGoals({ disabled, onSetup }: { disabled: boolean; onS
 
 const sourceHint = "New attempts, coaching, and drills use these files and folders. Existing sessions keep their sources.";
 
-function GoalDetail({ goal, save }: { goal: GoalView; save: Save }) {
+function GoalDetail({ goal, save, close }: { goal: GoalView; save: Save; close: () => void }) {
 	const [editing, setEditing] = useState<{ goal: GoalView; sources: LessonSource[] }>();
 	// A refresh can replace the defaults from another device. Discard the old draft with them.
 	const draft = editing?.goal === goal ? editing.sources : undefined;
@@ -132,7 +134,7 @@ function GoalDetail({ goal, save }: { goal: GoalView; save: Save }) {
 			<p>Retry after {goal.days} days{goal.dueDate && " · Due " + goal.dueDate}</p>
 			<label className="block">Strategy for a new attempt (optional)<input className={field} maxLength={100} value={strategy} onChange={e => setStrategy(e.target.value)} placeholder="e.g. Draw a diagram" /></label>
 			{goal.pending ? <div className="flex flex-wrap gap-3">
-				<Link className="underline" href={"/chat/" + goal.pending}>Resume whole task</Link>
+				<Link onClick={close} className="underline" href={"/chat/" + goal.pending}>Resume whole task</Link>
 				<button onClick={() => {
 					if (confirm("Unlink this unfinished task? The chat stays in the library and earns no credit.")) void save({ op: "skip", chatId: goal.pending });
 				}}>Skip task</button></div> :
@@ -166,9 +168,9 @@ function GoalDetail({ goal, save }: { goal: GoalView; save: Save }) {
 		{goal.attempts.map(a => <div key={a.id} className="border-t pt-3">
 			<p className="text-xs text-muted-foreground">{new Date(a.at).toLocaleString()} · {a.chatId ? "Tutor" : "Self-report"}{a.gapHours != null && " · " + a.gapHours + "h since previous attempt"}</p>
 			<p className="font-medium">{a.result}{a.strategy && " · " + a.strategy}</p>
-			<p>{a.evidence}</p>{a.chatId && <Link className="underline" href={"/chat/" + a.chatId}>Open session</Link>}
+			<p>{a.evidence}</p>{a.chatId && <Link onClick={close} className="underline" href={"/chat/" + a.chatId}>Open session</Link>}
 		</div>)}
-		{goal.sessions.map(s => <Link className="block underline" key={s.chatId} href={"/chat/" + s.chatId}>{s.kind === "coach" ? "Coaching" : "Drill"} · {s.focus || new Date(s.at).toLocaleString()}</Link>)}
+		{goal.sessions.map(s => <Link onClick={close} className="block underline" key={s.chatId} href={"/chat/" + s.chatId}>{s.kind === "coach" ? "Coaching" : "Drill"} · {s.focus || new Date(s.at).toLocaleString()}</Link>)}
 		<button className="text-destructive" onClick={() => {
 			if (confirm("Delete this goal and its self-reports on all devices? Linked chats and their context stay in the library.")) void save({ op: "remove" });
 		}}>Delete goal</button>
