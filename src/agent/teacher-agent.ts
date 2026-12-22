@@ -625,11 +625,16 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
 	const gate = createPracticeGate(ctx);
 	if (gate.review || gate.goal) {
-		// Reviews and performance tasks must remain answerable on phone and tablet. No unrelated
-		// history, plugin questions, file readers or other problem formats.
-		const { problem, conclude } = practiceTools(ctx, gate);
+		// Keep the native problem format and scoring gate. Only goals with
+		// attached material need the same read-only tools as regular practice.
+		const { problem, conclude, read, ls, find, grep, pdf } = practiceTools(ctx, gate);
+		const allowed = [problem!, conclude!];
+		if (gate.goal && !gate.review && opts.lessonSources?.length) {
+			allowed.push(read!, ls!, find!, grep!);
+			if (pdf) allowed.push(pdf);
+		}
 		return baseAgentOptions("practice", { ...opts, pluginContributions: undefined, sessionMemory: undefined },
-			[problem!, conclude!], undefined, { gate, graphNodes: ctx.graphNodes });
+			allowed, undefined, { gate, graphNodes: ctx.graphNodes });
 	}
 	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, { gate, graphNodes: ctx.graphNodes });
 }

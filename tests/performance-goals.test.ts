@@ -601,3 +601,45 @@ test("goal defaults follow new attempts, drills and coaching across devices with
 	const race = await Promise.all([edit(cleared.revision, [file]), edit(cleared.revision, [directory])]);
 	assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
 });
+
+test("the real practice tutor can inspect nested goal sources and dispatch PDFs only with attached material", async () => {
+	const { createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+	const { createFauxCore } = await import("@earendil-works/pi-ai");
+	const faux = createFauxCore({});
+	const directory = path.join(fs.realpathSync(root), "Operating systems");
+	const slides = path.join(directory, "Slides");
+	fs.mkdirSync(slides, { recursive: true });
+	const pdf = path.join(slides, "Lecture.pdf");
+	fs.writeFileSync(pdf, "PDF job admission fixture");
+	fs.writeFileSync(path.join(slides, "Notes.md"), "scheduling");
+	let { revision } = await (await get()).json();
+	for (const attached of [true, false]) {
+		const sources = attached ? [{ path: directory, directory: true }] : [];
+		const created = await (await post({ op: "create", revision, ...definition, sources })).json();
+		revision = created.revision;
+		for (const kind of ["attempt", "drill"]) {
+			const started = await (await post({ op: "start", revision, id: created.selected, kind, strategy: "", focus: "Scheduling" })).json();
+			const { chatId } = started;
+			revision = started.revision;
+			const chat = stores.chatStore.getChat(chatId)!;
+			const jobs: string[] = [];
+			const agent = createPracticeAgent({
+				chatId, chatStore: stores.chatStore,
+				jobs: { chatId, jobStore: stores.jobStore, spawn: job => jobs.push(job.kind), searchAvailable: () => true },
+			}, { chatId, lessonSources: chat.lessonSources, engine: { model: faux.getModel(), streamFn: faux.streamSimple } });
+			const tools = new Map(agent.state.tools.map(tool => [tool.name, tool]));
+			assert.deepEqual([...tools.keys()].sort(), attached
+				? ["conclude", "find", "grep", "ls", "pdf", "problem", "read"] : ["conclude", "problem"]);
+			if (!attached) continue;
+			assert.ok(agent.state.systemPrompt.includes(JSON.stringify(directory)));
+			const list = await tools.get("ls")!.execute("list", { path: directory });
+			assert.match(JSON.stringify(list.content), /Slides/);
+			const found = await tools.get("find")!.execute("find", { path: directory, pattern: "**/*.pdf" });
+			assert.match(JSON.stringify(found.content), /Lecture\.pdf/);
+			const notes = await tools.get("read")!.execute("read", { path: path.join(slides, "Notes.md") });
+			assert.match(JSON.stringify(notes.content), /scheduling/);
+			await tools.get("pdf")!.execute("pdf", { path: pdf, question: "Which topics are covered?" });
+			assert.deepEqual(jobs, ["pdf"]);
+		}
+	}
+});
