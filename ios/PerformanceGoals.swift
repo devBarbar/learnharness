@@ -7,6 +7,8 @@ struct GoalLibrary: Decodable {
     struct Goal: Identifiable, Decodable {
         let id, task, conditions, criteria, next: String
         let days: Int
+        let sources: [LessonSource]?
+        let unavailable: [String]?
         let pending, dueDate: String?
         let attempts: [Attempt]
         let sessions: [SessionLink]
@@ -46,6 +48,10 @@ struct PerformanceGoals: View {
     @State private var issue: String?
     @State private var deleting = false
     @State private var skipping = false
+    @State private var newSources: [LessonSource] = []
+    @State private var draft = SourceDraft()
+    @State private var editingSources = false
+    @State private var sourceIssue: String?
 
     private var current: GoalLibrary.Goal? { library?.goals.first { $0.id == selected } }
 
@@ -89,6 +95,7 @@ struct PerformanceGoals: View {
         .task { await update() }
         .refreshable { await update() }
         .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $editingSources) { sourceEditor }
         .confirmationDialog("Unlink this task without credit? The chat stays in your library.", isPresented: $skipping, titleVisibility: .visible) {
             if let pending = current?.pending {
                 Button("Skip task") { change(["op": "skip", "chatId": pending]) }
@@ -99,14 +106,55 @@ struct PerformanceGoals: View {
         } message: { Text("Linked chats and their context stay in the library.") }
     }
 
+    private func sourceButton(_ items: [LessonSource], unavailable: [String] = []) -> some View {
+        Button {
+            draft = SourceDraft(items: items, unavailable: unavailable)
+            sourceIssue = nil
+            editingSources = true
+        } label: {
+            Label("Default sources (\(items.count))", systemImage: "paperclip")
+        }
+    }
+
+    private var sourceEditor: some View {
+        NavigationStack {
+            SourceForm(client: client, draft: $draft, folders: nil, submissionError: $sourceIssue) {
+                Section {
+                    Text("New attempts, coaching, and drills use these files and folders. Existing sessions keep their sources.")
+                        .foregroundStyle(.secondary)
+                }
+            } actions: { EmptyView() }
+            .disabled(busy)
+            .navigationTitle("Default sources")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { editingSources = false }.disabled(busy || draft.uploading)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(creating ? "Done" : "Save") {
+                        if creating {
+                            newSources = draft.items
+                            editingSources = false
+                        } else {
+                            change(["op": "sources", "sources": draft.items.map(\.payload)])
+                        }
+                    }.disabled(!draft.ready || busy)
+                }
+            }
+        }.interactiveDismissDisabled(busy || draft.uploading)
+    }
+
     private var editor: some View {
         Section {
             TextField("Whole task", text: $task, axis: .vertical)
             TextField("Conditions, e.g. paper available, no hints", text: $conditions, axis: .vertical)
             TextField("Success criteria", text: $criteria, axis: .vertical)
             Stepper("Retry after \(days) days", value: $days, in: 1...365)
+            sourceButton(newSources)
             Button("Save goal") {
-                change(["op": "create", "task": task, "conditions": conditions, "criteria": criteria, "days": days])
+                change(["op": "create", "task": task, "conditions": conditions, "criteria": criteria, "days": days,
+                        "sources": newSources.map(\.payload)])
             }.disabled(![task, conditions, criteria].allSatisfy { valid($0, limit: 500) })
         } header: { Text("What do you want to do on your own?") } footer: {
             Text("Up to 500 characters per field. For example, evaluate a paper’s causal claim and justify your verdict using the study design.")
@@ -119,6 +167,14 @@ struct PerformanceGoals: View {
             Text("Conditions · \(goal.conditions)")
             Text("Success criteria · \(goal.criteria)")
             Text("Retry after \(goal.days) days" + (goal.dueDate.map { " · Due " + $0 } ?? "")).foregroundStyle(.secondary)
+        }
+        Section {
+            sourceButton(goal.sources ?? [], unavailable: goal.unavailable ?? [])
+            if let missing = goal.unavailable, !missing.isEmpty {
+                Text("Skipping \(missing.count) unavailable sources until they reconnect.").font(.caption).foregroundStyle(.red)
+            }
+        } footer: {
+            Text("Used for new attempts, coaching, and drills. Existing sessions keep their sources.")
         }
         Section {
             TextField("Strategy for a new attempt (optional)", text: $strategy, axis: .vertical)
@@ -231,8 +287,9 @@ struct PerformanceGoals: View {
             if let body {
                 next = try await client.send(GoalLibrary.self, ["action": "goals", "request": body])
                 if body["op"] as? String == "create" {
-                    task = ""; conditions = ""; criteria = ""; days = 7; creating = false
+                    task = ""; conditions = ""; criteria = ""; days = 7; newSources = []; creating = false
                 }
+                if body["op"] as? String == "sources" { editingSources = false }
                 if body["op"] as? String == "log" { evidence = ""; result = "" }
             } else {
                 next = try await client.send(GoalLibrary.self, query: ["view": "goals"])
@@ -241,6 +298,10 @@ struct PerformanceGoals: View {
             let id = next.selected ?? selected
             choose(next.goals.contains { $0.id == id } ? id : "")
             if let chat = next.chatId { open(chat) }
-        } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        } catch {
+            guard !Task.isCancelled else { return }
+            if editingSources { sourceIssue = error.localizedDescription }
+            else { issue = error.localizedDescription }
+        }
     }
 }

@@ -53,7 +53,7 @@ export function AttachedSources({ items }: { items: LessonSource[] }) {
 	</>;
 }
 
-function SourceEditor({ items, change, unavailable }: { unavailable?: string[]; items: LessonSource[]; change: (next: LessonSource[]) => void }) {
+export function SourceEditor({ items, change, unavailable }: { unavailable?: string[]; items: LessonSource[]; change: (next: LessonSource[]) => void }) {
 	const input = useRef<HTMLInputElement>(null);
 	const [notice, setNotice] = useState("");
 	const add = (more: LessonSource[]) => {

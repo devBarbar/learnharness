@@ -70,7 +70,7 @@ test("desktop and mobile share goals, reject stale writes and preserve ordinary 
 	assert.equal(logged.goals[0].attempts[0].evidence, log.evidence);
 	assert.equal(logged.goals[0].comparison.length, 2);
 	stores.chatStore.deleteChat(chat.id);
-	const refreshed = await GET().json();
+	const refreshed = await (await GET()).json();
 	assert.equal(refreshed.goals[0].attempts.length, 1);
 	const retry = await (await post({ ...start, revision: logged.revision })).json();
 	assert.notEqual(retry.chatId, chat.id);
@@ -120,7 +120,7 @@ test("desktop and mobile share goals, reject stale writes and preserve ordinary 
 	assert.equal((await post({ op: "remove", revision: skip.revision, id })).status, 200);
 	assert.ok(stores.chatStore.getChat(coach.chatId));
 	assert.ok(!studyEvidence().events.some(e => e.chatId === unlinked.id), "deleting a goal must not restore skipped credit");
-	assert.deepEqual((await GET().json()).goals, []);
+	assert.deepEqual((await (await GET()).json()).goals, []);
 });
 
 test("only an acknowledged first task with work and no help earns independent credit", () => {
@@ -487,7 +487,7 @@ test("the prepared goal reaches the practice tutor and a fresh unaided answer ap
 	const { runningTurn } = await import("../src/server/turn-runs.ts");
 	const { mobileInput, mobileSession, revision } = await import("../src/server/companion/mobile-session.ts");
 	stores.settingsStore.writeSettings({ version: 1, models: { strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "low" } } });
-	const created = await (await post({ op: "create", revision: (await GET().json()).revision, ...definition })).json();
+	const created = await (await post({ op: "create", revision: (await (await GET()).json()).revision, ...definition })).json();
 	const { chatId } = await (await post({ op: "start", revision: created.revision, id: created.selected, kind: "attempt", strategy: "Outline", focus: "" })).json();
 	const current = () => stores.chatStore.getChat(chatId)!;
 	const faux = createFauxCore({});
@@ -521,7 +521,7 @@ test("the prepared goal reaches the practice tutor and a fresh unaided answer ap
 	assert.equal(result.attempts[0].result, "independent");
 	assert.equal(result.comparison[0].independent, 1);
 	assert.equal(result.pending, undefined);
-	const next = await (await post({ op: "start", revision: (await GET().json()).revision, id: result.id, kind: "attempt", strategy: "", focus: "" })).json();
+	const next = await (await post({ op: "start", revision: (await (await GET()).json()).revision, id: result.id, kind: "attempt", strategy: "", focus: "" })).json();
 	const { createPracticeGate, admitPracticeProblem } = await import("../src/agent/tools/practice.ts");
 	const gate = createPracticeGate({ chatId: next.chatId, chatStore: stores.chatStore });
 	assert.ok(admitPracticeProblem(gate, { statement: "ASSESS this  cohort study" })?.isError);
@@ -561,4 +561,43 @@ test("a report during an open retry cannot change its observed delay", () => {
 		attempts: [{ ...first, at: t + 9 * day }] }, id => id === earlier.id ? earlier : chat, t + 10 * day);
 	assert.equal(report.attempts[0]?.gapHours, 192);
 	assert.equal(report.comparison[0]?.delayed, 1);
+});
+
+test("goal defaults follow new attempts, drills and coaching across devices without changing prior chats", async () => {
+	const directory = { path: path.join(fs.realpathSync(root), "Papers"), directory: true };
+	fs.mkdirSync(directory.path);
+	const file = { path: path.join(directory.path, "Study.md"), directory: false };
+	fs.writeFileSync(file.path, "Study design");
+	const revision = (await (await GET()).json()).revision;
+	const create = { op: "create", revision, ...definition };
+	assert.equal((await post({ ...create, sources: Array(65).fill(file) })).status, 400);
+	assert.equal((await post({ ...create, sources: [{ ...file, path: "../notes" }] })).status, 409);
+	assert.equal((await post({ ...create, sources: [{ ...file, directory: true }] })).status, 409);
+	const created = await (await post({ ...create, sources: [file, directory, file] })).json();
+	const id = created.selected;
+	const defaults = [file, directory];
+	assert.deepEqual(created.goals[0].sources, defaults);
+	const start = { op: "start", id, kind: "attempt", strategy: "", focus: "" };
+	const first = await (await post({ ...start, revision: created.revision })).json();
+	assert.deepEqual(stores.chatStore.getChat(first.chatId)?.lessonSources, defaults);
+	fs.unlinkSync(file.path);
+	const offline = await (await GET()).json();
+	assert.deepEqual(offline.goals[0].unavailable, [file.path]);
+	const coach = await (await post({ ...start, revision: first.revision, kind: "coach" })).json();
+	assert.deepEqual(stores.chatStore.getChat(coach.chatId)?.lessonSources, [directory]);
+	const edit = (revision: string, sources: unknown[]) => POST(new Request(url, { method: "POST",
+		headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "sources", revision, id, sources }) }));
+	assert.equal((await edit(first.revision, [])).status, 409);
+	const saved = await (await edit(coach.revision, [file])).json();
+	assert.deepEqual(saved.goals[0].unavailable, [file.path]);
+	fs.writeFileSync(file.path, "Restored");
+	const drill = await (await post({ ...start, revision: saved.revision, kind: "drill", focus: "Bias" })).json();
+	assert.deepEqual(stores.chatStore.getChat(drill.chatId)?.lessonSources, [file]);
+	const cleared = await (await edit(drill.revision, [])).json();
+	assert.deepEqual((await (await get()).json()).goals[0].sources, []);
+	const resumed = await (await post({ ...start, revision: cleared.revision })).json();
+	assert.equal(resumed.chatId, first.chatId);
+	assert.deepEqual(stores.chatStore.getChat(first.chatId)?.lessonSources, defaults);
+	const race = await Promise.all([edit(cleared.revision, [file]), edit(cleared.revision, [directory])]);
+	assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
 });

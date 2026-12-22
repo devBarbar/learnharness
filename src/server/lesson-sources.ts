@@ -72,7 +72,7 @@ function resolver(drives: string[], policy: ResolvedFileAccessPolicy) {
 	};
 }
 
-async function inspectSources(raw: LessonSource[], defaults: LessonSource[], keepMissing = false) {
+export async function inspectSources(raw: LessonSource[], defaults: LessonSource[], keepMissing = false) {
 	if (!raw.length) return { sources: [], unavailable: [], rejected: [] };
 	const drives = await localDrives();
 	const resolve = resolver(drives, await sourcePolicy(drives));
@@ -102,7 +102,7 @@ async function inspectSources(raw: LessonSource[], defaults: LessonSource[], kee
 	return { sources: [...sources.values()], unavailable: [...unavailable], rejected: [...rejected] };
 }
 
-function invalid(paths: string[]) {
+export function invalidSources(paths: string[]) {
 	return json({ error: "Cannot access these sources. Check file access or remove them. " + paths.join(", "), invalid: paths }, 409);
 }
 
@@ -125,7 +125,7 @@ export async function folderSources(body: Input) {
 		// Editing another default must not discard a disconnected drive.
 		// Only previously saved entries may stay while inaccessible.
 		const checked = await inspectSources(body.sources, current.sources, true);
-		if (checked.rejected.length) return invalid(checked.rejected);
+		if (checked.rejected.length) return invalidSources(checked.rejected);
 		const sources = checked.sources;
 		// Never overwrite concurrent moves, new sessions or changes to defaults.
 		const latest = stores.sourceOrganizationStore.read();
@@ -154,7 +154,7 @@ export async function createWithSources(title: string, kind: "practice" | undefi
 		const raw = body.sources === undefined ? folder?.defaultSources ?? [] : body.sources;
 		if (!isLessonSources(raw)) return unavailable();
 		const checked = await inspectSources(raw, folder?.defaultSources ?? []);
-		if (checked.rejected.length) return invalid(checked.rejected);
+		if (checked.rejected.length) return invalidSources(checked.rejected);
 		const sources = checked.sources;
 		const latest = folder && stores.sourceOrganizationStore.read();
 		const target = latest?.folders.find(f => f.id === folder?.id);

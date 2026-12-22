@@ -2,13 +2,15 @@ import { z } from "zod";
 import type { ChatRecord, SideChatMessage } from "./contracts/chat.ts";
 import { displayedReference, normalizedTask, practiceEvidence } from "./practice-evidence.ts";
 import { projectSessionEvidence, type SessionEvidence } from "./session-evidence.ts";
+import { isLessonSources, type LessonSource } from "./source-organization.ts";
 import { reviewDate } from "./spaced-reasoning.ts";
 
 const required = (max: number) => z.string().trim().min(1).max(max);
 const strategy = z.string().trim().max(100);
+const sources = z.custom<LessonSource[]>(isLessonSources);
 const definition = z.object({
 	task: required(500), conditions: required(500), criteria: required(500),
-	days: z.number().int().min(1).max(365),
+	days: z.number().int().min(1).max(365), sources: sources.optional(),
 });
 const external = z.object({
 	strategy, evidence: required(3000), result: z.enum(["independent", "assisted", "missed"]),
@@ -28,6 +30,7 @@ export type GoalLibrary = z.infer<typeof goalLibrary>;
 export type Goal = GoalLibrary["goals"][number];
 export const goalAction = z.discriminatedUnion("op", [
 	definition.extend({ op: z.literal("create"), revision: id }),
+	z.object({ op: z.literal("sources"), id, revision: id, sources }),
 	external.extend({ op: z.literal("log"), id, revision: id }),
 	session.extend({ op: z.literal("start"), id, revision: id }),
 	z.object({ op: z.literal("remove"), id, revision: id }),
@@ -185,7 +188,7 @@ export function goalView(goal: Goal, read: (id: string) => ChatRecord | null, no
 	return { ...goal, attempts: attempts.reverse(), sessions: sessions.reverse(), comparison: [...groups.values()],
 		exposed: exposed.reverse(), exposures, pending, next, ready, dueDate: due && reviewDate(due) };
 }
-export type GoalView = Omit<ReturnType<typeof goalView>, "exposed" | "exposures">;
+export type GoalView = Omit<ReturnType<typeof goalView>, "exposed" | "exposures"> & { unavailable?: string[] };
 export type GoalsResponse = { revision: string; goals: GoalView[]; chatId?: string; selected?: string };
 
 export function goalPrompt(goal: ReturnType<typeof goalView>, request: Goal["sessions"][number]) {
