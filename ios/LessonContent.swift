@@ -15,7 +15,9 @@ struct Prose: View {
         entries = [.init(role: role, text: text)]
     }
     var onPassage: ((URL) -> Void)?
-    init(entries: [Session.Entry], onPassage: ((URL) -> Void)? = nil) {
+    var onListen: ((String) -> Void)?
+    init(entries: [Session.Entry], onListen: ((String) -> Void)? = nil, onPassage: ((URL) -> Void)? = nil) {
+        self.onListen = onListen
         self.entries = entries
         self.onPassage = onPassage
     }
@@ -24,7 +26,7 @@ struct Prose: View {
         if failed {
             Text(entries.map(\.text).joined(separator: "\n\n")).textSelection(.enabled)
         } else {
-            LessonContent(document: .prose(entries), onPassage: onPassage, onHeight: { height = $0 }, onError: { failed = true })
+            LessonContent(document: .prose(entries), onListen: onListen, onPassage: onPassage, onHeight: { height = $0 }, onError: { failed = true })
                 .frame(maxWidth: .infinity).frame(height: height)
                 .preference(key: ContentHeight.self, value: height)
         }
@@ -56,6 +58,7 @@ struct LessonContent: UIViewRepresentable {
 
     let document: Document
     var compact = false
+    var onListen: ((String) -> Void)?
     var onPassage: ((URL) -> Void)?
     var onHeight: (CGFloat) -> Void = { _ in }
     var onError: () -> Void = {}
@@ -69,6 +72,7 @@ struct LessonContent: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(context.coordinator, name: "height")
+        if onListen != nil { config.userContentController.add(context.coordinator, name: "listen") }
         let view = WKWebView(frame: .zero, configuration: config)
         view.isOpaque = false
         view.backgroundColor = .clear
@@ -89,6 +93,7 @@ struct LessonContent: UIViewRepresentable {
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "height")
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "listen")
         view.navigationDelegate = nil
         view.stopLoading()
     }
@@ -141,7 +146,14 @@ struct LessonContent: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, let height = message.body as? Double, height.isFinite else { return }
+            guard message.frameInfo.isMainFrame else { return }
+            if message.name == "listen" {
+                guard let key = message.body as? String, case .prose(let entries) = parent.document,
+                      entries.contains(where: { $0.role == "assistant" && $0.speechKey == key }) else { return }
+                parent.onListen?(key)
+                return
+            }
+            guard let height = message.body as? Double, height.isFinite else { return }
             parent.onHeight(max(1, CGFloat(height)))
         }
     }

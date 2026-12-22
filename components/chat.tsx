@@ -63,6 +63,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { JobsContext } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
+import { notifySettingsSaved } from "@/components/settings-signal";
 import {
 	isProviderKeyRefusal,
 	firstSourceTextParts,
@@ -1744,6 +1745,7 @@ export function Chat({
 		setCompacting(p.running);
 	});
 	useServerEvent("record-changed", (p) => {
+		if (p.chatId === chatId && p.modelChanged) notifySettingsSaved("models");
 		// The silent dismissal write (A2, 2026-10-03): no turn ever ran, so
 		// only the record moved. Other tabs and post-error windows adopt;
 		// our OWN dismissal already rendered its optimistic append — syncing

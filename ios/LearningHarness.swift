@@ -70,6 +70,8 @@ struct Home: View {
     @State private var supportsSources = false
     @State private var defaultsFolder: SessionFolder?
     @State private var sourceDraft = SourceDraft()
+    @State private var tutorModel: TutorChoice?
+    @State private var choosingTutor = false
     @State private var collapsed: Set<String> = []
     @State private var editing: SessionEdit?
     @State private var pendingDeletion: Lesson?
@@ -205,11 +207,17 @@ struct Home: View {
                         Text("Practice").tag("practice")
                     }.pickerStyle(.segmented)
                     TextField("Session title", text: $title)
+                    Button { choosingTutor = true } label: {
+                        LabeledContent("Tutor model", value: tutorModel?.label ?? "Desktop default")
+                    }
                     if kind == "practice" && !selection.isEmpty { Text(selection.count == 1 ? "1 concept selected" : "\(selection.count) concepts selected").foregroundStyle(.secondary) }
                 } actions: {
                     Button("Create session") { Task { await create() } }
                         .disabled(saving || !sourceDraft.ready || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }.disabled(saving).navigationTitle("New session")
+                    .sheet(isPresented: $choosingTutor) {
+                        TutorModelPicker(client: client, chatID: nil, draft: tutorModel) { tutorModel = $0 }
+                    }
                     .toolbar { Button("Cancel") { creating = false }.disabled(saving || sourceDraft.uploading) }
             }.interactiveDismissDisabled(saving || sourceDraft.uploading).presentationDetents([.medium, .large])
         }
@@ -223,6 +231,7 @@ struct Home: View {
     }
 
     private func begin(_ mode: String, _ ids: [String] = [], folder: SessionFolder? = nil) {
+        tutorModel = nil
         sourceDraft = SourceDraft(folderID: folder?.id)
         kind = mode
         selection = ids
@@ -511,6 +520,7 @@ struct Home: View {
         defer { saving = false }
         do {
             var payload: [String: Any] = ["action": "create", "title": title, "kind": kind]
+            if let tutorModel { payload["tutorModel"] = tutorModel.payload }
             sourceDraft.apply(to: &payload)
             if kind == "practice" && !selection.isEmpty { payload["concepts"] = selection }
             let created = try await client.send(Created.self, payload)

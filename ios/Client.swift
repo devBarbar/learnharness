@@ -34,6 +34,8 @@ struct Failure: Decodable, LocalizedError {
 }
 
 struct Session: Decodable {
+    let tutorModel: TutorChoice?
+    let modelVersion: String?
     let lessonSources: [LessonSource]?
     struct CourseBinding: Decodable { let courseId: String; let lessonId: String? }
     let course: CourseBinding?
@@ -41,6 +43,7 @@ struct Session: Decodable {
     struct Entry: Codable, Equatable {
         let role, text: String
         var image: String? = nil
+        var speechKey: String? = nil
     }
     struct Plan: Codable, Equatable {
         struct Node: Codable, Equatable { let id, title, status: String }
@@ -251,6 +254,40 @@ struct Client {
     }
 
     struct Unchanged: Error {}
+    func listen(id: String, key: String, receive: @MainActor (SpeechPart) -> Void) async throws {
+        var request = URLRequest(url: try Self.url("/api/mobile"), timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue(token, forHTTPHeaderField: "X-LearnHarness-Mobile")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["action": "listen", "id": id, "speechKey": key])
+        try await readSpeech(request, retries: 20, receive: receive)
+    }
+
+    private func readSpeech(_ request: URLRequest, retries: Int, receive: @MainActor (SpeechPart) -> Void) async throws {
+        let (bytes, response) = try await Self.transport.bytes(for: request)
+        // Desktop auto-read may already be generating this reply. Wait for
+        // its cached audio without retrying a failed or partial stream.
+        if (response as? HTTPURLResponse)?.statusCode == 409, retries > 0 {
+            bytes.task.cancel()
+            try await Task.sleep(for: .seconds(2))
+            return try await readSpeech(request, retries: retries - 1, receive: receive)
+        }
+        defer { bytes.task.cancel() }
+        let decoder = JSONDecoder()
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            let data = Data(line.utf8)
+            try check(data, response)
+            let part = try decoder.decode(SpeechPart.self, from: data)
+            if part.type == "done" { return }
+            guard part.type == "chunk", part.audio != nil else {
+                throw Failure(error: "Couldn’t prepare audio. Check Read aloud on the Mac.")
+            }
+            await receive(part)
+        }
+        throw Failure(error: "Audio was interrupted. Try again.")
+    }
+
     func session(_ id: String, previous: Session?) async throws -> Session {
         var query = ["id": id]
         if let previous {

@@ -35,3 +35,6 @@ table { border-collapse: collapse; font-size: .94em; overflow-wrap: normal; }
 td, th { text-align: left; vertical-align: top; border: 1px solid rgba(128,128,128,.56); padding: .38em .48em; }
 td code, th code { white-space: nowrap; }
 th { background: rgba(128,128,128,.1); }
+.listen { display: inline-flex; align-items: center; gap: .5em; background: transparent; color: var(--accent); border: none; font: 600 .86em -apple-system, sans-serif; min-height: 44px; padding: 0 .75em 0 0; }
+.listen::before { content: ""; border: .38em solid transparent; border-left: .61em solid currentColor; border-right: 0; }
+.listen:active { opacity: .6; }

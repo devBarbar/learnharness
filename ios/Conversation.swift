@@ -10,6 +10,9 @@ struct Conversation: View {
     let reload: () async -> Void
     let openLesson: (String) -> Void
     @State private var showCourse = false
+    @State private var choosingTutor = false
+    @StateObject private var audio = TutorAudio()
+    @AppStorage("readTutorReplies") private var autoRead = false
     @State private var passage: URL?
     private var german: Bool {
         guard let session, session.course != nil else { return false }
@@ -45,7 +48,11 @@ struct Conversation: View {
         let retry = s.readOnly != true && (legacy || answer.hasSuffix("with the same papers.") || answer.hasSuffix("mit denselben Quellen erneut."))
         let explanation = german ? "Deine Antwort ist gespeichert. Wir können hier weitermachen." : "Your answer is saved. We can continue from here."
         let entries = retry ? Array(s.items.dropLast()) + [Session.Entry(role: "assistant", text: explanation)] : s.items
-        Prose(entries: s.course != nil && s.readOnly != true && s.plan != nil ? entries.filter { $0.role != "plan" } : entries) { url in
+        let visible = s.course != nil && s.readOnly != true && s.plan != nil ? entries.filter { $0.role != "plan" } : entries
+        Prose(entries: visible, onListen: { key in
+            guard !composing else { return }
+            audio.listen(key, client: client, id: id)
+        }) { url in
             if let binding = s.course, url.path.hasPrefix("/api/research/" + binding.courseId + "/papers/"),
                s.items.contains(where: { $0.role == "assistant" && $0.text.contains("](" + url.path + "?" + (url.query ?? "") + ")") }) {
                 passage = url
@@ -156,6 +163,7 @@ struct Conversation: View {
             .refreshable { await refresh() }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
+                    TutorAudioControls(audio: audio)
                     if !voicePreview.isEmpty { Label(voicePreview, systemImage: "waveform").font(.callout).lineLimit(3).truncationMode(.head) }
                     if text.utf16.count > 32000 { Text("Shorten the draft to 32,000 characters before sending.").foregroundStyle(.red) }
                     if let error = offline ?? issue {
@@ -186,6 +194,14 @@ struct Conversation: View {
             if let session {
                 ToolbarItem(placement: .principal) {
                     Menu {
+                        Button { typing = false; choosingTutor = true } label: {
+                            Label("Tutor model", systemImage: "cpu")
+                            Text(session.tutorModel?.label ?? "Choose a model")
+                        }.disabled(session.busy || sending || composing)
+                        Toggle(isOn: $autoRead) {
+                            Label("Read new replies aloud", systemImage: "speaker.wave.2")
+                            Text("Uses desktop speech settings. API charges may apply.")
+                        }
                         if let sources = session.lessonSources, !sources.isEmpty {
                             Button { typing = false; showingSources = true } label: {
                                 Label("Session sources (\(sources.count))", systemImage: "paperclip")
@@ -203,7 +219,7 @@ struct Conversation: View {
                             }
                             if session.course == nil, let folder = session.folder { FolderLabel(folder: folder) }
                         }.frame(minHeight: 44)
-                    }.disabled(offline != nil || session.readOnly == true).accessibilityHint("Rename or move this session")
+                    }.disabled(offline != nil || session.readOnly == true).accessibilityHint("Tutor model, audio and session options")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -222,6 +238,12 @@ struct Conversation: View {
                 }
             }
         }
+        .sheet(isPresented: $choosingTutor) {
+            TutorModelPicker(client: client, chatID: id, draft: nil) { _ in await refresh() }
+        }
+        .onChange(of: autoRead) { _, enabled in if !enabled { audio.stop() } }
+        .onChange(of: composing) { _, active in if active { audio.stop() } }
+        .onDisappear { audio.stop() }
         .sheet(isPresented: $showingSources) {
             NavigationStack {
                 List(session?.lessonSources ?? []) { SourceRow(source: $0) }
@@ -357,6 +379,7 @@ struct Conversation: View {
                 text = starter
             }
             let changed = session != nil && next.metadata != session?.metadata
+            audio.update(next, client: client, id: id, enabled: autoRead && !composing && next.readOnly != true)
             session = next
             offline = nil
             if changed { await reload() }
@@ -371,12 +394,13 @@ struct Conversation: View {
         sending = true
         request += 1
         issue = nil
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "action": action, "id": id, "revision": session.revision,
             "target": session.question?.id ?? session.problem?.id ?? "",
             "text": skip || action == "resume-lesson" ? "" : text, "values": skip ? [] : Array(choices),
             "confidence": confidence, "dontKnow": skip
         ]
+        if let version = session.modelVersion { payload["modelVersion"] = version }
         Task {
             do {
                 _ = try await client.send(Receipt.self, payload)

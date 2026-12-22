@@ -28,7 +28,7 @@ export interface ServerEvents {
 	/** A chat's record changed WITHOUT a turn (the silent dismissal write).
 	 *  Same notify-then-fetch contract as the turn events: open views of
 	 *  the chat refetch and adopt the durable record. */
-	"record-changed": { chatId: string };
+	"record-changed": { chatId: string; modelChanged?: boolean };
 	/** Context compaction started or finished for this chat. While running is
 	 * true, the server gates model interaction and the client disables related
 	 * composer/dock submission. This is live state, not a persisted marker. */

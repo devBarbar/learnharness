@@ -29,6 +29,9 @@ import { sourceDirectory, SourceOrganizationInputError } from "../source-organiz
 import { deleteResearchCourse, researchGet, researchPost, researchPaper } from "../research-courses.ts";
 import { CourseError } from "../../store/research-courses.ts";
 import { deleteIdleSessions } from "../chats.ts";
+import { refreshConnectionCatalog } from "../model-catalog.ts";
+import { parseTutorChoice, tutorCatalog, tutorSelection } from "./mobile-models.ts";
+import { mobileSpeech } from "./mobile-speech.ts";
 
 function lesson(id: unknown) {
 	return typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? stores.chatStore.getChat(id) : null;
@@ -37,6 +40,13 @@ function lesson(id: unknown) {
 export async function mobileGet(req: Request) {
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
 	const params = new URL(req.url).searchParams;
+	if (params.get("view") === "models") {
+		await refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
+		const chat = lesson(params.get("id"));
+		if (params.has("id") && !chat) return mobileError("Lesson not found.", 404);
+		if (isCourseHistory(chat?.course)) return mobileError("Course history is read-only.", 409);
+		return mobileJson(tutorCatalog(chat ?? undefined));
+	}
 	if (params.get("view") === "courses") return researchGet(params, params.get("courseId") ?? undefined);
 	if (params.get("view") === "passage") {
 		params.set("view", "text");
@@ -79,7 +89,8 @@ export async function mobileGet(req: Request) {
 		const id = placementOf(state, chat.id)?.folderId;
 		folder = id ? folderLabels(state).find(f => f.id === id) : null;
 	} catch { /* A damaged graph must not block reading a lesson. */ }
-	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder])).digest("hex");
+	const selection = tutorSelection(chat);
+	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder, selection.modelVersion])).digest("hex");
 	if ((!params.has("metadata") || params.get("metadata") === metadata) &&
 		params.get("revision") === revision(chat) && params.get("busy") === String(busy) && params.get("failed") === String(failed)) {
 		return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
@@ -87,7 +98,7 @@ export async function mobileGet(req: Request) {
 	// A live settlement error can add a synthetic display-only message.
 	// Polling and writes always use the durable record's revision.
 	const session = mobileSession({ ...chat, messages: projectNativePoseMessages(chat) });
-	return mobileJson({ ...session, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, failureReason, metadata, folder });
+	return mobileJson({ ...session, ...selection, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, failureReason, metadata, folder });
 }
 
 type CardLibrary = {
@@ -298,24 +309,42 @@ export async function mobilePost(req: Request) {
 	if (["card-library", "create-deck", "create-card", "edit-card", "card-sources", "preflight-cards",
 		"retry-card-file", "start-generation", "cancel-generation"].includes(body.action)) return cards(body);
 	if (["next-review", "reveal-review", "rate-review"].includes(body.action)) return review(body);
+	// Complete asynchronous provider discovery before reading the session for
+	// an edit. Check liveness and the previous selection immediately before saving.
+	if (body.action === "set-tutor-model" || (body.action === "create" && body.tutorModel !== undefined))
+		await refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
 	if (body.action === "create") {
 		if (body.kind !== "teach" && body.kind !== "practice") return mobileError("Choose a session type.");
 		if (typeof body.title !== "string" || !body.title.trim() || body.title.length > 200) return mobileError("Enter a title.");
 		const strong = stores.settingsStore.readSettings()?.models?.strong;
+		const choice = body.tutorModel === undefined ? undefined : parseTutorChoice(body.tutorModel);
+		if (choice instanceof Response) return choice;
 		const selection = body.concepts === undefined ? undefined : studySelection(body.concepts, body.kind === "practice");
 		if (body.concepts !== undefined && !selection) return mobileError("Refresh the knowledge graph.", 409);
 		const chat = await createWithSources(titleFromPrompt(body.title), body.kind === "practice" ? "practice" : undefined, body);
 		if (chat instanceof Response) return chat;
 		if (selection) stores.chatStore.saveMessages(chat.id, [selection]);
-		if (strong?.model) stores.chatStore.saveSettings(chat.id, {
+		if (choice) stores.chatStore.saveSettings(chat.id, choice);
+		else if (strong?.model) stores.chatStore.saveSettings(chat.id, {
 			model: { provider: strong.model.provider, id: strong.model.id }, thinkingLevel: strong.thinkingLevel,
 		});
 		return mobileJson({ id: chat.id, skippedSources: chat.skippedSources });
 	}
 	const chat = lesson(body.id);
 	if (!chat) return mobileError("Lesson not found.", 404);
+	if (body.action === "listen") return mobileSpeech(chat, body.speechKey, req.signal);
 	if (isCourseHistory(chat.course)) return mobileError("Course history is read-only.", 409);
 	if (isTurnRunning(chat.id)) return mobileError("The tutor is responding.", 409);
+	if ((body.action === "set-tutor-model" || body.modelVersion !== undefined) && body.modelVersion !== tutorSelection(chat).modelVersion)
+		return mobileError("The tutor model changed on another device. Check the current model and try again.", 409);
+	if (body.action === "set-tutor-model") {
+		if (compactionInFlight(chat.id)) return mobileError("Wait for the lesson summary to finish.", 409);
+		const settings = parseTutorChoice(body.tutorModel, chat);
+		if (settings instanceof Response) return settings;
+		stores.chatStore.saveSettings(chat.id, settings);
+		emit("record-changed", { chatId: chat.id, modelChanged: true });
+		return mobileJson({ ok: true });
+	}
 	if (body.action === "skip-reasoning") {
 		if (!reasoningTarget(chat.messages) || projectNativePoseMessages(chat) !== chat.messages || typeof body.target !== "string" ||
 			body.revision !== revision(chat) || compactionInFlight(chat.id)) return mobileError("Refresh this review.", 409);

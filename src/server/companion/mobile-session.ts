@@ -7,6 +7,7 @@ import { activeProblemOf, activeProblemOccurrenceOf, pendingPluginQuestionOf, pe
 import { QUESTION_TOOLS, toolQuestionKind } from "../../core/pending.ts";
 import { buildAnswer, unansweredQuestionText, questionDataFromCall, toClientQuestion, type QuestionAnswerData, type QuizToolInput } from "../../core/question-core.ts";
 import { projectView } from "../../core/view.ts";
+import { speechKey } from "../../core/speech.ts";
 import { practiceStarter, reasoningAttempt, reasoningTarget } from "../../core/spaced-reasoning.ts";
 
 export function revision(chat: ChatRecord) {
@@ -44,11 +45,14 @@ export function mobileMath(text: string) {
 }
 
 /** Emit only student-facing material. Raw tool inputs include unrevealed answers. */
-export function mobileSession(chat: ChatRecord) {
+export function mobileSession(chat: ChatRecord, tutorTexts?: Map<string, string>) {
 	const readOnly = isCourseHistory(chat.course);
-	const items: { role: string; text: string; image?: string }[] = [];
+	const items: { role: string; text: string; image?: string; speechKey?: string }[] = [];
 	function add(role: string, text: unknown) {
-		if (typeof text === "string" && text.trim()) items.push({ role, text: mobileMath(text) });
+		if (typeof text !== "string" || !text.trim()) return;
+		const key = role === "assistant" ? speechKey(text) : undefined;
+		if (key) tutorTexts?.set(key, text);
+		items.push({ role, text: mobileMath(text), ...(key ? { speechKey: key } : {}) });
 	}
 	const problem = activeProblemOf(chat.messages);
 	const current = pending(chat);
