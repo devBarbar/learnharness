@@ -28,7 +28,7 @@ test("the desktop goal dialog resumes the right chat and recovers after another 
 		dialog.showModal = () => { dialog.open = true; };
 		await f.click(button("Performance goals"));
 		await f.click(button("Assess a trial"));
-		await f.click(Array.from(dialog.querySelectorAll("section button")).find(b => b.textContent === "Try the whole task")!);
+		await f.click(Array.from(dialog.querySelectorAll<HTMLButtonElement>("section button")).find(b => b.textContent === "Try the whole task")!);
 		assert.equal(started, true);
 		assert.match(dialog.textContent!, /Goals changed/);
 		await f.click(button("Refresh"));
