@@ -408,13 +408,16 @@ test("approved lesson → starting point → coaching → fresh application → 
 		const response = await handleChatRequest(new Request("http://test/api/chat", {
 			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId, input }),
 		}), opts => createTeacherAgent({ chatId, chatStore, jobStore, spawn: () => {} }, {
-			...opts, toolToggles: { explain: true }, engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+			...opts, toolToggles: { explain: true },
+			engine: { model: opts.recall?.requested ? { ...faux.getModel(), id: "claude-test" } : faux.getModel(), streamFn: faux.streamSimple },
 		}));
 		assert.equal(response.status, 200);
 		const handle = runningTurn(chatId);
-		if (handle) await new Response(handle.subscribe()).text();
+		assert.ok(handle);
+		return new Response(handle.subscribe()).text();
 	};
 	const pose = (checkpoint: string, text: string) => fauxAssistantMessage([
+		{ type: "thinking", thinking: "Exam solution", thinkingSignature: Buffer.from("narration").toString("base64") },
 		fauxToolCall("explain", { ...question, checkpoint, question: text, correctAnswer: "Private key. Reasoning 60, result 40." }, { id: checkpoint }),
 	], { stopReason: "toolUse" });
 	function respond(target: string) {
@@ -427,9 +430,9 @@ test("approved lesson → starting point → coaching → fresh application → 
 	const mark = (id: string, scorePercent: number, pause = false) => fauxAssistantMessage([
 		fauxToolCall("grade_recall", { grade: scorePercent === 0 ? "missed" : "independent", scorePercent, pause }, { id }),
 	], { stopReason: "toolUse" });
-	const mixed = (stage: string, prose: string) => fauxAssistantMessage([
-		fauxText(prose),
-		fauxToolCall("explain", { ...question, checkpoint: stage }, { id: "mixed-" + stage }),
+	const mixed = (stage: string, prose: string, text = question.question) => fauxAssistantMessage([
+		{ type: "thinking", thinking: "Draft solution" }, fauxText(prose),
+		fauxToolCall("explain", { ...question, question: text, checkpoint: stage }, { id: "mixed-" + stage }),
 	], { stopReason: "toolUse" });
 	const rejected = (stage: string) => read().messages.some(m =>
 		m.role === "toolResult" && m.toolCallId === "mixed-" + stage && m.isError);
@@ -437,10 +440,19 @@ test("approved lesson → starting point → coaching → fresh application → 
 		fauxToolCall("send_to_user", { message: "Here's the next exercise." }, { id: "delivery" }),
 		fauxToolCall("explain", { ...question, checkpoint: "start" }, { id: "mixed-delivery" }),
 	], { stopReason: "toolUse" });
-	await turn({ type: "text", text: checkpointRequest }, delivery, mixed("start", "Here is your checkpoint."), pose("start", "Map miles to hours."));
+	const frames = await turn({ type: "text", text: checkpointRequest }, delivery, mixed("start", "Here is your checkpoint.", "Map miles to hours."), pose("start", "Map miles to hours."));
+	assert.match(frames, /Map miles to hours/);
+	assert.doesNotMatch(frames, /Draft solution|Exam solution/);
+	const transcript = () => JSON.stringify(projectView(read().messages));
+	assert.match(JSON.stringify(read().messages), /Exam solution/);
+	assert.doesNotMatch(transcript(), /Draft solution|Exam solution/);
 	assert.ok(rejected("delivery"));
 	assert.ok(rejected("start"));
-	await turn(respond("start"), mark("g1", 0), feedback(), ask("guided"));
+	const coach = fauxAssistantMessage([{ type: "thinking", thinking: "Coaching trace" }, ...feedback().content]);
+	const ordinary = await turn(respond("start"), mark("g1", 0), coach, ask("guided"));
+	assert.match(ordinary, /Coaching trace/);
+	assert.match(transcript(), /Draft solution/);
+	assert.match(transcript(), /Exam solution/);
 	assert.equal(progress().next, undefined);
 	await turn(respond("guided"), mark("g2", 100), mixed("apply", "Right, the units cancel."), pose("apply", "Plan a train journey."));
 	assert.ok(rejected("apply"));
@@ -454,6 +466,10 @@ test("approved lesson → starting point → coaching → fresh application → 
 	await turn(respond("apply"), mark("new-topic", 100), feedback(), nextStart);
 	assert.equal(mobileSession(read()).question?.id, "start-next");
 	assert.equal(progress().next?.title, "Speed");
+	const interrupted = read();
+	const expandedTree = interrupted.tree!;
+	interrupted.messages.pop(); // retry after grading and feedback, before the next pose
+	assert.equal(recallTurn(interrupted)?.checkpoint?.nodeId, "speed");
 	chatStore.saveMessages(chatId, prior.messages);
 	await turn(respond("apply"), mark("miss", 0), nextStart, ask("repair"));
 	assert.equal(mobileSession(read()).question?.id, "repair");
@@ -474,6 +490,18 @@ test("approved lesson → starting point → coaching → fresh application → 
 	chatStore.saveMessages(chatId, resumed.messages.map(m => ({ ...m, timestamp: m.timestamp - shift })));
 	assert.equal(progress().next?.ready, true);
 	await turn({ type: "text", text: checkpointRequest }, ask("wrong"), pose("week", "Estimate a factory output."));
+	// At a topic boundary, the overdue check takes priority. Success on
+	// that check must still allow a new starting sample before instruction.
+	const beforeWeek = read();
+	chatStore.saveTree(chatId, expandedTree);
+	await turn(respond("week"), mark("advance", 100), feedback(), nextStart);
+	assert.equal(mobileSession(read()).question?.id, "start-next");
+	assert.equal(progress().next?.title, "Speed");
+	chatStore.saveMessages(chatId, beforeWeek.messages);
+	await turn(respond("week"), mark("stay", 0), nextStart, ask("repair-week"));
+	assert.equal(mobileSession(read()).question?.id, "repair-week");
+	chatStore.saveMessages(chatId, beforeWeek.messages);
+	chatStore.saveTree(chatId, prior.tree!);
 	await turn(respond("week"), mark("g4", 100, true), feedback());
 	assert.equal(progress().delayed, 1);
 	assert.equal(progress().independent, 1);

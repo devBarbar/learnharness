@@ -5,22 +5,27 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
 import { readSourceText, sourceElements } from "../components/selection-text.ts";
-import type { LhMessage } from "../src/core/index.ts";
+import { DEFAULT_THEME, type LhMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { AppearanceProvider } from "../components/settings/appearance.tsx";
+import { newAnswerResult } from "../src/core/native-messages.ts";
+import { buildAnswer, questionDataFromCall } from "../src/core/question-core.ts";
 
-test("the real transcript repairs only the arriving Markdown part, and finishes it before the turn settles", async () => {
-	const previous: LhMessage = { ...fauxAssistantMessage("before **literal"), id: "previous" };
-	const messages = [previous];
+async function withTranscript(messages: LhMessage[], inspect: (document: Document, frame: (type: string, message: LhMessage) => Promise<void>) => Promise<void>) {
 	let writer!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
-	const frame = (type: string, message: LhMessage) => act(async () => {
-		writer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type, message })}\n\n`));
-	});
+	const frame = async (type: string, message: LhMessage) => {
+		await act(async () => {
+			writer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type, message })}\n\n`));
+		});
+	};
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />, {
+		fixture = await mountPluginChrome({ activate() {} }, <AppearanceProvider initialTheme={DEFAULT_THEME} initialAppearance={{ expandByDefault: { agentThinking: true } }}>
+			<Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />
+		</AppearanceProvider>, {
 			pathname: "/chat/one",
 			prepareDom(dom) {
 				const prototype = dom.window.HTMLElement.prototype;
@@ -45,6 +50,19 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 			},
 		});
 		const { document } = fixture;
+		await inspect(document, frame);
+	} finally {
+		await fixture?.close();
+		// The fixture unmount detaches the consume; unblock the synthetic reader.
+		try { writer.close(); } catch { /* already cancelled by the reader */ }
+		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");
+	}
+}
+
+test("the real transcript repairs only the arriving Markdown part, and finishes it before the turn settles", async () => {
+	const previous: LhMessage = { ...fauxAssistantMessage("before **literal"), id: "previous" };
+	const messages = [previous];
+	await withTranscript(messages, async (document, frame) => {
 		const source = () => sourceElements(document, "active");
 		const partial = { ...fauxAssistantMessage("a **bold"), id: "active" };
 		assert.equal(readSourceText(sourceElements(document, "previous")).text, "before **literal");
@@ -66,10 +84,31 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 		// No [DONE] or canonical GET yet: this is the same native-source wrapper.
 		assert.equal(source()[1]?.querySelector("strong"), null);
 		assert.equal(readSourceText(source()).text, "a **bold\nnext **emphasis");
-	} finally {
-		await fixture?.close();
-		// The fixture unmount detaches the consume; unblock the synthetic reader.
-		try { writer.close(); } catch { /* already cancelled by the reader */ }
-		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");
-	}
+	});
+});
+
+test("expanded reasoning stays hidden for a live or saved checkpoint until submission", async () => {
+	const args = { type: "check" as const, nodeId: "rates", checkpoint: "start" as const, question: "Compare rates", correctAnswer: "Answer key" };
+	const trace = (thinking: string) => ({ type: "thinking" as const, thinking });
+	const pose = { ...fauxAssistantMessage([trace("Private solution"), fauxToolCall("explain", args, { id: "check" })], { stopReason: "toolUse" }), id: "pose" };
+	const earlier = { ...fauxAssistantMessage([trace("Earlier thought")]), id: "earlier" };
+	const request = { role: "user" as const, content: "Test me", timestamp: 1, id: "request" };
+	const draft = { ...fauxAssistantMessage([trace("Rejected draft")]), id: "draft" };
+	const pending = [earlier, request, draft, pose];
+	const hidden = (document: Document) => {
+		assert.match(document.body.textContent ?? "", /Earlier thought/);
+		assert.doesNotMatch(document.body.textContent ?? "", /Private solution|Rejected draft|Answer key/);
+	};
+	await withTranscript([earlier, request], async (document, frame) => {
+		await frame("message_start", pose);
+		hidden(document);
+		await frame("message_end", pose);
+		hidden(document);
+	});
+	await withTranscript(pending, async document => hidden(document));
+	const q = questionDataFromCall("explain", "check", args);
+	const answer = newAnswerResult(q.id, "explain", buildAnswer(q, { text: "My attempt" }));
+	await withTranscript([...pending, answer], async document => {
+		assert.match(document.body.textContent ?? "", /Private solution/);
+	});
 });

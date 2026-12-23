@@ -149,11 +149,26 @@ function previewGrade(args: Record<string, unknown>) {
 	return args.pause ? "oneReply" : "open";
 }
 
+// Reasoning in the same turn can give away a pending checkpoint, including
+// drafts the host rejected. An in-flight question ACK has no answer details.
+function checkpointTurnStart(messages: readonly LhMessage[]) {
+	let checkpoint = false;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if (m.role === "user" || (m.role === "toolResult" && !m.isError && m.details != null &&
+			(QUESTION_TOOLS as readonly string[]).includes(m.toolName))) return checkpoint ? i + 1 : Infinity;
+		if (m.role === "assistant" && m.content.some(block =>
+			block.type === "toolCall" && block.name === "explain" && block.arguments?.checkpoint)) checkpoint = true;
+	}
+	return checkpoint ? 0 : Infinity;
+}
+
 /** Project the native record (+ live turn working list) into the client's
  *  view messages. Pure: the same input always projects to the same list. */
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
 	const linkedGoal = isGoalSession(messages);
+	const hideReasoningFrom = checkpointTurnStart(messages);
 	const verdicts = recallVerdicts(messages);
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
@@ -316,7 +331,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				} else if (block.type === "thinking") {
 					// Scratch work in coaching or a drill can contain a future task.
 					// Keep it out of the learner transcript and the exposure history.
-					if (linkedGoal || (!streamingMessage && block.thinking.trim().length === 0)) continue;
+					if (linkedGoal || mi >= hideReasoningFrom || (!streamingMessage && block.thinking.trim().length === 0)) continue;
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);

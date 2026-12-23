@@ -1027,6 +1027,7 @@ export async function handleChatInput(
 		providerEventNote(chatId, "turn", `run start (base: ${agentMessages.length} messages)`);
 		let stampedThisTurn: readonly LhMessage[] = [];
 		const handle = runPiTurn({
+			protectCheckpoint: !!agentOpts.recall?.checkpoint,
 			...(isGoalSession(record.messages) && { goalBaseCount: persistBaseCount, goalHistory: record.messages }),
 			agent: constructed,
 			requestCycle,

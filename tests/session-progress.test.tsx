@@ -52,6 +52,14 @@ test("only one timely fresh check per stage counts, even when resuming late", ()
 	assert.equal(nextCheckpoint(chat, [cold, guided, apply, { ...guided, nodeId: "b", at: day }], 8 * day)?.stage, "week");
 });
 
+test("a submitted starting check stays pending until the tutor grades it", () => {
+	const report = sessionProgress(chat, [{ ...cold, needsGrade: true, grade: undefined, scorePercent: undefined }], 3);
+	assert.equal(report.next, undefined);
+	const attempt = report.topics[0]?.attempts[0];
+	assert.equal(attempt?.kind, "Starting point");
+	assert.equal(attempt?.result, "Awaiting grade");
+});
+
 test("the native check button sends the exact request recognised by the server", () => {
 	const swift = readFileSync(new URL("../ios/Conversation.swift", import.meta.url), "utf8");
 	assert.ok(swift.includes("text = " + JSON.stringify(checkpointRequest)));
@@ -126,6 +134,7 @@ test("progress uses actual flashcard reviews, distinguishes unavailable data and
 		assert.equal(document.querySelector("section a")?.getAttribute("href"), "/chat/" + chat.id);
 		await f.click(document.querySelector<HTMLButtonElement>('button[aria-label="Session progress"]')!);
 		assert.match(dialog.textContent!, /\+50 points from starting score/);
+		assert.match(dialog.textContent!, /1 lesson check ·/);
 		await f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "Take check without hints")!);
 		assert.equal(started, 1);
 		assert.equal(dialog.open, false);

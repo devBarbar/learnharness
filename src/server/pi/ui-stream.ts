@@ -75,7 +75,21 @@ export type TurnWireEvent =
 	| { type: "message_update"; message: AgentMessage }
 	| { type: "error"; errorText: string };
 
+// A tutor can work out the entire answer before the checkpoint tool call
+// arrives. Mask only the streamed copy, including replays and terminal events.
+// The native history still contains the original reasoning after submission.
+function checkpointFrame(event: TurnWireEvent): TurnWireEvent {
+	const hide = (message: AgentMessage): AgentMessage => message.role !== "assistant" ? message : {
+		...message, content: message.content.map(part => part.type === "thinking"
+			? { type: "thinking" as const, thinking: "" } : part),
+	};
+	if ("message" in event) return { ...event, message: hide(event.message) };
+	if (event.type === "agent_end") return { ...event, messages: event.messages.map(hide) };
+	return event;
+}
+
 export interface PiTurnSpec {
+	protectCheckpoint?: boolean;
 	goalBaseCount?: number;
 	goalHistory?: readonly LhMessage[];
 	/** Fresh reference cargo for an already-selected native run, including
@@ -267,7 +281,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		if (uniqued) {
 			const wire: TurnWireEvent = uniqued.type === "message_update"
 				? { type: "message_update", message: uniqued.message } : uniqued;
-			send(wire);
+			send(spec.protectCheckpoint ? checkpointFrame(wire) : wire);
 		}
 		if (event.type === "message_end") {
 			const m = event.message as { role?: string; stopReason?: string } | undefined;

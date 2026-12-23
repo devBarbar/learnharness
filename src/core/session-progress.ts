@@ -107,7 +107,8 @@ export function nextCheckpoint(chat: ChatRecord, checks: Check[], now: number, p
 }
 
 export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) {
-	const next = nextCheckpoint(chat, checks, now);
+	const latest = checks.at(-1);
+	const next = latest?.checkpoint && latest.needsGrade ? undefined : nextCheckpoint(chat, checks, now);
 	const scored: Check[] = [];
 	const topics = Array.from(byTopic(checks), ([id, history]) => {
 		const { first: starting, application, accepted, afterPractice } = progression(history);

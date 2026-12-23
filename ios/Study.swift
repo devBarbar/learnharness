@@ -137,7 +137,7 @@ struct ProgressDetails: View {
             Text(progress.topics.isEmpty ? "Share your goal and agree on a plan to begin." : "Keep practising in this session.")
         }
         Text(progress.delayed == 0 ? "No scored one-week or one-month checks yet." :
-            "\(progress.independent) of \(progress.delayed) delayed checks solved independently")
+            "\(progress.independent) of \(progress.delayed) delayed \(progress.delayed == 1 ? "check" : "checks") solved independently")
         if let confidence = progress.confidence, let score = progress.score {
             Text("Mean confidence \(confidence)% · Mean credit \(score)% · Rated checks \(progress.rated)")
                 .font(.subheadline)
@@ -148,7 +148,7 @@ struct ProgressDetails: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("\(a.kind) · \(a.result)").font(.subheadline.bold())
                         if let score = a.score { Text("\(score)% credit") }
-                        if let change = a.change { Text("\(change > 0 ? "+" : "")\(change) points from starting score") }
+                        if let change = a.change { Text("\(change > 0 ? "+" : "")\(change) \(abs(change) == 1 ? "point" : "points") from starting score") }
                         if let confidence = a.confidence { Text("\(confidence)% confident") }
                         if let question = a.question { Text(question).font(.callout) }
                         Text(Date(timeIntervalSince1970: a.at / 1000), format: .dateTime.day().month().year().hour().minute())
@@ -159,7 +159,7 @@ struct ProgressDetails: View {
             } label: {
                 VStack(alignment: .leading) {
                     Text(topic.title)
-                    Text("\(topic.checks) lesson checks · \(topic.attempts.count) additional attempts").font(.caption)
+                    Text("\(topic.checks) lesson \(topic.checks == 1 ? "check" : "checks") · \(topic.attempts.count) additional \(topic.attempts.count == 1 ? "attempt" : "attempts")").font(.caption)
                     if let latest = topic.latest { Text("Latest lesson grade: \(latest)").font(.caption) }
                 }
             }
@@ -270,8 +270,8 @@ struct StudyBrowser: View {
                     if tab == 2 {
                         Section("Flashcards") {
                             if let cards = report.cards {
-                                Text("\(cards.reviews) reviews in 14 days")
-                                Text("\(cards.rated) of \(cards.active) active cards rated · \(cards.again) last rated Again")
+                                Text("\(cards.reviews) \(cards.reviews == 1 ? "review" : "reviews") in 14 days")
+                                Text("\(cards.rated) of \(cards.active) active \(cards.active == 1 ? "card" : "cards") rated · \(cards.again) last rated Again")
                             } else { Text("Card results unavailable. Check the Flashcards plugin on desktop.") }
                         }
                         Section("Session progress") {

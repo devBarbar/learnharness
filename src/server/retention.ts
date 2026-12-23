@@ -15,10 +15,10 @@ export function recallTurn(chat: ChatRecord, now = Date.now()): RecallTurn | und
 		(m.role === "toolResult" && !m.isError && ["quiz", "explain", "ask_user_question"].includes(m.toolName)));
 	const answer = last?.needsGrade && latestInput?.id === last.answerId ? last : undefined;
 	const resume = local.findLast(c => !c.task && !c.checkpoint && !c.skipped)?.title;
-	// An application is graded on the same turn that can introduce the next
-	// topic. Preview its opening question, conditional on a successful grade.
-	if (answer?.checkpoint === "apply" && !answer.helped && !answer.repeated) {
-		const next = nextCheckpoint(chat, local, now, answer);
+	// The next topic may follow either an application or a delayed check.
+	// Preview the opening question only. The grade gates it in the tutor.
+	if (answer?.checkpoint && answer.checkpoint !== "start" && !answer.helped && !answer.repeated) {
+		const next = nextCheckpoint(chat, local, now, answer.checkpoint === "apply" ? answer : undefined);
 		if (next?.stage === "start" && next.due <= now) return { answer, resume, checkpoint: next };
 	}
 	const scheduled = nextCheckpoint(chat, local, now);
@@ -26,7 +26,8 @@ export function recallTurn(chat: ChatRecord, now = Date.now()): RecallTurn | und
 		? latestInput.content : latestInput.content.find(p => p.type === "text")?.text)?.trim() === checkpointRequest;
 	// Outside that transition, finish coaching the current answer before
 	// another check. Keep adaptive retrieval available between checkpoints.
-	if (scheduled && scheduled.due <= now && (latestInput?.role === "user" || !last?.checkpoint || (!answer && now - last.at >= 15 * 60_000))) {
+	const repair = last?.checkpoint && last.answerId === latestInput?.id && last.grade !== "independent";
+	if (scheduled && scheduled.due <= now && !repair) {
 		return { answer, resume, checkpoint: scheduled, requested };
 	}
 	if (!last) return;

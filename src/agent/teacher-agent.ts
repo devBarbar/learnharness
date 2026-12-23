@@ -344,7 +344,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// ("practice" is not a ModelRole) honest about that.
 	const engine = opts.engine ?? piEngineFor(kind as "prober" | "teacher");
 	const stopper = makeQuestionStopper(kind);
-	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
+	// A direct checkpoint request allows only explain. Never redirect it to send_to_user.
+	const narrationGuard = !opts.recall?.requested && narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
@@ -417,7 +418,8 @@ After conclude, give one visible closing sentence confirming the result or corre
 	let recoverAfter: AssistantMessage | undefined;
 	let refusedTurns = 0;
 	let checkpointRefusals = 0;
-	let mayAdvance = opts.recall?.answer?.checkpoint !== "apply";
+	const gradingCheckpoint = !!opts.recall?.answer?.checkpoint;
+	let mayAdvance = !gradingCheckpoint;
 	// Only the successful grade separates preamble from visible feedback.
 	// A refused second grade must not hide an already delivered answer.
 	let gradedIn: AssistantMessage | undefined;
@@ -476,7 +478,7 @@ After conclude, give one visible closing sentence confirming the result or corre
 					// it in this batch, unlike a paused reply that already ended.
 					if (isQuestion(context.toolCall.name)) gradeState = "posed";
 					if (context.toolCall.name === "grade_recall") {
-						if (opts.recall?.answer?.checkpoint === "apply")
+						if (gradingCheckpoint)
 							mayAdvance = context.result.details?.grade === "independent";
 						gradedIn = context.assistantMessage;
 						gradeIndex = gradedIn.content.indexOf(context.toolCall);

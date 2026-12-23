@@ -22,15 +22,15 @@ function SessionResults({ session, start }: { session: SessionProgress; start?: 
 			{start && next.ready && <button className="mt-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground" onClick={start}>Take check without hints</button>}
 			{!start && next.ready && <p className="mt-1 text-xs">Continue in the session. Finish any open question first.</p>}
 		</div> : <p>{topics.length ? "Keep practising in this session. Your tutor will revisit the goal." : "Describe your goal and agree on a plan with your tutor. Your starting check comes next."}</p>}
-		<p>{session.delayed ? <><strong>{session.independent} of {session.delayed}</strong> delayed checks solved independently</> : "No scored one-week or one-month checks yet."}</p>
+		<p>{session.delayed ? <><strong>{session.independent} of {session.delayed}</strong> delayed {session.delayed === 1 ? "check" : "checks"} solved independently</> : "No scored one-week or one-month checks yet."}</p>
 		{session.rated > 0 && <p>Mean confidence {session.confidence}% · Mean credit {session.score}% · Rated checks {session.rated}</p>}
 		{topics.map(topic => <details key={topic.id} className="border-t pt-2" open={topics.length === 1}>
 			<summary className="cursor-pointer font-medium">{topic.title}
-				<span className="block text-xs font-normal text-muted-foreground">{topic.checks} lesson checks{topic.latest && " · Latest grade: " + topic.latest} · {topic.attempts.length} additional attempts</span>
+				<span className="block text-xs font-normal text-muted-foreground">{topic.checks} lesson {topic.checks === 1 ? "check" : "checks"}{topic.latest && " · Latest grade " + topic.latest} · {topic.attempts.length} additional {topic.attempts.length === 1 ? "attempt" : "attempts"}</span>
 			</summary>
 			{topic.attempts.map(a => <div key={a.id} className="my-3 border-l-2 border-primary/40 pl-3">
 				<div className="font-medium">{a.kind} · {a.result}{a.score != null && " · " + a.score + "% credit"}</div>
-				{a.change != null && <div>{a.change > 0 ? "+" : ""}{a.change} points from starting score</div>}
+				{a.change != null && <div>{a.change > 0 ? "+" : ""}{a.change} {Math.abs(a.change) === 1 ? "point" : "points"} from starting score</div>}
 				<p className="text-xs text-muted-foreground">{new Date(a.at).toLocaleString()}
 					{a.gap != null && " · " + gapText(a.gap) + " since prior check"}
 					{a.elapsed != null && " · Day " + a.elapsed + " after application"}
@@ -46,7 +46,7 @@ const guidance = "Starting point → coaching → fresh application → checks a
 export function LearningEvidence({ data }: { data: ProgressData }) {
 	return <section className="space-y-3">
 		<h3 className="text-lg font-semibold">Flashcards</h3>
-		{data.cards ? <p>{data.cards.reviews} reviews in 14 days · {data.cards.rated} of {data.cards.active} active cards rated · {data.cards.again} last rated Again</p>
+		{data.cards ? <p>{data.cards.reviews} {data.cards.reviews === 1 ? "review" : "reviews"} in 14 days · {data.cards.rated} of {data.cards.active} active {data.cards.active === 1 ? "card" : "cards"} rated · {data.cards.again} last rated Again</p>
 			: <p className="text-muted-foreground">Card results unavailable. Check the Flashcards plugin in Settings.</p>}
 		<h3 className="text-lg font-semibold">Session progress</h3>
 		<p className="text-xs text-muted-foreground">{guidance}</p>
