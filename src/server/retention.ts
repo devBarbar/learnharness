@@ -8,8 +8,10 @@ export function recallTurn(chat: ChatRecord, now = Date.now()): RecallTurn | und
 	const local = lessonChecks(chat);
 	const last = local.at(-1);
 	if (!last) return;
+	// Failed and refused questions are not learner answers. Retry must
+	// still be able to assess the last successful written submission.
 	const latestInput = chat.messages.findLast(m => m.role === "user" ||
-		(m.role === "toolResult" && ["quiz", "explain", "ask_user_question"].includes(m.toolName)));
+		(m.role === "toolResult" && !m.isError && ["quiz", "explain", "ask_user_question"].includes(m.toolName)));
 	const answer = last.needsGrade && latestInput?.id === last.answerId ? last : undefined;
 	const resume = local.findLast(c => !c.task && !c.skipped)?.title;
 	if (last.task && now - last.at < 15 * 60_000) return { answer, resume };

@@ -12,6 +12,14 @@ From the Mac's synced main checkout run `bash scripts/deploy-mac.sh`. This build
 - Check `launchctl print gui/$(id -u)/dev.barbar.learningharness.server` and `~/Library/Logs/learningharness.log`. Check the local page at http://127.0.0.1:3180 and verify a remote request to /api/mobile without a token returns 403.
 - Back up the Mac data and sources together. To roll back, stop the agent before restoring a snapshot. Reconcile any newer changes first.
 
+### Deploying a reviewed revision
+
+Before deploying, compare `git rev-parse 'HEAD^{tree}'` with the reviewed tree and confirm the commit matches remote main. Record the current launch agent’s working directory and retain that release with its `.ready` file. Check free space on the data volume with `df -h ~/.local/share/learnharness`. Allow room for another full release, temporary build files and continued writes to the live library. The script builds again in the final release directory. After startup verify the agent’s working directory, the endpoints above and the effective prompts in the local `/api/settings/prompts` response against the reviewed files. Enabled overrides take precedence.
+
+### Restoring the previous server code
+
+If the new code fails and the data is compatible with the previous version, restore the recorded working directory without a rebuild. Check that the old release still has `.ready` and `.next/standalone/server.js`. Make a backup of `~/Library/LaunchAgents/dev.barbar.learningharness.server.plist`. In a copy, restore the previous `WorkingDirectory` ending in `.next/standalone` and validate it with `plutil -lint`. Stop the current agent with `launchctl bootout gui/$(id -u)/dev.barbar.learningharness.server` and confirm it has stopped. Replace the plist with the validated copy, preserving its permissions. Run `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.barbar.learningharness.server.plist` and repeat the service checks against the previous version. Leave the live library and credentials in place.
+
 ## Desktop clients
 
 Run these in the corresponding checkout with npm dependencies installed. The client-only configuration omits the embedded server and the standalone app updater.

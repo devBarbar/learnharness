@@ -43,9 +43,9 @@ import type { SessionMemory } from "../core/session-evidence.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
-import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
+import { GRADE_TURN_BLOCK, QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
-import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL, sendToUserText } from "../core/native-messages.ts";
 import type { NotebookAttachment, NotebookImage } from "../core/contracts/notebook.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
@@ -397,7 +397,8 @@ Keep hints minimal, and track every error and hint. Never pose a replacement whi
 Wait for a learner submission before concluding. The learner can also dismiss the problem to skip it.
 Use solved only for an unaided solution,
 solvedWithHints for help, movedOn for a skip. Record the highest rung and any miss even after correction.
-After concluding, answer follow-ups only. No warm-ups, in-session retests or further problems in this chat.` : normalPrompt;
+Check only the supplied context for earlier examples. Never assume it includes the full lesson. When reporting progress, leave transfer unverified if prior exposure is unclear. Keep routine feedback focused on the work.
+After conclude, give one visible closing sentence confirming the result or correcting a surviving misconception, then stop. Mobile can omit the verdict. Prioritize correction over comparison. Only an unaided solution may receive a comparison. Respect dismissal without further feedback. Then answer follow-ups only. No warm-ups, in-session retests or further problems in this chat.` : normalPrompt;
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -405,6 +406,23 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	let followUpAfter: AssistantMessage | undefined;
+	// Grading, delivery and questions can share a sequential tool batch.
+	// finishTurn alone is too late to prevent an unwanted question.
+	const isQuestion = (name: string) => (QUESTION_TOOLS as readonly string[]).includes(name) ||
+		questionLedger?.tools.some(tool => tool.name === name);
+	let gradeState: "pending" | "paused" | "pausedDelivered" | "continue" | "posed" = gradedLesson && !opts.tools ? "pending" : "continue";
+	let withheldFeedback = false;
+	// A paused summary can span multiple generations while looking up evidence.
+	const pausedNotes = new Set<string>();
+	let recoverAfter: AssistantMessage | undefined;
+	let refusedTurns = 0;
+	// Only the successful grade separates preamble from visible feedback.
+	// A refused second grade must not hide an already delivered answer.
+	let gradedIn: AssistantMessage | undefined;
+	let gradeIndex = -1;
+	const hasFeedback = (message: AssistantMessage, before = message.content.length, echo?: string) =>
+		message.content.some((b, i) => (message !== gradedIn || i > gradeIndex) && i < before &&
+			b.type === "text" && b.text.trim() && (echo === undefined || b.text.trim() === echo.trim()));
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -417,15 +435,49 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 		},
 		streamFn: course?.streamFn ?? guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
-		// Both policies share the SDK hook: preserve delivered-prose tracking
-		// and exact plugin occurrence binding rather than overwriting either.
-		...(questionLedger || narrationHooks ? {
-			...narrationHooks,
+		...(gradedLesson || questionLedger || narrationHooks ? {
 			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
+				const name = context.toolCall.name;
+				if (name === sendToUserTool.name) {
+					const text = sendToUserText(context.toolCall);
+					if (gradeState === "pending" || gradeState === "pausedDelivered" ||
+						(gradeState === "paused" && text && (pausedNotes.has(text.trim()) ||
+							hasFeedback(context.assistantMessage, context.assistantMessage.content.indexOf(context.toolCall), text)))) {
+						withheldFeedback = gradeState === "pending";
+						return { block: true, reason: GRADE_TURN_BLOCK };
+					}
+				}
+				if (withheldFeedback && gradeState === "continue" &&
+					hasFeedback(context.assistantMessage, context.assistantMessage.content.indexOf(context.toolCall)))
+					withheldFeedback = false;
+				if ((gradeState !== "continue" || withheldFeedback) && isQuestion(name)) {
+					return { block: true, reason: GRADE_TURN_BLOCK };
+				}
 				const guarded = await narrationHooks?.beforeToolCall?.(context);
 				if (guarded?.block) return guarded;
 				questionLedger?.validatedCall(context);
 				return undefined;
+			},
+			afterToolCall: async (context: import("@earendil-works/pi-agent-core").AfterToolCallContext) => {
+				if (gradedLesson && !context.isError && !context.result.isError) {
+					// Keep the first accepted question. Feedback may still follow
+					// it in this batch, unlike a paused reply that already ended.
+					if (isQuestion(context.toolCall.name)) gradeState = "posed";
+					if (context.toolCall.name === "grade_recall") {
+						gradedIn = context.assistantMessage;
+						gradeIndex = gradedIn.content.indexOf(context.toolCall);
+						gradeState = context.result.details?.pause === true ? "paused" : "continue";
+					}
+					if (context.toolCall.name === sendToUserTool.name) {
+						withheldFeedback = false;
+						if (gradeState === "paused") {
+							const text = sendToUserText(context.toolCall);
+							if (text) pausedNotes.add(text.trim());
+							gradeState = "pausedDelivered";
+						}
+					}
+				}
+				return narrationHooks?.afterToolCall?.(context);
 			},
 		} : {}),
 		// 0.87.1: shouldStopAfterTurn → finishTurn. Same call point (after
@@ -436,6 +488,37 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 		finishTurn: (turn, signal) => {
 			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn))
 				return { action: "end" };
+			if (gradeState === "posed") return { action: "end" };
+			if (gradeState === "paused" || gradeState === "pausedDelivered") {
+				// A note alongside a lookup cannot incorporate its result.
+				// Keep the pause in force while the tutor finishes the summary.
+				if (turn.toolResults.some(r => r.toolName !== "grade_recall" && r.toolName !== sendToUserTool.name && !isQuestion(r.toolName))) {
+					for (const [i, part] of turn.message.content.entries()) {
+						if (part.type === "text" && (turn.message !== gradedIn || i > gradeIndex))
+							pausedNotes.add(part.text.trim());
+					}
+					gradeState = "paused";
+				} else if (gradeState === "pausedDelivered" || hasFeedback(turn.message)) {
+					return { action: "end" };
+				}
+			}
+			// Bound recovery by unsuccessful generations, not individual calls.
+			// A batch that eventually graded the answer starts a fresh feedback phase.
+			const assessed = turn.toolResults.some(r => r.toolName === "grade_recall" && !r.isError);
+			const refused = turn.toolResults.some(r => r.isError && (
+				(gradeState === "pending" && r.toolName === "grade_recall") ||
+				(gradeState === "paused" && r.toolName === sendToUserTool.name) ||
+				(r.content[0]?.type === "text" && r.content[0].text === GRADE_TURN_BLOCK)));
+			const incomplete = (gradeState === "pending" || gradeState === "paused") &&
+				turn.message.stopReason === "stop" && !turn.toolResults.length;
+			if (assessed) refusedTurns = 0;
+			else if ((refused || incomplete) && ++refusedTurns >= 3)
+				throw new Error("The tutor could not finish feedback. Use Retry if available or request another check.");
+			if (incomplete && !signal?.aborted) {
+				recoverAfter = turn.message;
+				return { action: "continue" };
+			}
+			if (withheldFeedback && gradeState === "continue" && hasFeedback(turn.message)) withheldFeedback = false;
 			// A successful grade is intermediate. Recover one premature prose stop
 			// in this run only, never a historical grade or a deliberate ending.
 			if (!gradedLesson || followUpAfter || signal?.aborted || turn.message.stopReason !== "stop" || turn.toolResults.length ||
@@ -465,6 +548,12 @@ After concluding, answer follow-ups only. No warm-ups, in-session retests or fur
 				? { image: opts.notebookImage, vision: engine.model.input.includes("image") }
 				: undefined);
 			// Model-only reminder. A queued steer takes precedence over recovery.
+			if (recoverAfter && messages.at(-1) === recoverAfter) projected.push({
+				role: "system", timestamp: recoverAfter.timestamp,
+				content: gradeState === "paused"
+					? "The answer is graded. Give the requested closing feedback now. Do not repeat a lookup note or ask another question."
+					: "The last written answer still needs a grade. Call grade_recall now. Do not repeat feedback.",
+			});
 			if (followUpAfter && messages.at(-1) === followUpAfter) projected.push({
 				role: "system", timestamp: followUpAfter.timestamp,
 				content: "Feedback was already delivered. Call the appropriate question tool now for the next exercise. Do not repeat feedback or grade again. Respect a requested pause or completed lesson.",

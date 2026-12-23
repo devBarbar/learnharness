@@ -35,11 +35,12 @@ ACCOUNTING = {
     "extractionCursor", "extractedAt", "settings",
 }
 PAYLOAD_KEYS = {"html", "svg", "base64", "imageBase64", "dataUrl", "dataURL"}
-# Exact current acknowledgments only. A historical result containing actual
+# Exact known acknowledgments only. A historical result containing actual
 # teaching/assessment text must not be classified as noise by its tool name.
+LEGACY_CONCLUDE_ACK = "Problem concluded. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, answer their questions about the concluded one."
 ACK_TEXT = {
     "problem": "Problem posed — the turn ends here; the learner's thinking traces and answer commits arrive as labeled messages.",
-    "conclude": "Problem concluded. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, answer their questions about the concluded one.",
+    "conclude": "Problem concluded. Briefly confirm the result or give the needed correction, following the session’s closing instructions. For a dismissal, skip feedback. Then END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, answer their questions about the concluded one.",
     "probe_done": "Assessment recorded — it is shown to the learner now and the teacher plans from it. Say your closing sentence and end your turn; the teaching phase takes over from here.",
 }
 
@@ -171,7 +172,8 @@ def selected_record(record: dict[str, Any], *, include_agent_thinking: bool = Fa
         details = original.get("details")
         routine_learning_ack = (
             tool in ACK_TEXT and (details is None or details == {"ok": True})
-            and original.get("content") == [{"type": "text", "text": ACK_TEXT[tool]}]
+            and (original.get("content") == [{"type": "text", "text": ACK_TEXT[tool]}]
+                 or (tool == "conclude" and original.get("content") == [{"type": "text", "text": LEGACY_CONCLUDE_ACK}]))
         ) or (
             tool in {"research", "pdf", "visual", "demo"}
             and isinstance(details, str) and details.startswith("Dispatched (")

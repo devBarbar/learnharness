@@ -15,8 +15,13 @@ const start = new Date(2026, 2, 26, 19).getTime();
 const createdAt = new Date(start).toISOString();
 const provenance = [{ chatId: "chat_lesson", messageId: "message" }];
 const chain = { id: "arg_1", premises: ["n_a", "n_b"], conclusion: "n_c", createdAt, provenance };
-const nodes = new Map(["n_a", "n_b", "n_c"].map(id =>
-	[id, { id, name: id, statement: "Private principle " + id, aliases: [], createdAt, provenance }]));
+const principles = {
+	n_a: "In a tank, inflow increases the stored quantity.",
+	n_b: "Outflow decreases the stored quantity.",
+	n_c: "Change in storage equals inflow minus outflow.",
+};
+const nodes = new Map(Object.entries(principles).map(([id, statement]) =>
+	[id, { id, name: id, statement: "Private principle " + statement, aliases: [], createdAt, provenance }]));
 const taught = new Set(["chat_lesson"]);
 const day = (n: number) => reviewDay(start, n);
 const attempt = (n: number, outcome: "independent" | "assisted" | "skipped" = "independent"): ReasoningAttempt =>
@@ -171,7 +176,8 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	assert.equal(library.reasoning.token, status.token);
 	assert.doesNotMatch(JSON.stringify(library), /Private|\bn_a\b|\barg_1\b/);
 	const faux = createFauxCore({});
-	const pose = { mode: "composition", statement: "Fresh example", target: [...nodes.keys()], modelSolution: "Private solution" };
+	const comparison = "Correct — the queue grew by three, and like a tank it accumulates net arrivals, but tickets come in whole units.";
+	const pose = { mode: "composition", statement: "A support queue received 12 tickets and closed 9. Nothing else changed. How did its size change?", target: [...nodes.keys()], modelSolution: "Private solution: 12 minus 9 gives 3 more tickets." };
 	const conclude = { outcome: "solved", verdict: "Correct", rung: null, missClass: null, retest: false };
 	faux.setResponses([
 		context => {
@@ -180,12 +186,17 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 			assert.match(prompt, /only have this exchange/);
 			assert.match(prompt, /Omit even a short orientation line/);
 			assert.match(prompt, /hidden target or solution/);
+			assert.match(JSON.stringify(context.messages), /In a tank, inflow increases/);
+			assert.match(prompt, /After `conclude`, confirm the result in visible closing prose and then end the turn/);
+			assert.match(prompt, /Check only the supplied context for earlier examples/);
+			assert.match(prompt, /leave transfer unverified/);
+			assert.match(prompt, /visible closing sentence confirming the result or correcting a surviving misconception/);
 			assert.doesNotMatch(prompt, /query_sessions|grep_sessions/);
 			assert.ok(!getCurrentTools(context.messages).some(tool => ["query_sessions", "grep_sessions"].includes(tool.name)));
 			return fauxAssistantMessage([fauxToolCall("problem", pose, { id: "p" })], { stopReason: "toolUse" });
 		},
 		() => fauxAssistantMessage([fauxToolCall("conclude", conclude, { id: "c" })], { stopReason: "toolUse" }),
-		() => fauxAssistantMessage([fauxText("Good work.")]),
+		() => fauxAssistantMessage([fauxText(comparison)]),
 	]);
 	const run: typeof handleChatInput = async (id, input) => {
 		const res = await handleChatInput(id, input, opts => createPracticeAgent({ chatId: id, chatStore, graphNodes: () => [...nodes.values()] },
@@ -241,11 +252,12 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	assert.equal(reasoningAttempt(id, [...blocked, ...replacement, newProblemDismissedMarker("p2")])?.result?.outcome, "skipped");
 	chatStore.saveMessages(id, active.messages);
 	assert.equal(mobileSession(active).problem?.statement, pose.statement);
+	assert.doesNotMatch(JSON.stringify(mobileSession(active)), /tank|whole units/);
 	assert.doesNotMatch(JSON.stringify(mobileSession(active)), /Private|\bn_a\b|\barg_1\b/);
 	assert.doesNotMatch(JSON.stringify(projectView(active.messages)), /Private principle/);
 	assert.equal((await startReasoning(reasoningLibrary().status.token, run)).id, id);
 	assert.equal(reasoningAttempt(id, [...active.messages, newProblemDismissedMarker("p")])?.result?.outcome, "skipped");
-	const input = mobileInput(active, { action: "thinking", revision: revision(active), target: "p", text: "My solution" });
+	const input = mobileInput(active, { action: "thinking", revision: revision(active), target: "p", text: "12 arrived and 9 left, so there are 3 more tickets." });
 	assert.ok(input);
 	const [handwritten] = inputAppends(active, input, { via: "ipad", noVision: false, attachments: [
 		{ pageId: "pg_aaaaaaaa", pageNumber: 1, kind: "ink", version: 1, file: "pg_aaaaaaaa-v1.png", mimeType: "image/png" },
@@ -261,6 +273,7 @@ test("real store, scripted tutor, desktop and mobile join one review, hide targe
 	const completed = current();
 	graphStore.rewriteLedgers({ chains: graphStore.readChains().slice(1) });
 	assert.equal(mobileSession(completed).reasoning, "independent");
+	assert.ok(mobileSession(completed).items.some(item => item.role === "assistant" && item.text === comparison));
 	const { studyObservations } = await import("../src/core/study.ts");
 	const earlier = [...completed.messages];
 	earlier.splice(1, 0, { ...hint, stopReason: "error" });

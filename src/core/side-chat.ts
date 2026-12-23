@@ -532,7 +532,7 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 			for (const text of userFacingTextOf(m.content)) add(source, `### Learner\n\n${text.trim()}`);
 		} else if (m.role === "assistant") {
 			const assistant = m as AssistantMessage;
-			for (const text of userFacingTextOf(assistant.content, failedOutputs)) add(source, `### Teacher\n\n${text.trim()}`);
+			for (const text of userFacingTextOf(assistant.content, failedOutputs, { omitDeliveryEchoes: true })) add(source, `### Teacher\n\n${text.trim()}`);
 			for (const question of pluginQuestions.filter(question => question.occurrence.messageId === m.id && !question.result)) {
 				const md = sidePluginQuestionMarkdown(question);
 				if (md) add(source, md, !question.blocked);

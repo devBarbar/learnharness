@@ -48,6 +48,9 @@ export interface PendingQuestion extends PendingToolCall {
 	key: string;
 }
 
+// A question or delivery withheld during grading should not show a retry in the transcript.
+export const GRADE_TURN_BLOCK = "Grade the answer first. If paused, send feedback exactly once after grading and stop. Otherwise deliver feedback before the next question.";
+
 /** Tools that render in the question dock and gate the composer. The
  * probe-phase names join their teach twins; old records keep teach names. */
 export const QUESTION_TOOLS = [

@@ -209,7 +209,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			target = threads.find((thread) => thread.anchor.messageId === segment) ?? newSideThread({
 				...input.anchor, messageId: segment, partId: `${segment}-t0`, blockIndex: 0,
 				// The client chooses a segment, not what the tutor allegedly said.
-				blockText: userFacingTextOf(record.messages.find((message) => message.id === segment && message.role === "assistant")?.content ?? [], failedOutputCallIds(record.messages)).join("\n\n").slice(0, 4_000) || "This teaching segment and its associated question.",
+				blockText: userFacingTextOf(record.messages.find((message) => message.id === segment && message.role === "assistant")?.content ?? [], failedOutputCallIds(record.messages), { omitDeliveryEchoes: true }).join("\n\n").slice(0, 4_000) || "This teaching segment and its associated question.",
 			});
 		}
 		if (!target) return Response.json({ error: "A teaching segment or threadId is required" }, { status: 400 });

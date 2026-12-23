@@ -158,7 +158,7 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 			? "Every call declares `type` — the question's role in the teaching cycle; the field's own description says when each kind fires. "
 			: "") +
 		(delta.nodeId
-			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. For off-map checks use ask_user_question. "
+			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. Use ask_user_question for ungraded off-map clarification. Graded questions need a matching plan node. "
 			: "");
 	// Phase-correct shape: the teach example LEADS with the required pair
 	// (type, nodeId — the 2026-10-09 drop-order ruling); the probe example
@@ -215,11 +215,13 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 	},
 };
 
+type ReviewTask = { nodeId: string; next: "why" | "apply" };
+
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
 	ctx: PlanToolContext,
-	due?: { nodeId: string; next: "why" | "apply" },
+	due?: ReviewTask & { alternatives?: ReviewTask[] },
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
@@ -230,7 +232,8 @@ export function teachExplainToolFor(
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...explainInputProblems(input)];
-			if (input.review && (due?.nodeId !== input.nodeId || due?.next !== input.review || input.type !== "check"))
+			const matches = (task: ReviewTask) => task.nodeId === input.nodeId && task.next === input.review;
+			if (input.review && (input.type !== "check" || !due || !(matches(due) || due.alternatives?.some(matches))))
 				problems.push("Review must match the scheduled task and node. Omit review for ordinary questions.");
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
@@ -372,7 +375,7 @@ function nodeIdProblem(ctx: PlanToolContext, nodeId: string): string | null {
  *  grading contract is untouched). Reads the LIVE chat record, so rewrites
  *  mid-turn are honored, and with no tree yet every nodeId is rejected.
  *  nodeId is REQUIRED (owner ruling 2026-09-26): the untagged ad-hoc quiz is
- *  gone — off-map checks route through ask_user_question, and the teach
+ *  gone — ungraded off-map clarifications use ask_user_question, and the teach
  *  seam (first tagged quiz) is structurally guaranteed. */
 export function teachQuizToolFor(ctx: PlanToolContext): AgentTool<typeof quizInputObject> {
 	return {

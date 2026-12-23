@@ -34,13 +34,13 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { isGoalSession, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { isDeliveryEcho, isGoalSession, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { isReferenceTool } from "./practice-evidence.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
-import { QUESTION_TOOLS } from "./pending.ts";
-import { recallVerdicts } from "./retention.ts";
+import { GRADE_TURN_BLOCK, QUESTION_TOOLS } from "./pending.ts";
+import { grades, recallVerdicts, validScore } from "./retention.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 import type { PlanTree } from "./contracts/plan.ts";
@@ -141,6 +141,14 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 	return idx;
 }
 
+// A provider may stream the grade and feedback together before running
+// either tool. Only preview prose after a complete, plausible grade.
+function previewGrade(args: Record<string, unknown>) {
+	if (!grades.some(g => g === args.grade) || (args.pause !== undefined && typeof args.pause !== "boolean")) return;
+	if (args.grade === "unscorable" ? args.scorePercent !== null : !validScore(args.scorePercent)) return;
+	return args.pause ? "oneReply" : "open";
+}
+
 /** Project the native record (+ live turn working list) into the client's
  *  view messages. Pure: the same input always projects to the same list. */
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
@@ -150,6 +158,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
 	const outputErrors = new Map<string, ToolResultMessage>();
+	const withheldQuestions = new Set<LhViewPart>();
 	// In linked sessions an interrupted output cannot be taken back after
 	// the learner sees it. Wait for the result of this specific occurrence.
 	const awaitingOutput = new Map<string, object>();
@@ -207,6 +216,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// user (full history is never hidden); only the MODEL's context jumps.
 	const compaction = activeCompactionOf(messages);
 
+	type Delivery = "open" | "waitForExecution" | "oneReply";
+	let delivery: Delivery = "open";
+	let pauseStart = 0;
 	for (const [mi, m] of messages.entries()) {
 		const role = (m as { role?: string }).role;
 
@@ -225,6 +237,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "user") {
+			delivery = "open";
 			const content = m.content as string | Array<{ type: string; text?: string }>;
 			const parts = typeof content === "string" ? [textPart(content)] : content.flatMap((block): LhViewPart[] => {
 				if (block.type === "text") return [textPart(block.text as string)];
@@ -243,7 +256,21 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		if (role === "toolResult") {
 			const result = m as LhMessage & ToolResultMessage;
 			const part = findToolPart(result);
+			if (!result.isError && (QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
+				// Only a written check with an attempt needs grade_recall.
+				// Predictions, skips and “I don’t know” proceed without it.
+				const answer = result.details as { dontKnow?: boolean; dismissed?: boolean } | undefined;
+				const needsGrade = result.toolName === "explain" && part?.type === "tool-explain" &&
+					(part.input as { type?: string } | undefined)?.type === "check" && answer && !answer.dontKnow && !answer.dismissed;
+				delivery = needsGrade ? "waitForExecution" : "open";
+			}
+			if (!result.isError && result.toolName === "grade_recall") {
+				delivery = (result.details as { pause?: boolean } | undefined)?.pause ? "oneReply" : "open";
+				pauseStart = Math.max(0, out.length - 1);
+			}
 			applyResultTo(part, result);
+			if (part && result.isError && result.content?.[0]?.type === "text" && result.content[0].text === GRADE_TURN_BLOCK)
+				withheldQuestions.add(part);
 			if (part?.type === "tool-explain" && result.toolName === "explain" && !result.isError) {
 				const score = verdicts.get(result.id)?.scorePercent;
 				if (score !== undefined) part.scorePercent = score;
@@ -281,6 +308,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			// back to a spinner mid-transcript; live cards belong at the
 			// bottom, and this gate is what puts them there by construction).
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
+			let preview: Delivery | "sent" = delivery;
+			let previewStart = 0;
 			for (const [contentIndex, block] of assistant.content.entries()) {
 				if (block.type === "text") {
 					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
@@ -303,11 +332,17 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					// single execution has already completed.
 					const reference = linkedGoal && isReferenceTool(block.name);
 					const part = toolPartOf(block, reference ? undefined : live, streamingMessage);
+					if (part.errorText === GRADE_TURN_BLOCK) continue;
 					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
 					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						part.sourceMessageId = m.id;
 						part.sourceContentIndex = contentIndex;
+					}
+					if (streamingMessage && block.name === "grade_recall" && !block.argumentsError &&
+						part.state !== "output-error" && preview === "waitForExecution") {
+						preview = previewGrade(block.arguments) ?? preview;
+						previewStart = contentIndex + 1;
 					}
 					if (block.name === SEND_TO_USER_TOOL) {
 						// Failed/aborted generations never execute their calls;
@@ -316,12 +351,31 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						if (linkedGoal && !delivered.has(block)) continue;
 						const error = linkedGoal ? undefined : outputErrors.get(block.id);
 						if (error) applyResult(part, error);
+						// Preview affects this generation only. Saved results are authoritative.
+						if (part.errorText === GRADE_TURN_BLOCK) continue;
+						if (part.state === "input-streaming") {
+							if (preview === "waitForExecution" || preview === "sent") continue;
+							const text = sendToUserText(block);
+							// A note accompanying a lookup may be repeated in the
+							// closing generation. Stream once the new text diverges.
+							if (delivery === "oneReply" && text && out.slice(pauseStart).some(message =>
+								message.role === "assistant" && message.parts.some(p => p.type === "text" && p.text?.trim().startsWith(text.trim())))) continue;
+							if (preview === "oneReply" && text && assistant.content.slice(previewStart, contentIndex)
+								.some(previous => isDeliveryEcho(previous, text, true))) continue;
+						}
+						if (preview === "oneReply" && part.state !== "output-error") preview = "sent";
 						if (part.state === "output-error") {
 							rest.push(part);
 						} else {
 							const text = sendToUserText(block);
+							// A provider can echo its prose in the delivery call. Suppress
+							// only an adjacent exact echo within this assistant message.
+							const previous = assistant.content[contentIndex - 1];
 							if (text !== undefined) {
-								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done" });
+								// Reserve the native passage number even for a hidden echo.
+								const id = `${m.id}-t${textN++}`;
+								if (!isDeliveryEcho(previous, text, part.state === "input-streaming"))
+									rest.push({ type: "text", id, text, state: "done" });
 							}
 						}
 						// No live tool card or acknowledgement: this channel is
@@ -366,6 +420,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 	}
 
+	// Match the exact occurrence first, even in histories with reused call IDs.
+	if (withheldQuestions.size)
+		for (const message of out) message.parts = message.parts.filter(part => !withheldQuestions.has(part));
 	return out;
 }
 

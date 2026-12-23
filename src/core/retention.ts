@@ -151,7 +151,10 @@ export function retentionReport(checks: Check[]) {
 
 export type RetentionReport = ReturnType<typeof retentionReport>;
 
-export function nextReview(report: RetentionReport, local: Check[], now: number) {
+type ReviewTopic = RetentionReport["topics"][number];
+export type DueReview = ReviewTopic & { alternatives?: ReviewTopic[] };
+
+export function nextReview(report: RetentionReport, local: Check[], now: number): DueReview | undefined {
 	const latest = local.at(-1);
 	if (!latest || latest.skipped || (latest.task && now - latest.at < 15 * minute)) return;
 	const current = local.findLast(c => !c.task && !c.skipped);
@@ -159,6 +162,9 @@ export function nextReview(report: RetentionReport, local: Check[], now: number)
 	// leave space for the lesson between reviews, even with a long backlog.
 	const lastReview = local.findLast(c => c.task);
 	if (lastReview && now - lastReview.at < 5 * minute) return;
-	return report.topics.find(t => t.chatId === latest.chatId && t.due <= now &&
+	// A recently cued topic can remain first for many turns. Keep later
+	// eligible targets available without recording an attempt or a skip.
+	const [first, ...alternatives] = report.topics.filter(t => t.chatId === latest.chatId && t.due <= now &&
 		(t.nodeId !== current?.nodeId || now - current.at >= 30 * minute));
+	return first && alternatives.length ? { ...first, alternatives } : first;
 }

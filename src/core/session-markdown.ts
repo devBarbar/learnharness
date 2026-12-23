@@ -307,7 +307,7 @@ export function messageMarkdown(
 			parts.push(`### Learner${anchor}\n\n${learnerRecord ? quotedMarkdown(text) : citationsToReadableText(text).trim()}`);
 		}
 	} else if (role === "assistant") {
-		for (const text of userFacingTextOf((message as { content: unknown }).content, ctx?.failedOutputCalls ?? failedOutputCallIds([message]))) {
+		for (const text of userFacingTextOf((message as { content: unknown }).content, ctx?.failedOutputCalls ?? failedOutputCallIds([message]), { omitDeliveryEchoes: true })) {
 			parts.push(`### Teacher${anchor}\n\n${text.trim()}`);
 		}
 		if (message.role === "assistant" && Array.isArray(message.content)) {

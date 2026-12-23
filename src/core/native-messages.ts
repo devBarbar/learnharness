@@ -190,18 +190,28 @@ export function sendToUserText(block: unknown): string | undefined {
 	return typeof message === "string" && message.trim() ? message : undefined;
 }
 
+/** An output tool can repeat the text directly before it. While arguments
+ * stream, withhold a matching prefix only until the text diverges or settles. */
+export function isDeliveryEcho(previous: unknown, delivery: string, streaming = false): boolean {
+	const block = previous as { type?: unknown; text?: unknown } | undefined;
+	if (block?.type !== "text" || typeof block.text !== "string") return false;
+	return streaming ? block.text.trim().startsWith(delivery.trim()) : block.text.trim() === delivery.trim();
+}
+
 /** Learner-facing prose, in content order. Only the explicit output tool
  * joins ordinary text here — thinking and all other tool inputs stay out.
  * Shared by coverage/extraction and Markdown; native history stays intact. */
-export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlySet<string>): string[] {
+export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlySet<string>, options?: { omitDeliveryEchoes?: boolean }): string[] {
 	if (typeof content === "string") return content.trim() ? [content] : [];
 	if (!Array.isArray(content)) return [];
 	const out: string[] = [];
-	for (const block of content) {
+	for (const [index, block] of content.entries()) {
 		if (!block || typeof block !== "object") continue;
 		if (block.type === "toolCall" && failedOutputCalls?.has(block.id)) continue;
 		const text = block.type === "text" ? block.text : sendToUserText(block);
-		if (typeof text === "string" && text.trim()) out.push(text);
+		if (typeof text !== "string" || !text.trim()) continue;
+		if (options?.omitDeliveryEchoes && block.type === "toolCall" && isDeliveryEcho(content[index - 1], text)) continue;
+		out.push(text);
 	}
 	return out;
 }

@@ -30,7 +30,11 @@ const grade = (pause = false) => fauxAssistantMessage([fauxToolCall("grade_recal
 }, { id: "grade" })], { stopReason: "toolUse" });
 const feedback = () => fauxAssistantMessage([fauxText("Only matching units cancel. Try a new example.")]);
 
-async function answerWith(...steps: AssistantMessage[]) {
+function answerWith(...steps: AssistantMessage[]) {
+	return runAnswer(false, ...steps);
+}
+
+async function runAnswer(delivery: boolean, ...steps: AssistantMessage[]) {
 	const { id: chatId } = chatStore.createChat("Offline written check");
 	chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 	chatStore.saveTree(chatId, { nodes: [{ id: "rates", title: "Rates" }], edges: [], version: 1 });
@@ -50,7 +54,7 @@ async function answerWith(...steps: AssistantMessage[]) {
 	const response = await handleChatRequest(new Request("http://test/api/chat", {
 		method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId, input }),
 	}), opts => createTeacherAgent({ chatId, chatStore, jobStore, spawn: () => {} }, {
-		...opts, toolToggles: { explain: true }, engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+		...opts, toolToggles: { explain: true }, engine: { model: delivery ? { ...faux.getModel(), id: "claude-test" } : faux.getModel(), streamFn: faux.streamSimple },
 	}));
 	assert.equal(response.status, 200);
 	const handle = runningTurn(chatId);
@@ -85,6 +89,196 @@ test("recovery is bounded and respects normal questions, intentional pauses and 
 	}
 });
 
+test("paused written feedback ends after successful delivery, while ordinary feedback continues", async () => {
+	const send = (id: string, message: string) => fauxAssistantMessage([
+		fauxToolCall("send_to_user", { message }, { id }),
+	], { stopReason: "toolUse" });
+	const delivered = () => send("delivery", "Only matching units cancel.");
+	const paused = await runAnswer(true, grade(true), delivered(), ask("unexpected"));
+	assert.equal(paused.histories.length, 2);
+	assert.equal(pendingQuestionOf(paused.chat.messages), null);
+	assert.equal(mobileSession(paused.chat).items.filter(i => i.role === "assistant" && i.text === "Only matching units cancel.").length, 1);
+
+	const retry = await runAnswer(true, grade(true), send("empty", ""), delivered(), ask("unexpected"));
+	assert.equal(retry.histories.length, 3);
+	assert.equal(pendingQuestionOf(retry.chat.messages), null);
+
+	const ordinary = await runAnswer(true, grade(), delivered(), ask("next"));
+	assert.equal(pendingQuestionOf(ordinary.chat.messages)?.toolCallId, "next");
+});
+
+test("a preamble before a paused grade does not replace the feedback", async () => {
+	const note = "Only matching units cancel.";
+	const preamble = fauxText("Let me assess that.");
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	const first = batch(preamble, ...grade(true).content);
+	const later = await answerWith(first, fauxAssistantMessage(note), ask("unexpected"));
+	assert.equal(later.histories.length, 2);
+	const together = await answerWith(batch(preamble, ...grade(true).content, fauxText(note)), ask("unexpected"));
+	assert.equal(together.histories.length, 1);
+	for (const { chat } of [later, together]) {
+		assert.equal(pendingQuestionOf(chat.messages), null);
+		assert.equal(mobileSession(chat).items.filter(i => i.role === "assistant" && i.text === note).length, 1);
+	}
+});
+
+test("a paused grade blocks extra questions even within the same tool batch", async () => {
+	const send = fauxToolCall("send_to_user", { message: "Only matching units cancel." }, { id: "delivery" });
+	const early = fauxToolCall("send_to_user", { message: "Let me assess that." }, { id: "early" });
+	const duplicate = fauxToolCall("send_to_user", { message: "Another reply." }, { id: "duplicate" });
+	const extra = fauxToolCall("ask_user_question", { question: "Another exercise?" }, { id: "extra" });
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	for (const steps of [
+		[grade(true), batch(send, extra)],
+		[batch(...grade(true).content, extra, send)],
+		[batch(extra, ...grade(true).content, send)],
+		[batch(early, ...grade(true).content, extra), batch(send)],
+		[batch(...grade(true).content, send, duplicate, extra)],
+		[grade(true), batch(send, duplicate, extra)],
+		[batch(early, ...grade(true).content, send, duplicate, extra)],
+	]) {
+		const { chat, histories } = await runAnswer(true, ...steps, ask("unexpected"));
+		assert.equal(histories.length, steps.length);
+		const deliveries = chat.messages.filter(m => m.role === "toolResult" && m.toolName === "send_to_user" && !m.isError);
+		assert.deepEqual(deliveries.map(m => m.role === "toolResult" && m.toolCallId), ["delivery"]);
+		assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), ["Only matching units cancel."]);
+		const parts = projectView(chat.messages).flatMap(m => m.parts);
+		assert.ok(!parts.some(p => p.type === "tool-send_to_user"));
+		assert.deepEqual(parts.filter(p => p.type === "text").map(p => p.text), ["Only matching units cancel."]);
+		assert.ok(chat.messages.some(m => m.role === "toolResult" && m.toolName === "grade_recall" && !m.isError));
+		assert.equal(pendingQuestionOf(chat.messages), null);
+		assert.equal(mobileSession(chat).question, undefined);
+		assert.ok(!projectView(chat.messages).some(m => m.parts.some(p => p.toolCallId === "extra")));
+	}
+	const prose = await runAnswer(false, grade(true), batch(fauxText("Only matching units cancel."), extra), ask("unexpected"));
+	assert.equal(prose.histories.length, 2);
+	assert.equal(pendingQuestionOf(prose.chat.messages), null);
+	const invalidGrade = fauxToolCall("grade_recall", { grade: "unscorable", scorePercent: 65, pause: true }, { id: "invalid" });
+	const retry = await runAnswer(true, batch(invalidGrade, extra), grade(), ask("next"));
+	assert.equal(pendingQuestionOf(retry.chat.messages)?.toolCallId, "next");
+	const resumed = await runAnswer(true, batch(early, ...grade().content, extra), batch(send, ...ask("retry").content));
+	assert.equal(pendingQuestionOf(resumed.chat.messages)?.toolCallId, "retry");
+	assert.deepEqual(mobileSession(resumed.chat).items.filter(i => i.role === "assistant").map(i => i.text), ["Only matching units cancel."]);
+	const ordinary = await runAnswer(true, batch(...grade().content, send, extra));
+	assert.equal(pendingQuestionOf(ordinary.chat.messages)?.toolCallId, "extra");
+});
+
+test("plain feedback after grading releases a question even when an early delivery was blocked", async () => {
+	const early = fauxToolCall("send_to_user", { message: "Too early." }, { id: "early" });
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	const scored = batch(early, ...grade().content);
+	for (const steps of [
+		[scored, feedback(), ask("next")],
+		[scored, batch(...feedback().content, ...ask("next").content)],
+		[batch(...scored.content, ...feedback().content, ...ask("next").content)],
+	]) {
+		const { chat, histories } = await runAnswer(true, ...steps, ask("unexpected"));
+		assert.equal(histories.length, steps.length);
+		assert.equal(pendingQuestionOf(chat.messages)?.toolCallId, "next");
+		assert.equal(mobileSession(chat).question?.id, "next");
+		const expected = ["Only matching units cancel. Try a new example."];
+		assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), expected);
+		assert.deepEqual(projectView(chat.messages).flatMap(m => m.parts).filter(p => p.type === "text").map(p => p.text), expected);
+	}
+});
+
+test("visible plain feedback closes a paused Claude turn even with a blocked question", async () => {
+	const note = "Only matching units cancel.";
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	const duplicate = batch(fauxToolCall("send_to_user", { message: note }, { id: "duplicate" }));
+	const extra = ask("extra").content;
+	for (const steps of [
+		[batch(...grade(true).content, fauxText(note), ...extra)],
+		[grade(true), batch(fauxText(note), ...extra)],
+	]) {
+		const { chat, histories } = await runAnswer(true, ...steps, duplicate);
+		assert.equal(histories.length, steps.length);
+		assert.equal(pendingQuestionOf(chat.messages), null);
+		assert.equal(mobileSession(chat).question, undefined);
+		assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), [note]);
+		assert.deepEqual(projectView(chat.messages).flatMap(m => m.parts).filter(p => p.type === "text").map(p => p.text), [note]);
+	}
+});
+
+test("a paused summary can use lookup results after a progress note without reopening questions", async () => {
+	const note = "Let me check your earlier work.";
+	const summary = "You matched units today.";
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	const lookup = fauxToolCall("query_sessions", { sql: "SELECT title FROM sessions LIMIT 1" }, { id: "history" });
+	const send = (message: string, id: string) => fauxToolCall("send_to_user", { message }, { id });
+	for (const delivery of [false, true]) {
+		const finish = delivery ? batch(send(summary, "summary")) : fauxAssistantMessage(summary);
+		for (const steps of [
+			[grade(true), batch(fauxText(note), lookup)],
+			[batch(...grade(true).content, fauxText(note), lookup, ...ask("extra").content)],
+			...(delivery ? [[grade(true), batch(send(note, "note"), lookup)]] : []),
+		]) {
+			const { chat, histories } = await runAnswer(delivery, ...steps, finish, ask("unexpected"));
+			assert.ok(chat.messages.some(m => m.role === "toolResult" && m.toolCallId === "history" && !m.isError));
+			assert.equal(histories.length, steps.length + 1);
+			assert.match(histories.at(-1)!, /Offline written check/);
+			assert.equal(pendingQuestionOf(chat.messages), null);
+			assert.equal(mobileSession(chat).question, undefined);
+			assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), [note, summary]);
+		}
+	}
+});
+
+test("a refused question or repeat grade cannot cause a paused plain reply to be delivered twice", async () => {
+	const note = "Only matching units cancel.";
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	const resend = fauxToolCall("send_to_user", { message: note }, { id: "echo" });
+	const repeat = fauxToolCall("grade_recall", { grade: "partial", scorePercent: 65, pause: true }, { id: "again" });
+	for (const steps of [
+		[batch(...grade(true).content, fauxText(note), ...ask("extra").content, resend)],
+		[grade(true), batch(fauxText(note), ...ask("extra").content, resend)],
+		[batch(...grade(true).content, fauxText(note), repeat)],
+		[grade(true), batch(fauxText(note), repeat)],
+	]) {
+		const { chat, histories } = await runAnswer(true, ...steps, batch(resend));
+		assert.equal(histories.length, steps.length);
+		assert.equal(pendingQuestionOf(chat.messages), null);
+		assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), [note]);
+		assert.deepEqual(projectView(chat.messages).flatMap(m => m.parts).filter(p => p.type === "text").map(p => p.text), [note]);
+	}
+});
+
+test("a continuing question keeps feedback sent later in the same batch", async () => {
+	const note = "Only matching units cancel.";
+	const send = fauxToolCall("send_to_user", { message: note }, { id: "feedback" });
+	const intro = fauxToolCall("send_to_user", { message: "Check the units." }, { id: "intro" });
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	const next = ask("next").content;
+	for (const { steps, expected } of [
+		{ steps: [batch(...grade().content, ...next, send)], expected: [note] },
+		{ steps: [grade(), batch(...next, send)], expected: [note] },
+		{ steps: [grade(), batch(intro, ...next, send, ...ask("another").content)], expected: ["Check the units.", note] },
+	]) {
+		const { chat, histories } = await runAnswer(true, ...steps, ask("unexpected"));
+		assert.equal(histories.length, steps.length);
+		assert.equal(pendingQuestionOf(chat.messages)?.toolCallId, "next");
+		assert.equal(mobileSession(chat).question?.id, "next");
+		assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), expected);
+		const parts = projectView(chat.messages).flatMap(m => m.parts);
+		assert.deepEqual(parts.filter(p => p.type === "text").map(p => p.text), expected);
+		assert.deepEqual(parts.filter(p => p.type === "tool-explain" && p.state === "input-available").map(p => p.toolCallId), ["next"]);
+	}
+});
+
+test("the first accepted question after grading survives blocked calls in the batch", async () => {
+	const early = fauxToolCall("ask_user_question", { question: "Before grading?" }, { id: "early" });
+	const send = fauxToolCall("send_to_user", { message: "Only matching units cancel." }, { id: "delivery" });
+	for (const tail of [[], ask("another").content]) {
+		const batch = fauxAssistantMessage([early, ...grade().content, send, ...ask("valid").content, ...tail], { stopReason: "toolUse" });
+		const { chat, histories } = await runAnswer(true, batch, ask("replacement"));
+		assert.equal(histories.length, 1);
+		assert.equal(pendingQuestionOf(chat.messages)?.toolCallId, "valid");
+		assert.equal(mobileSession(chat).question?.id, "valid");
+		const questions = projectView(chat.messages).flatMap(m => m.parts).filter(p => p.type === "tool-explain" && p.state === "input-available");
+		assert.deepEqual(questions.map(p => p.toolCallId), ["valid"]);
+	}
+});
+
 test("the tutor score follows its written answer on desktop and mobile, independently of confidence", async () => {
 	const { chat } = await answerWith(grade(), ask("next"));
 	const saved = chat.messages.find(m => m.role === "toolResult" && m.toolName === "grade_recall");
@@ -103,4 +297,93 @@ test("the tutor score follows its written answer on desktop and mobile, independ
 	delete details.scorePercent;
 	assert.equal(cards()[0]?.scorePercent, undefined);
 	assert.deepEqual(scores(), [], "historical categories never become invented percentages");
+});
+
+test("paused lookups retain distinct feedback and ignore repeated deliveries across generations", async () => {
+	const note = "Only matching units cancel.";
+	const summary = "Last time you cancelled unlike units.";
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	const send = (message: string, id: string) => fauxToolCall("send_to_user", { message }, { id });
+	const lookup = fauxToolCall("query_sessions", { sql: "SELECT title FROM sessions LIMIT 1" }, { id: "history" });
+	for (const first of [send(note, "first-note"), fauxText(note)]) {
+		for (const extra of [[], [send(summary, "final")]]) {
+			const { chat, histories } = await runAnswer(true, batch(...grade(true).content, lookup, first),
+				batch(send(note, "echo"), ...extra), batch(send(summary, "after-echo")), ask("unexpected"));
+			assert.equal(histories.length, extra.length ? 2 : 3);
+			assert.equal(pendingQuestionOf(chat.messages), null);
+			const expected = [note, summary];
+			assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), expected);
+			assert.deepEqual(projectView(chat.messages).flatMap(m => m.parts).filter(p => p.type === "text").map(p => p.text), expected);
+		}
+	}
+});
+
+test("repeatedly refusing to grade or respect a pause ends in a visible error", async () => {
+	for (const start of [[], [grade(true)]]) {
+		const { chat, histories } = await runAnswer(true, ...start, ...Array.from({ length: 10 }, (_, i) => ask("extra-" + i)));
+		assert.equal(histories.length, start.length + 3);
+		assert.equal(pendingQuestionOf(chat.messages), null);
+		const last = chat.messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "error");
+		assert.match(last.errorMessage ?? "", /could not finish feedback/i);
+	}
+});
+
+test("Retry after refused questions still grades the original answer", async () => {
+	for (const steps of [
+		[ask("a"), ask("b"), ask("c")],
+		[ask("a"), { ...feedback(), content: [], stopReason: "error" as const, errorMessage: "Offline" }],
+	]) {
+		const { chat } = await runAnswer(true, ...steps);
+		const chatId = chat.id;
+		const original = chat.messages.find(m => m.role === "toolResult" && m.toolCallId === "first");
+		assert.ok(original);
+		const faux = createFauxCore({});
+		faux.setResponses([grade(), ask("next")]);
+		const response = await handleChatRequest(new Request("http://test/api/chat", {
+			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId, input: { type: "retry" } }),
+		}), opts => createTeacherAgent({ chatId, chatStore, jobStore, spawn: () => {} }, {
+			...opts, toolToggles: { explain: true }, engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+		}));
+		assert.equal(response.status, 200);
+		const handle = runningTurn(chatId);
+		if (handle) await new Response(handle.subscribe()).text();
+		const saved = chatStore.getChat(chatId)!;
+		const grades = saved.messages.filter(m => m.role === "toolResult" && m.toolName === "grade_recall" && !m.isError);
+		assert.deepEqual(grades.map(m => m.role === "toolResult" && (m.details as { answerId: string }).answerId), [original.id]);
+		assert.equal(pendingQuestionOf(saved.messages)?.toolCallId, "next");
+	}
+});
+
+test("rejected grade followed by prose can recover, while repeated rejection has a limit", async () => {
+	const invalid = (id: string) => fauxAssistantMessage([
+		fauxToolCall("grade_recall", { grade: "unscorable", scorePercent: 65 }, { id }),
+	], { stopReason: "toolUse" });
+	const fixed = await answerWith(invalid("bad"), feedback(), grade(), ask("next"));
+	assert.equal(pendingQuestionOf(fixed.chat.messages)?.toolCallId, "next");
+	assert.equal(fixed.chat.messages.filter(m => m.role === "toolResult" && m.toolName === "grade_recall" && !m.isError).length, 1);
+	const failed = await answerWith(invalid("one"), invalid("two"), invalid("three"), ask("unexpected"));
+	assert.equal(failed.histories.length, 3);
+	const last = failed.chat.messages.at(-1);
+	assert.ok(last?.role === "assistant" && last.stopReason === "error");
+});
+
+test("a successful grade on the last retry still gets its feedback", async () => {
+	const early = fauxToolCall("send_to_user", { message: "Too early" }, { id: "early" });
+	const recovered = fauxAssistantMessage([early, ...grade(true).content], { stopReason: "toolUse" });
+	const { chat } = await runAnswer(true, ask("a"), ask("b"), recovered, feedback());
+	assert.equal(mobileSession(chat).items.filter(i => i.role === "assistant" && i.text.startsWith("Only matching")).length, 1);
+});
+
+test("an empty closing turn after a lookup echo still owes a paused summary", async () => {
+	const note = "I’ll check the earlier session.";
+	const summary = "Last time the units did not match.";
+	const batch = (...content: AssistantMessage["content"]) => fauxAssistantMessage(content, { stopReason: "toolUse" });
+	const send = (message: string, id: string) => fauxToolCall("send_to_user", { message }, { id });
+	const lookup = fauxToolCall("query_sessions", { sql: "SELECT title FROM sessions LIMIT 1" }, { id: "history" });
+	const { chat, histories } = await runAnswer(true, batch(...grade(true).content, send(note, "note"), lookup),
+		batch(send(note, "echo")), fauxAssistantMessage([]), batch(send(summary, "final")), ask("unexpected"));
+	assert.equal(histories.length, 4);
+	assert.equal(pendingQuestionOf(chat.messages), null);
+	assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), [note, summary]);
 });

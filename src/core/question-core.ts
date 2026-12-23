@@ -255,7 +255,7 @@ const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("chec
  *  first get dropped least. The order is also the authoring order:
  *  commit to the node and the question's role, then write the question. */
 const testedStatement = Type.Optional(Type.String({
-	description: "For checks only, copy the exact single proposition tested, as stated in the lesson or knowledge map. Omit for predictions or ambiguous targets. This attribution stays out of the learner prompt.",
+	description: "For a check of one claim, including after a proposal, copy the exact tutor or knowledge map sentence including every necessary condition. Never copy from a learner message. Omit for predictions, multi-part questions, comparisons of distinct claims or no exact match. This attribution stays out of the learner prompt.",
 }));
 
 export const quizInputObject = Type.Object({
@@ -267,7 +267,7 @@ export const quizInputObject = Type.Object({
 			"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
 			"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
 			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
-			"For off-map checks use ask_user_question.",
+			"Use ask_user_question for ungraded off-map clarification. Graded questions need a matching plan node. After an opening proposal, tag its follow-up check with the first node even when testing a limitation.",
 	}),
 	...quizInputBase.properties,
 	testedStatement,
@@ -337,7 +337,7 @@ export const explainInputObject = Type.Object({
 			"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
 			"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
 			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
-			"For off-map checks use ask_user_question.",
+			"Use ask_user_question for ungraded off-map clarification. Graded questions need a matching plan node. After an opening proposal, tag its follow-up check with the first node even when testing a limitation.",
 	}),
 	...explainInputBase.properties,
 	review: Type.Optional(Type.Union([Type.Literal("why"), Type.Literal("apply")], {

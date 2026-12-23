@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import { speechKey } from "../src/core/speech.ts";
 import type { SessionGrepResult, SessionQueryResult } from "../src/core/session-evidence.ts";
 import { createQuerySessionsTool } from "../src/agent/tools/query-sessions.ts";
 import { assistedPractice, cuedCheck, legacyRecall, newSession } from "./helpers/session-query-fixtures.ts";
@@ -218,5 +219,5 @@ test("a mobile progress request can use dated work and a hint in order, without 
 	const session = mobileSession(chatStore.getChat(chat.id)!);
 	assert.equal(session.problem, undefined);
 	assert.equal(session.question, undefined);
-	assert.deepEqual(session.items, [{ role: "user", text }, { role: "assistant", text: summary }]);
+	assert.deepEqual(session.items, [{ role: "user", text }, { role: "assistant", text: summary, speechKey: speechKey(summary) }]);
 });

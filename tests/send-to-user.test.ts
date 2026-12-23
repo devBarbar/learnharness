@@ -35,13 +35,15 @@ after(() => {
 	fs.rmSync(scratch, { recursive: true, force: true });
 });
 
+const { buildAnswer, dismissedAnswer, questionDataFromCall } = await import("../src/core/question-core.ts");
 const { sendToUserTool } = await import("../src/agent/tools/send-to-user.ts");
 const { practiceTools } = await import("../src/agent/tools/practice.ts");
 const { NARRATION_BLOCK_REASON, NARRATION_GUARD_MAX_BLOCKS, SEND_TO_USER_DELIVERY_RULE } = await import("../src/agent/narration-guard.ts");
 const { bareQuestionTools, createProberAgent, createTeacherAgent, createPracticeAgent, composeInstructions } = await import("../src/agent/teacher-agent.ts");
-const { SEND_TO_USER_TOOL, activeProblemOf, asAgentMessages, danglingQuestionOf, newUserMessage, sendToUserText, toLlmMessages, userFacingTextOf } = await import("../src/core/native-messages.ts");
+const { SEND_TO_USER_TOOL, activeProblemOf, asAgentMessages, danglingQuestionOf, newAnswerResult, newUserMessage, sendToUserText, toLlmMessages, userFacingTextOf } = await import("../src/core/native-messages.ts");
 const { coverageOf, messageFingerprint, messageViewLines, teacherProseBlocks } = await import("../src/core/coverage.ts");
 const { projectView } = await import("../src/core/view.ts");
+const { projectSessionEvidence } = await import("../src/core/session-evidence.ts");
 const { sessionMarkdown } = await import("../src/core/session-markdown.ts");
 const { transcriptView } = await import("../src/agent/subagents/extraction.ts");
 const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
@@ -163,6 +165,28 @@ describe("send_to_user mechanics", () => {
 });
 
 describe("send_to_user transcript projection", () => {
+	it("shows adjacent prose echoed through the delivery tool once without changing native history", () => {
+		const messages = [assistant([fauxText("The answer."), outputCall("The answer.")]), ack()];
+		const before = structuredClone(messages);
+		assert.deepEqual(prose(projectView(messages)), ["The answer."]);
+		assert.deepEqual(messages, before);
+		const live = { inFlight: true, streamingIds: new Set(["a1"]), executions: new Map() };
+		const partial = [assistant([fauxText("The answer."), outputCall("The")])];
+		assert.deepEqual(prose(projectView(partial, live)), ["The answer."]);
+		assert.deepEqual(prose(projectView([...partial, ack()])), ["The answer.", "The"]);
+		assert.equal(sessionMarkdown(messages, { anchors: false }), "### Teacher\n\nThe answer.");
+		const evidence = projectSessionEvidence({ ...chatStore.createChat("Echo"), messages });
+		assert.deepEqual(evidence?.events.map(event => event.text), ["The answer."]);
+		assert.deepEqual(messages, before);
+		const later = projectView([assistant([fauxText("A"), outputCall("A"), fauxText("B")]), ack()]);
+		assert.deepEqual(later[0]!.parts.filter(p => p.type === "text").map(p => p.id), ["a1-t0", "a1-t2"]);
+		assert.deepEqual(prose(projectView([assistant([fauxText("A"), outputCall("A and B")]), ack()])), ["A", "A and B"]);
+		assert.deepEqual(prose(projectView([assistant([fauxText("A")]), assistant([outputCall("A")], "a2"), ack()])), ["A", "A"]);
+		const failed = projectView([messages[0]!, ack("send-1", true)]);
+		assert.deepEqual(prose(failed), ["The answer."]);
+		assert.ok(failed[0]!.parts.some(p => p.type === "tool-send_to_user" && p.state === "output-error"));
+	});
+
 	it("renders in place as prose, with thinking unchanged and no tool/ack duplication", () => {
 		const messages = [assistant([
 			fauxText("Before."), outputCall("**The lesson.** $x = 1$"),
@@ -177,6 +201,78 @@ describe("send_to_user transcript projection", () => {
 		assert.deepEqual(view[0]!.parts.filter((p) => p.type === "text").map((p) => p.id), ["a1-t0", "a1-t1", "a1-t2"]);
 		assert.deepEqual(messages, before, "projection never rewrites native content");
 		assert.deepEqual(projectView(JSON.parse(JSON.stringify(messages))), view, "reload is identical, without consulting a provider gate");
+	});
+
+	function written(type: "check" | "predict", response: "text" | "unknown" | "dismissed" = "text") {
+		const input = { nodeId: "units", type, question: "What cancels?", correctAnswer: "Matching units." };
+		const q = questionDataFromCall("explain", "written", input);
+		const pose = assistant([fauxToolCall("explain", input, { id: q.id })], "pose");
+		const answer = response === "dismissed" ? dismissedAnswer(q.kind, q.question)
+			: buildAnswer(q, response === "unknown" ? { dontKnow: true } : { text: "Matching units." });
+		return [pose, newAnswerResult(q.id, "explain", answer)];
+	}
+
+	it("streams teaching immediately when no written grade is due", () => {
+		const live = { inFlight: true, streamingIds: new Set(["a1"]), executions: new Map() };
+		for (const [type, response] of [["predict", "text"], ["predict", "unknown"], ["check", "unknown"], ["check", "dismissed"]] as const) {
+			const messages = [...written(type, response), assistant([outputCall("Next")])];
+			assert.deepEqual(prose(projectView(messages, live)), ["Next"], type + " " + response);
+		}
+	});
+
+	it("waits for execution before showing feedback after a written answer", () => {
+		const answer = written("check");
+		const messages = [...answer, assistant([outputCall("First"), outputCall("Second", "send-2")])];
+		const live = { inFlight: true, streamingIds: new Set(["a1"]), executions: new Map() };
+		assert.deepEqual(prose(projectView(messages, live)), []);
+		live.executions.set("send-1", { isError: false });
+		assert.deepEqual(prose(projectView(messages, live)), ["First"]);
+	});
+
+	it("streams feedback following a complete grade in the same generation", () => {
+		const answer = written("check");
+		const live = { inFlight: true, streamingIds: new Set(["a1"]), executions: new Map() };
+		const grade = (args: Parameters<typeof fauxToolCall>[1]) => fauxToolCall("grade_recall", args, { id: "grade" });
+		const valid = { grade: "partial", scorePercent: 65 };
+		const stream = (...parts: unknown[]) => prose(projectView([...answer, assistant(parts)], live));
+		for (const text of ["F", "Feedback"]) {
+			assert.deepEqual(stream(grade(valid), outputCall(text)), [text]);
+			assert.deepEqual(stream(outputCall("Early"), grade(valid), outputCall(text, "next")), [text]);
+			assert.deepEqual(stream(grade({ ...valid, pause: true }), outputCall(text), outputCall("Extra", "extra")), [text]);
+		}
+		const paused = grade({ ...valid, pause: true });
+		const blocked = fauxToolCall("explain", {}, { id: "extra" });
+		assert.deepEqual(stream(paused, fauxText("Feedback"), blocked, outputCall("Feed")), ["Feedback"]);
+		assert.deepEqual(stream(paused, outputCall("First"), grade(valid), outputCall("Second", "second")), ["First"]);
+		const invalidGrades: Parameters<typeof fauxToolCall>[1][] = [{}, { ...valid, scorePercent: null }, { ...valid, scorePercent: 101 }, { ...valid, grade: "invalid" },
+			{ ...valid, pause: "yes" }, { ...valid, grade: "unscorable" }];
+		for (const invalid of invalidGrades) {
+			assert.deepEqual(stream(grade(invalid), outputCall("Feedback")), []);
+		}
+		live.executions.set("grade", { isError: true });
+		assert.deepEqual(stream(grade(valid), outputCall("Feedback")), []);
+	});
+
+	it("resumes streaming after a successful grade, including the first paused reply", () => {
+		const answer = written("check");
+		const live = { inFlight: true, streamingIds: new Set(["a1"]), executions: new Map() };
+		const feedback = assistant([outputCall("First"), outputCall("Second", "send-2")]);
+		for (const pause of [false, true]) {
+			const grade = { ...ack("grade"), toolName: "grade_recall", details: { pause } } as LhMessage;
+			const failed = { ...grade, isError: true } as LhMessage;
+			assert.deepEqual(prose(projectView([...answer, failed, feedback], live)), []);
+			assert.deepEqual(prose(projectView([...answer, grade, feedback], live)), pause ? ["First"] : ["First", "Second"]);
+		}
+	});
+
+	it("withholds a repeated paused note during streaming until the summary differs", () => {
+		const live = { inFlight: true, streamingIds: new Set(["a1"]), executions: new Map() };
+		const grade = { ...ack("grade"), toolName: "grade_recall", details: { pause: true } } as LhMessage;
+		const prior = assistant([outputCall("Prior note.", "note")], "a0");
+		const stream = (text: string) => prose(projectView([...written("check"), grade, prior, ack("note"), assistant([outputCall(text)])], live));
+		assert.deepEqual(stream("Prior"), ["Prior note."]);
+		assert.deepEqual(stream("Prior note."), ["Prior note."]);
+		assert.deepEqual(stream("Prior work."), ["Prior note.", "Prior work."]);
 	});
 
 	it("streams available arguments as replacing prose, never as a live tool card", () => {

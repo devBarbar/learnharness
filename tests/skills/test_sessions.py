@@ -158,6 +158,23 @@ class SessionsTest(unittest.TestCase):
         non_json = result("explain", content=[{"type": "text", "text": '{"text": NaN}'}])
         self.assertIn("unparsed; full snapshot unavailable", self.render(record([non_json])))
 
+    def test_conclude_acknowledgments_match_the_app_and_archived_records(self):
+        contract = (ROOT / "src/core/contracts/chat.ts").read_text(encoding="utf-8")
+        literal = contract.split("export const CONCLUDE_ACK_TEXT =", 1)[1].lstrip()
+        current, _ = json.JSONDecoder().raw_decode(literal)
+        self.assertEqual(current, sessions.ACK_TEXT["conclude"])
+        archived = json.loads((GOLDEN / "chats/chat_mv293wv5_10656952.json").read_text(encoding="utf-8"))
+        previous = next(m["content"][0]["text"] for m in archived["messages"]
+                        if m.get("toolName") == "conclude" and m["role"] == "toolResult")
+        self.assertNotEqual(current, previous)
+        for ack in (current, previous):
+            message = result("conclude", content=[{"type": "text", "text": ack}])
+            self.assertNotIn("content", sessions.selected_record(record([message]))["record"]["messages"][0])
+            full = sessions.selected_record(record([message]), include_operations=True)
+            self.assertEqual(full["record"]["messages"][0]["content"], message["content"])
+            message["isError"] = True
+            self.assertEqual(sessions.selected_record(record([message]))["record"]["messages"][0]["content"], message["content"])
+
     def test_only_exact_learning_acknowledgments_are_noise(self):
         for tool, ack in sessions.ACK_TEXT.items():
             with self.subTest(tool=tool):

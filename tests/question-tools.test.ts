@@ -389,6 +389,23 @@ describe("teachExplainToolFor: the explain variant validates nodeId like the qui
 		assert.equal(res.success, true);
 	});
 
+	it("accepts only due node and task pairs, including a separately scheduled alternative", async () => {
+		const chatId = newChat("Two due topics");
+		chatStore.saveTree(chatId, {
+			nodes: ["arith", "expr", "new"].map(id => ({ id, title: id })), edges: [], version: 1,
+		});
+		const tool = teachExplainToolFor({ chatId, chatStore }, {
+			nodeId: "arith", next: "why", alternatives: [{ nodeId: "expr", next: "apply" }],
+		});
+		for (const [nodeId, review, success] of [
+			["arith", "why", true], ["expr", "apply", true], ["expr", "why", false],
+			["arith", "apply", false], ["new", "why", false],
+		] as const) {
+			const result = await boundaryParse(tool, { ...validExplain, nodeId, review });
+			assert.equal(result.success, success, nodeId + " " + review);
+		}
+	});
+
 	it("rejects an off-map nodeId with the slugs listed", async () => {
 		const chatId = newChat("Explain nodeId: typo");
 		chatStore.saveTree(chatId, { nodes: [{ id: "arith", title: "A" }], edges: [], version: 1 });

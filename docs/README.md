@@ -23,6 +23,8 @@
 
 ## Teaching method
 
+[Henning Beck and Learning Harness](beck-understanding.md) covers the book, the tutor changes and a worked example.
+
 [Ultralearning and Learning Harness](ultralearning.md) compares Scott Young’s principles to the teaching workflow before performance goals.
 
 [The theory of learning and teaching](teaching-methodology.md) is the owner's theory underlying the teaching method. It is not a runtime specification or evidence of measured learning outcomes.

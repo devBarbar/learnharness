@@ -124,6 +124,14 @@ describe("side ask input", () => {
 // ── the lesson document ─────────────────────────────────────────────────────
 
 describe("side lesson document", () => {
+	it("includes a teacher sentence once when the output tool echoes it", () => {
+		const doc = sideChatLessonDocument([
+			assistant([text("Only once."), call("out", "send_to_user", { message: "Only once." })]),
+			result("out", "send_to_user", null),
+		]);
+		assert.equal(doc.split("Only once.").length - 1, 1);
+	});
+
 	it("renders prose, learner text and answered checks in full", () => {
 		const doc = sideChatLessonDocument([
 			newUserMessage("I want to learn arithmetic"),

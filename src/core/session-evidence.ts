@@ -2,7 +2,7 @@ import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-wo
 import type { ChatRecord } from "./contracts/chat.ts";
 import { ANTIGRAVITY_PROVIDER, antigravityPoseErrorId } from "./contracts/antigravity.ts";
 import {
-	isGoalSession, nativePoseBlocked, pluginQuestionResultMatches, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL,
+	isDeliveryEcho, isGoalSession, nativePoseBlocked, pluginQuestionResultMatches, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL,
 	SEND_TO_USER_TOOL, sendToUserText, type LhMessage,
 } from "./native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
@@ -312,7 +312,7 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 					const prose = sendToUserText(call.block);
 					const linked = isGoalSession(messages);
 					if (linked && (!call.batchResult || call.result?.isError !== false)) continue;
-					if (prose && !call.result?.isError) events.push({ ...call.position, ...toolMetadata(call),
+					if (prose && !call.result?.isError && !isDeliveryEcho(m.content[part - 1], prose)) events.push({ ...call.position, ...toolMetadata(call),
 						atMs: linked ? (call.result!.goalVisibility?.at ?? call.result!.timestamp) : call.position.atMs, kind: "tutor_text", text: prose });
 					continue;
 				}

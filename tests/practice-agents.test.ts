@@ -301,7 +301,8 @@ describe("persistent practice nudges", () => {
 		for (const rung of ["R0", "R1", "R2", "R3", "R4", "R5"]) {
 			assert.ok(prompt.includes(`**${rung} —`));
 		}
-		assert.match(prompt, /Concluding ends your turn; the next problem is posed only when the learner explicitly moves on/);
+		assert.match(prompt, /The next problem is posed only when the learner explicitly moves on/);
+		assert.match(prompt, /After `conclude`, confirm the result in visible closing prose and then end the turn/);
 		assert.match(prompt, /After the conclude's result.*END YOUR TURN: no further tool calls in that reply, never another problem/);
 		assert.match(prompt, /A clarification question is never the go-ahead; when in doubt, answer and wait/);
 		assert.match(prompt, /The learner may discard a problem without concluding it/);
@@ -311,7 +312,7 @@ describe("persistent practice nudges", () => {
 		const tool = concludeTool(createPracticeGate(ctxOf(activeProblemRecord())));
 		const description = normalizeWhitespace(tool.description);
 		assert.match(description, /records the outcome \+ verdict, reveals the committed solution, and frees the learner's composer/);
-		assert.match(description, /After the result, say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls/);
+		assert.match(description, /After the result, follow the session's closing instructions, then END YOUR TURN — no further tool calls/);
 		assert.ok(description.includes(CONCLUDE_ACK_TEXT.slice(CONCLUDE_ACK_TEXT.indexOf("The next problem"))));
 		assert.match(description, /Nothing may conclude unless a problem is active/);
 		assert.doesNotMatch(description, /turn CONTINUES|reveal, then pose the next problem/);
@@ -371,6 +372,66 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.match(teacher, /never rush the repair/);
 		assert.match(teacher, /one and only pace/);
 		assert.match(teacher, /nothing to rush/, "the goal reiteration composes");
+	});
+
+	it("keeps open proposals in Teach and protects independent work in Practice", () => {
+		const teacher = composeInstructions("teacher");
+		assert.match(teacher, /Respect a request for direct explanation/);
+		assert.match(teacher, /asks for the explanation directly, teach it without a preliminary question/);
+		assert.match(teacher, /replace the prediction with one ungraded proposal/);
+		assert.match(teacher, /visible plan and setup/);
+		assert.match(teacher, /names a method without knowing the procedure/);
+		assert.match(teacher, /visible approach, node titles and slugs/);
+		assert.match(teacher, /choose a genuinely open design decision or skip the proposal/);
+		assert.match(teacher, /ask_user_question` without options or reconstruction/);
+		assert.match(teacher, /usual graded check on one definite consequence/);
+		assert.match(teacher, /Only graded Teach checks collapse/);
+		assert.doesNotMatch(teacher, /Predictions are the one open arrival|collapse law applies to `ask_user_question`/);
+		assert.match(teacher, /Dismissal pauses the session/);
+		assert.match(teacher, /Explain the correction after the attempt/);
+		assert.match(teacher, /one definite flaw or correspondence/);
+		assert.match(teacher, /get his design before calling `demo`/);
+		assert.match(teacher, /Before any question that depends on a demo.*illustrative dataset/);
+		assert.match(teacher, /Do not count it as transfer evidence/);
+		assert.match(teacher, /design a test before prescribing controls/);
+		assert.match(teacher, /Verify the mapping and its limit/);
+		assert.match(teacher, /common misconception.*use a critique as the next check/);
+		assert.match(teacher, /earlier example.*use a comparison as the next check/);
+		assert.match(teacher, /Distinguish an instance from its type/);
+		assert.match(teacher, /just stated the rule, test a fresh application/);
+		assert.match(teacher, /grade_recall` before any other tool or feedback/);
+		assert.match(teacher, /Match individual instances consistently.*Differences in units, notation or appearance do not count/);
+		assert.match(teacher, /Keep the mapping, shared rule and decisive difference private until he answers/);
+		assert.match(teacher, /only the starting conditions.*No worked examples, conversions, results, code traces or hints/);
+		assert.match(teacher, /One valid answer earns full credit.*Reject superficial similarities.*Never require extra differences/);
+		assert.match(teacher, /When testing a connection, wait for his answer/);
+		assert.match(teacher, /If the correct option merely repeats the setup, change the case/);
+		assert.match(teacher, /Apply normal single-claim attribution to the check/);
+		assert.match(teacher, /one inference about what the rule misses.*one number from one named measure on a single dataset/);
+		assert.match(teacher, /In free recall use just one.*verbatim.*No calculations, paired items or follow-ups/);
+		assert.match(teacher, /What one rule explains both situations\?[\s\S]*What is one way the analogy breaks down\?/);
+		assert.match(teacher, /Keep his original outcome.*Take his stated controls as given.*assume it is exactly fixed/);
+		assert.match(teacher, /Sound design:.*No critique, practical caveats or redesign/);
+		assert.match(teacher, /Confounded design:.*show the smallest fix now/);
+		assert.match(teacher, /After a confounded proposal.*only the named factor changes.*After a fair proposal.*one other input known to matter/);
+		assert.match(teacher, /Test the tradeoff or new method just taught/);
+		assert.match(teacher, /ask whether the comparison isolates one named factor and why/);
+		assert.match(teacher, /two fresh planned runs once before the button.*independent settings.*Withhold hints.*Omit outcomes/);
+		assert.match(teacher, /Derive which inputs can affect the outcome.*Never claim an excluded effect/);
+		assert.match(teacher, /Equal readings alone cannot rule out or bound an effect/);
+		assert.match(teacher, /Recalculate every count, total, average and distance/);
+		assert.match(teacher, /A learner’s recap alone is not a source/);
+		const practice = composeInstructions("practice");
+		assert.match(practice, /If he just asks to pause, acknowledge the pause and stop/);
+		assert.match(practice, /keep the analogy private while the problem is active/);
+		assert.match(practice, /Keep the earlier setting out of the problem statement, hints, `modelSolution` and verdict/);
+		assert.match(teacher, /Make the design task the first node/);
+		assert.match(teacher, /The same node covers the ungraded proposal, feedback and graded check/);
+		assert.match(practice, /Preserve the assigned target and mode/);
+		assert.match(practice, /Use a third setting without naming the earlier examples/);
+		for (const prompt of [practice, composeInstructions("prober")]) {
+			assert.doesNotMatch(prompt, /ungraded proposal|Challenge an explanation|Connect lessons/);
+		}
 	});
 
 	it("the prober brackets the learner's edge without a rigid question sequence or forced miss", () => {
