@@ -416,6 +416,8 @@ After conclude, give one visible closing sentence confirming the result or corre
 	const pausedNotes = new Set<string>();
 	let recoverAfter: AssistantMessage | undefined;
 	let refusedTurns = 0;
+	let checkpointRefusals = 0;
+	let mayAdvance = opts.recall?.answer?.checkpoint !== "apply";
 	// Only the successful grade separates preamble from visible feedback.
 	// A refused second grade must not hide an already delivered answer.
 	let gradedIn: AssistantMessage | undefined;
@@ -435,9 +437,17 @@ After conclude, give one visible closing sentence confirming the result or corre
 		},
 		streamFn: course?.streamFn ?? guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
-		...(gradedLesson || questionLedger || narrationHooks || opts.recall?.requested ? {
+		...(gradedLesson || questionLedger || narrationHooks || opts.recall?.checkpoint ? {
 			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
 				const name = context.toolCall.name;
+				if (!mayAdvance && name === "explain" && context.toolCall.arguments.checkpoint)
+					return { block: true, reason: "Grade first. Unless independently correct, repair the current step before moving on." };
+				// A checkpoint must stand alone. Reject before arming the dock so a
+				// transition or previous feedback cannot void the learner's attempt.
+				if (name === "explain" && context.toolCall.arguments.checkpoint &&
+					context.assistantMessage.content.some(part => part.type === "text" ? part.text.trim() :
+						part.type === "toolCall" && part.id !== context.toolCall.id))
+					return { block: true, reason: "Pose the checkpoint alone in a new message. No text, delivery, hints or other tools. Use a fresh case if any clues appeared." };
 				if (opts.recall?.requested && (name !== "explain" || !context.toolCall.arguments.checkpoint))
 					return { block: true, reason: "Pose only the scheduled explain checkpoint without any hints." };
 				if (name === sendToUserTool.name) {
@@ -466,6 +476,8 @@ After conclude, give one visible closing sentence confirming the result or corre
 					// it in this batch, unlike a paused reply that already ended.
 					if (isQuestion(context.toolCall.name)) gradeState = "posed";
 					if (context.toolCall.name === "grade_recall") {
+						if (opts.recall?.answer?.checkpoint === "apply")
+							mayAdvance = context.result.details?.grade === "independent";
 						gradedIn = context.assistantMessage;
 						gradeIndex = gradedIn.content.indexOf(context.toolCall);
 						gradeState = context.result.details?.pause === true ? "paused" : "continue";
@@ -491,10 +503,15 @@ After conclude, give one visible closing sentence confirming the result or corre
 			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn))
 				return { action: "end" };
 			if (gradeState === "posed") return { action: "end" };
-			if (opts.recall?.requested && !signal?.aborted && (turn.message.stopReason === "stop" || turn.toolResults.length)) {
-				if (++refusedTurns >= 3) throw new Error("The tutor couldn’t pose the checkpoint. Retry from Session progress.");
-				recoverAfter = turn.message;
-				return { action: "continue" };
+			const failedCheckpoint = opts.recall?.checkpoint && turn.message.content.some(part =>
+				part.type === "toolCall" && part.name === "explain" && part.arguments.checkpoint &&
+				turn.toolResults.some(r => r.toolCallId === part.id && r.isError));
+			if (!signal?.aborted && (failedCheckpoint || (opts.recall?.requested && (turn.message.stopReason === "stop" || turn.toolResults.length)))) {
+				if (++checkpointRefusals >= 3) throw new Error("The tutor couldn’t pose the checkpoint. Use Retry in the chat or reopen Session progress.");
+				if (opts.recall?.requested) {
+					recoverAfter = turn.message;
+					return { action: "continue" };
+				}
 			}
 			if (gradeState === "paused" || gradeState === "pausedDelivered") {
 				// A note alongside a lookup cannot incorporate its result.

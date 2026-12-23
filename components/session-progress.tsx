@@ -23,7 +23,7 @@ function SessionResults({ session, start }: { session: SessionProgress; start?: 
 			{!start && next.ready && <p className="mt-1 text-xs">Continue in the session. Finish any open question first.</p>}
 		</div> : <p>{topics.length ? "Keep practising in this session. Your tutor will revisit the goal." : "Describe your goal and agree on a plan with your tutor. Your starting check comes next."}</p>}
 		<p>{session.delayed ? <><strong>{session.independent} of {session.delayed}</strong> delayed checks solved independently</> : "No scored one-week or one-month checks yet."}</p>
-		{session.rated > 0 && <p>Mean confidence {session.confidence}% · Mean credit {session.score}% across {session.rated} rated checkpoints</p>}
+		{session.rated > 0 && <p>Mean confidence {session.confidence}% · Mean credit {session.score}% · Rated checks {session.rated}</p>}
 		{topics.map(topic => <details key={topic.id} className="border-t pt-2" open={topics.length === 1}>
 			<summary className="cursor-pointer font-medium">{topic.title}
 				<span className="block text-xs font-normal text-muted-foreground">{topic.checks} lesson checks{topic.latest && " · Latest grade: " + topic.latest} · {topic.attempts.length} additional attempts</span>
@@ -41,7 +41,7 @@ function SessionResults({ session, start }: { session: SessionProgress; start?: 
 	</div>;
 }
 
-const guidance = "Starting point → coaching → fresh application → checks after 7 and 30 days. Scores are tutor estimates. Only fresh attempts without recorded help count toward change. Other study can occur between checks.";
+const guidance = "Starting point → coaching → fresh application → checks after 7 and 30 days. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results.";
 
 export function LearningEvidence({ data }: { data: ProgressData }) {
 	return <section className="space-y-3">
@@ -53,13 +53,12 @@ export function LearningEvidence({ data }: { data: ProgressData }) {
 		{!data.sessions?.length && <p>Start a teaching session with a goal to see your work here.</p>}
 		{data.sessions?.map(session => <details key={session.id} className="rounded-xl border p-3">
 			<summary className="cursor-pointer break-words font-medium">{session.title}
-				<span className="block text-xs text-muted-foreground">{session.next?.ready ? session.next.label + " ready" :
+				<span className="block text-xs text-muted-foreground">{session.next?.ready && session.next.followUp ? session.next.label + " ready" :
 					session.delayed ? session.independent + " of " + session.delayed + " independent after a delay" : "View checks"}</span>
 			</summary>
 			<div className="mt-3"><SessionResults session={session} /></div>
 			<Link className="mt-3 inline-block font-medium underline" href={"/chat/" + session.id}>Continue session</Link>
 		</details>)}
-
 	</section>;
 }
 

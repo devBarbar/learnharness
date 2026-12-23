@@ -427,11 +427,38 @@ test("approved lesson → starting point → coaching → fresh application → 
 	const mark = (id: string, scorePercent: number, pause = false) => fauxAssistantMessage([
 		fauxToolCall("grade_recall", { grade: scorePercent === 0 ? "missed" : "independent", scorePercent, pause }, { id }),
 	], { stopReason: "toolUse" });
-	await turn({ type: "text", text: "Yes, let's start." }, pose("start", "Map miles to hours."));
+	const mixed = (stage: string, prose: string) => fauxAssistantMessage([
+		fauxText(prose),
+		fauxToolCall("explain", { ...question, checkpoint: stage }, { id: "mixed-" + stage }),
+	], { stopReason: "toolUse" });
+	const rejected = (stage: string) => read().messages.some(m =>
+		m.role === "toolResult" && m.toolCallId === "mixed-" + stage && m.isError);
+	const delivery = fauxAssistantMessage([
+		fauxToolCall("send_to_user", { message: "Here's the next exercise." }, { id: "delivery" }),
+		fauxToolCall("explain", { ...question, checkpoint: "start" }, { id: "mixed-delivery" }),
+	], { stopReason: "toolUse" });
+	await turn({ type: "text", text: checkpointRequest }, delivery, mixed("start", "Here is your checkpoint."), pose("start", "Map miles to hours."));
+	assert.ok(rejected("delivery"));
+	assert.ok(rejected("start"));
 	await turn(respond("start"), mark("g1", 0), feedback(), ask("guided"));
 	assert.equal(progress().next, undefined);
-	await turn(respond("guided"), mark("g2", 100), feedback(), pose("apply", "Plan a train journey."));
+	await turn(respond("guided"), mark("g2", 100), mixed("apply", "Right, the units cancel."), pose("apply", "Plan a train journey."));
+	assert.ok(rejected("apply"));
 	assert.equal(progress().topics[0]?.checks, 1);
+	const prior = read();
+	chatStore.saveTree(chatId, { nodes: [{ id: "rates", title: "Rates" }, { id: "speed", title: "Speed" }],
+		edges: [{ from: "rates", to: "speed" }], version: 2 });
+	const nextStart = fauxAssistantMessage([fauxToolCall("explain", {
+		...question, checkpoint: "start", question: "Compare two boats.", nodeId: "speed",
+	}, { id: "start-next" })], { stopReason: "toolUse" });
+	await turn(respond("apply"), mark("new-topic", 100), feedback(), nextStart);
+	assert.equal(mobileSession(read()).question?.id, "start-next");
+	assert.equal(progress().next?.title, "Speed");
+	chatStore.saveMessages(chatId, prior.messages);
+	await turn(respond("apply"), mark("miss", 0), nextStart, ask("repair"));
+	assert.equal(mobileSession(read()).question?.id, "repair");
+	chatStore.saveMessages(chatId, prior.messages);
+	chatStore.saveTree(chatId, prior.tree!);
 	await turn(respond("apply"), mark("g3", 100, true), feedback());
 	const report = progress();
 	assert.equal(report.next?.label, "One-week check", JSON.stringify(report));

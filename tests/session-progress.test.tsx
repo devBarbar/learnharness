@@ -1,7 +1,8 @@
 import React from "react";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { cardProgress, nextCheckpoint, sessionProgress } from "../src/core/session-progress.ts";
+import { cardProgress, checkpointRequest, nextCheckpoint, sessionProgress } from "../src/core/session-progress.ts";
 import { lessonChecks, type Check } from "../src/core/retention.ts";
 import { newAnswerResult } from "../src/core/native-messages.ts";
 import { buildAnswer, questionDataFromCall, questionNeedsReveal } from "../src/core/question-core.ts";
@@ -23,7 +24,8 @@ test("only one timely fresh check per stage counts, even when resuming late", ()
 	assert.equal(nextCheckpoint(chat, [guided], 5)?.stage, "start");
 	assert.equal(nextCheckpoint(chat, [cold], 5), undefined);
 	assert.equal(nextCheckpoint(chat, [cold, guided], 5)?.stage, "apply");
-	const progress = (extra: Check[]) => sessionProgress(chat, [cold, guided, apply, ...extra], 31 * day);
+	const single = { ...chat, tree: { ...chat.tree, nodes: chat.tree.nodes.slice(0, 1) } };
+	const progress = (extra: Check[]) => sessionProgress(single, [cold, guided, apply, ...extra], 31 * day);
 	assert.equal(progress([]).next?.due, week.posed);
 	assert.equal(progress([{ ...week, posed: week.posed - 1 }]).delayed, 0);
 	for (const attempt of [{ ...week, skipped: true }, { ...week, repeated: true }, { ...week, helped: true },
@@ -48,6 +50,29 @@ test("only one timely fresh check per stage counts, even when resuming late", ()
 	assert.equal(done.topics[0]?.attempts[0]?.gap, 23 * 1440 - 1);
 	assert.equal(done.topics[0]?.attempts[0]?.elapsed, 30);
 	assert.equal(nextCheckpoint(chat, [cold, guided, apply, { ...guided, nodeId: "b", at: day }], 8 * day)?.stage, "week");
+});
+
+test("the native check button sends the exact request recognised by the server", () => {
+	const swift = readFileSync(new URL("../ios/Conversation.swift", import.meta.url), "utf8");
+	assert.ok(swift.includes("text = " + JSON.stringify(checkpointRequest)));
+});
+
+test("a new topic gets its own check before coaching and earlier teaching prevents a false gain", () => {
+	const checks = [cold, guided, apply];
+	const next = nextCheckpoint(chat, checks, 7);
+	assert.equal(next?.nodeId, "b");
+	assert.equal(next?.stage, "start");
+	assert.equal(next?.due, 7);
+	assert.equal(sessionProgress(chat, checks, 7).next?.followUp, true);
+	assert.equal(sessionProgress(chat, [], 7).next?.followUp, false);
+	const ordered = { ...chat, tree: { ...chat.tree, nodes: [...chat.tree.nodes].reverse(), edges: [{ from: "a", to: "b" }] } };
+	assert.equal(nextCheckpoint(ordered, [], 7)?.nodeId, "a");
+	assert.equal(nextCheckpoint(ordered, checks, 7)?.nodeId, "b");
+	const legacy = [{ ...guided, at: 1, posed: 1, answerId: "old" }];
+	assert.equal(sessionProgress(chat, legacy, 2).next?.label, "Check after practice");
+	const history = sessionProgress(chat, [...legacy, ...checks], 7).topics[0]!;
+	assert.equal(history.attempts.at(-1)?.kind, "Check after practice");
+	assert.equal(history.attempts[0]?.change, undefined);
 });
 
 test("replay catches duplicate cases and assistance omitted from tutor verdicts", () => {

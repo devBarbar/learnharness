@@ -40,7 +40,7 @@ Start a **Teach** session with something you want to do. For example, “I want 
 3. Return to the same conversation. Checks become due 7 and 30 days after the fresh application. If you took the week check late, the next check waits at least 7 more days. The tutor offers a due check at a suitable transition. You can also use **Take check without hints** when the composer is free. Checks run in the session when you study. No background tutor calls or reminders are required.
 4. Open **Today & progress** on Home to resume a session and check your flashcard results. A rating of **Again** means you wanted another review. The [learning evidence guide](learning-measurement.md) explains how to interpret the results.
 
-Older conversations keep their saved work. A starting score in an existing lesson measures where you are when you take that check. Existing course chats still open their notes and papers from **Course**. For new work with papers, attach them directly to a session.
+Older conversations keep their saved work. If practice came first, **Check after practice** records your current performance. The app leaves the starting-score comparison blank for that topic. Existing course chats still open their notes and papers from **Course**. For new work with papers, attach them directly to a session.
 
 ## Dictation
 

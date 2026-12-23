@@ -29,7 +29,7 @@ export function studyHistory(recent = new Set<string>()) {
 	const sessions: SessionProgress[] = [];
 	const { graph, events, lessons, titles } = studyEvidence(checks, sessions);
 	// An old lesson awaiting its first sample must not bury an overdue follow-up.
-	const due = (session: SessionProgress) => session.next?.ready ? session.next.due : Infinity;
+	const due = (session: SessionProgress) => session.next?.ready && session.next.followUp ? session.next.due : Infinity;
 	sessions.sort((a,b) => due(a) - due(b) || b.updatedAt.localeCompare(a.updatedAt));
 	return { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), retention: retentionReport(checks), titles, sessions };
 }

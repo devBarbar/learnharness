@@ -289,7 +289,7 @@ struct Home: View {
                     Button("Reconnect") { Task { await load(); await loadStudy() } }
                     Button("Pair again") { showSettings = true }
                 }
-                if let session = report?.sessions?.first(where: { $0.next?.ready == true }), let next = session.next {
+                if let session = report?.sessions?.first(where: { $0.next?.ready == true && $0.next?.followUp == true }), let next = session.next {
                     Button { path.append(session.id) } label: {
                         Label(next.label + " ready · " + session.title, systemImage: "checkmark.circle")
                             .frame(maxWidth: .infinity, alignment: .leading).padding(14)

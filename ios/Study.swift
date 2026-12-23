@@ -94,6 +94,7 @@ struct SessionProgress: Decodable, Identifiable {
     struct Next: Decodable {
         let label, title: String
         let ready: Bool
+        let followUp: Bool?
         let due: Double
     }
     struct Topic: Decodable, Identifiable {
@@ -138,7 +139,7 @@ struct ProgressDetails: View {
         Text(progress.delayed == 0 ? "No scored one-week or one-month checks yet." :
             "\(progress.independent) of \(progress.delayed) delayed checks solved independently")
         if let confidence = progress.confidence, let score = progress.score {
-            Text("Mean confidence \(confidence)% and mean credit \(score)% across \(progress.rated) rated checkpoints.")
+            Text("Mean confidence \(confidence)% · Mean credit \(score)% · Rated checks \(progress.rated)")
                 .font(.subheadline)
         }
         ForEach(progress.topics) { topic in
@@ -151,7 +152,7 @@ struct ProgressDetails: View {
                         if let confidence = a.confidence { Text("\(confidence)% confident") }
                         if let question = a.question { Text(question).font(.callout) }
                         Text(Date(timeIntervalSince1970: a.at / 1000), format: .dateTime.day().month().year().hour().minute())
-                        if let gap = a.gap { Text(gap >= 1440 ? "\(gap / 1440) days since prior check" : "\(gap) min since prior check") }
+                        if let gap = a.gap { Text(gap >= 1440 ? "\(gap / 1440) d since prior check" : gap >= 60 ? "\(gap / 60) h since prior check" : "\(gap) min since prior check") }
                         if let day = a.elapsed { Text("Day \(day) after application") }
                     }.font(.caption).padding(.vertical, 4)
                 }
@@ -166,7 +167,7 @@ struct ProgressDetails: View {
     }
 }
 
-private let progressGuide = "Starting point, coaching, fresh application, then checks after 7 and 30 days. Scores are tutor estimates. Only fresh attempts without recorded help count toward change. Other study can occur between checks."
+private let progressGuide = "Starting point, coaching, fresh application, then checks after 7 and 30 days. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results."
 
 struct LessonProgressSheet: View {
     let client: Client
@@ -283,7 +284,7 @@ struct StudyBrowser: View {
                                 } label: {
                                     VStack(alignment: .leading) {
                                         Text(session.title).font(.headline)
-                                        if let next = session.next, next.ready { Text("\(next.label) ready").font(.caption).foregroundStyle(.teal) }
+                                        if let next = session.next, next.ready, next.followUp == true { Text("\(next.label) ready").font(.caption).foregroundStyle(.teal) }
                                     }
                                 }
                             }

@@ -2,7 +2,7 @@
 
 Approved design · 19 December 2026 · [Architecture decision](adr/0001-one-teach-session-per-research-course.md)
 
-After the learner approves the papers, open one continuing Teach conversation with a live mind map for the whole course. The same conversation opens from Research courses and session history on iPhone, iPad and desktop.
+This historical design describes the original course workflow. Reopen saved conversations through session history on iPhone, iPad and desktop. For new work, [start a lesson with your goal and attach the papers](getting-started.md#session-progress).
 
 ## What the learner sees
 
