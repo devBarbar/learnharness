@@ -330,7 +330,7 @@ export const explainInputBase = Type.Object({
  *  and the plan-position field (same semantics as the quiz's — the seam
  *  recognizes BOTH tools). The required pair leads the property order,
  *  exactly as the teach quiz's (owner, 2026-10-09). */
-export const checkpointStages = ["start", "apply", "week", "month"] as const;
+export const checkpointStages = ["start", "apply", "followup", "final", "week", "month"] as const;
 export type CheckpointStage = typeof checkpointStages[number];
 
 export const explainInputObject = Type.Object({

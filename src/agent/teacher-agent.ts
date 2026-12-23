@@ -128,6 +128,7 @@ export function lessonSourcePrompt(sources?: import("../core/source-organization
 /** Per-request construction options (the handler wires all of these). */
 export interface AgentBuildOptions {
 	recall?: RecallTurn;
+	sessionTiming?: string;
 	lessonSources?: import("../core/source-organization.ts").LessonSource[];
 	/** Model + stream function — tests inject a scripted faux engine. */
 	engine?: PiEngine;
@@ -376,7 +377,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const gradedLesson = kind === "teacher" && !course && !!opts.recall?.answer;
 	const normalPrompt = (contributions?.instructions.length
 		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt) + (course || review ? "" : lessonSourcePrompt(opts.lessonSources)) + recallPrompt(opts.recall, gradedLesson);
+		: builtinPrompt) + (course || review ? "" : lessonSourcePrompt(opts.lessonSources)) + (opts.sessionTiming ?? "") + recallPrompt(opts.recall, gradedLesson);
 	const systemPrompt = review ? normalPrompt + `
 
 Spaced reasoning takes precedence over the normal practice stream and plugin activities.

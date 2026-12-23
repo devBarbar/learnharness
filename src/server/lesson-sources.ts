@@ -1,3 +1,4 @@
+import { studyDate, validTarget } from "../core/session-target.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -159,7 +160,10 @@ export async function createWithSources(title: string, kind: "practice" | undefi
 		const latest = folder && stores.sourceOrganizationStore.read();
 		const target = latest?.folders.find(f => f.id === folder?.id);
 		if (folder && (!target || defaults(target).revision !== defaults(folder).revision)) return stale();
-		const chat = stores.chatStore.createChat(title, kind, undefined, sources);
+		const date = body.targetDate;
+		if (date !== undefined && (kind || !validTarget(date) || date <= studyDate(Date.now())))
+			return error("Choose a target date after today or leave it blank.");
+		const chat = stores.chatStore.createChat(title, kind, undefined, sources, date);
 		if (latest && target) {
 			latest.placements[chat.id] = { folderId: target.id };
 			try { stores.sourceOrganizationStore.write(latest); }

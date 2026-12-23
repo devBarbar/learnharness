@@ -1,0 +1,33 @@
+import { sessionProgress } from "../core/session-progress.ts";
+import { lessonChecks } from "../core/retention.ts";
+import { sessionTarget, studyDate, validTarget } from "../core/session-target.ts";
+import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { compactionInFlight } from "./compaction.ts";
+import { stores } from "./stores.ts";
+import { isTurnRunning } from "./turn-liveness.ts";
+
+const reply = (value: unknown, status = 200) =>
+	Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
+
+// Both clients read and edit the same session, including before the first
+// question. A stale date editor must not overwrite an edit on another device.
+export function sessionReport(id: unknown, edit?: unknown) {
+	const record = typeof id === "string" && /^[\w-]{1,128}$/.test(id) && stores.chatStore.getChat(id);
+	if (!record || record.kind === "practice" || record.course)
+		return reply({ error: "Lesson not found." }, 404);
+	const now = Date.now();
+	const chat = { ...record, messages: projectNativePoseMessages(record) };
+	if (edit !== undefined) {
+		const { targetDate, previous } = edit as { targetDate?: unknown; previous?: unknown } ?? {};
+		if (targetDate !== null && (!validTarget(targetDate) || targetDate <= studyDate(now)))
+			return reply({ error: "Choose a future date or No deadline." }, 400);
+		if (isTurnRunning(chat.id) || compactionInFlight(chat.id))
+			return reply({ error: "Wait for the tutor to finish, then save again." }, 409);
+		if (previous !== (sessionTarget(chat) ?? null))
+			return reply({ error: "The date changed. Reopen Progress before editing." }, 409);
+		try { stores.chatStore.saveTargetDate(chat.id, targetDate); }
+		catch { return reply({ error: "Couldn’t save the date. Try again." }, 500); }
+		chat.targetDate = targetDate;
+	}
+	return reply(sessionProgress(chat, lessonChecks(chat), now));
+}

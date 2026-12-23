@@ -1,3 +1,4 @@
+import { sessionReport } from "../session-target.ts";
 import { readGoals, changeGoals } from "../performance.ts";
 import { isCourseHistory } from "../../core/contracts/research-course.ts";
 import { browseSources, createWithSources, folderSources, uploadSource } from "../lesson-sources.ts";
@@ -53,6 +54,7 @@ export async function mobileGet(req: Request) {
 		return researchPaper(params.get("courseId") ?? "", params.get("paperId") ?? "", params);
 	}
 	if (params.get("view") === "goals") return readGoals();
+	if (params.get("view") === "session-progress") return sessionReport(params.get("id"));
 	if (params.get("view") === "study") return mobileJson(await todayHistory());
 	if (!params.has("id")) {
 		// Incompatible graph data must not prevent opening existing lessons.
@@ -309,6 +311,7 @@ export async function mobilePost(req: Request) {
 	if (body.action === "delete-session" || body.action === "delete-course") return remove(body);
 	if (body.action === "browse-sources") return browseSources(body);
 	if (body.action === "folder-sources" || body.action === "save-folder-sources") return folderSources(body);
+	if (body.action === "set-target-date") return sessionReport(body.id, body);
 	if (body.action === "goals") return changeGoals(body.request);
 	if (body.action === "research") {
 		if (body.courseId !== undefined && (typeof body.courseId !== "string" || !body.courseId)) return mobileError("Invalid course.");

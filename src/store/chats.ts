@@ -36,7 +36,7 @@ function chatFile(id: string): string {
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"]): ChatRecord {
+function createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"], targetDate?: string): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
@@ -45,6 +45,7 @@ function createChat(title: string, kind?: "practice", course?: ChatRecord["cours
 		updatedAt: now,
 		messages: [],
 		...(course ? { course } : {}),
+		...(targetDate ? { targetDate } : {}),
 		...(lessonSources?.length ? { lessonSources } : {}),
 		// Practice sessions carry the marker; teach stays ABSENT (absence
 		// reads as teach — pre-practice records never migrate).
@@ -427,6 +428,13 @@ export const chatStore: ChatStore = {
 	saveImageSnapshot,
 	saveTree,
 	saveSettings,
+	saveTargetDate(id, date) {
+		const record = getStoredChat(id);
+		if (!record) throw new Error("Session no longer available.");
+		record.targetDate = date;
+		writeChat(record, true);
+		emit("chats-changed", {});
+	},
 	renameChat,
 	deleteChat,
 	appendTurnUsage,

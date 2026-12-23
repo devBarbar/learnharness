@@ -234,3 +234,31 @@ test("Files uploads are separate copies in app data, can become defaults, and ho
 	assert.equal(stores.chatStore.getChat(restricted.id)?.lessonSources, undefined);
 	assert.equal((await upload("new.md")).status, 409);
 });
+
+test("session dates persist across desktop and paired mobile, including edits, clears and stale saves", async () => {
+	const { GET, PUT } = await import("../app/api/study/route.ts");
+	const targetDate = "2099-02-01";
+	const before = stores.chatStore.listChats().length;
+	for (const bad of ["2024-01-01", "2099-02-29", "01-02-2099", false]) {
+		assert.equal((await post({ ...create, targetDate: bad })).status, 400);
+		assert.equal((await desktop(req({ ...create, targetDate: bad }))).status, 400);
+	}
+	assert.equal(stores.chatStore.listChats().length, before);
+	const { id } = await (await desktop(req({ ...create, targetDate }))).json();
+	const chat = stores.chatStore.getChat(id)!;
+	const mobile = () => mobileGet(new Request(url + "?view=session-progress&id=" + id, { headers }));
+	assert.equal((await (await mobile()).json()).targetDate, targetDate);
+	const edit = { id, action: "set-target-date", previous: targetDate, targetDate: "2099-01-18" };
+	assert.equal((await mobilePost(req(edit, false))).status, 403);
+	assert.equal((await post(edit)).status, 200);
+	const desktopReport = await (await GET(new Request("http://localhost/api/study?session=" + id))).json();
+	assert.equal(desktopReport.targetDate, edit.targetDate);
+	assert.equal((await PUT(req(edit))).status, 409);
+	assert.equal((await PUT(req({ id, targetDate: null, previous: edit.targetDate }))).status, 200);
+	assert.equal((await (await mobile()).json()).targetDate, undefined);
+	const updated = stores.chatStore.getChat(id)!;
+	assert.deepEqual(updated, { ...chat, targetDate: null });
+	const { id: phoneID } = await (await post({ ...create, targetDate })).json();
+	assert.equal(stores.chatStore.getChat(phoneID)?.targetDate, targetDate);
+	assert.equal((await post({ ...edit, id: "../bad" })).status, 404);
+});

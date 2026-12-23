@@ -85,6 +85,7 @@ struct Home: View {
     @State private var signingOut = false
     @State private var title = ""
     @State private var kind = "teach"
+    @State private var targetDate: String?
     @State private var saving = false
     @State private var createError: String?
     @State private var skippedSources: [String] = []
@@ -206,6 +207,7 @@ struct Home: View {
                     }.pickerStyle(.segmented)
                     TextField(kind == "teach" ? "What do you want to be able to do?" : "Session title", text: $title, axis: .vertical)
                     if kind == "teach" {
+                        SessionTargetPicker(value: $targetDate)
                         Text("Send the goal in your session to start. Your tutor checks your starting point, coaches you and revisits it later. Progress is saved automatically.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -236,6 +238,7 @@ struct Home: View {
         tutorModel = nil
         sourceDraft = SourceDraft(folderID: folder?.id)
         kind = mode
+        targetDate = nil
         selection = ids
         title = ids.isEmpty ? "" : ids.count > 1 ? "Mixed practice" : String((report?.concepts.first { $0.id == ids.first }?.name ?? "Independent practice").prefix(95))
         createError = nil
@@ -503,6 +506,7 @@ struct Home: View {
             let goal = title.trimmingCharacters(in: .whitespacesAndNewlines)
             let label = String(decoding: goal.utf16.prefix(200), as: UTF16.self)
             var payload: [String: Any] = ["action": "create", "title": label, "kind": kind]
+            if kind == "teach", let targetDate { payload["targetDate"] = targetDate }
             if let tutorModel { payload["tutorModel"] = tutorModel.payload }
             sourceDraft.apply(to: &payload)
             if kind == "practice" && !selection.isEmpty { payload["concepts"] = selection }

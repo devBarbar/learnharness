@@ -69,6 +69,21 @@ async function execute(tools: ReturnType<typeof probeDoneTool>, input: unknown) 
 }
 
 describe("probe_done: the probe→planning seam", () => {
+	it("validates the agreed deadline before handoff and never replaces an explicit choice", async () => {
+		const chatId = newChat("Timed assessment");
+		const delivered: SteerMessage[] = [];
+		const tools = probeDoneTool({ chatId, chatStore, deliver: s => delivered.push(s) });
+		const targetDate = "2099-02-01";
+		for (const date of ["2099-02-29", "1998-12-01", "Next year"]) {
+			assert.equal((await execute(tools, { assessment: ASSESSMENT, targetDate: date })).ok, false);
+		}
+		assert.equal(delivered.length, 0);
+		assert.deepEqual(await execute(tools, { assessment: ASSESSMENT, targetDate }), { ok: true, targetDate });
+		chatStore.saveTargetDate(chatId, "2099-03-01");
+		assert.deepEqual(await execute(tools, { assessment: ASSESSMENT, targetDate }), { ok: true });
+		assert.equal(chatStore.getChat(chatId)?.targetDate, "2099-03-01");
+	});
+
 	it("ok path: records the assessment and queues the handoff steer (deterministic id)", async () => {
 		const chatId = newChat("Probe: ok");
 		const delivered: SteerMessage[] = [];

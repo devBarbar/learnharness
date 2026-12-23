@@ -17,6 +17,7 @@ import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { SessionTarget } from "./session-target";
 import { useSessionSources } from "./lesson-sources";
 import { SessionStarter, SourceSelectionError, type SessionSources } from "@/components/start-session";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
@@ -53,6 +54,7 @@ export async function startDraftSession(
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	sources?: SessionSources,
+	targetDate?: string,
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t) return null;
@@ -63,7 +65,7 @@ export async function startDraftSession(
 	return starter.start(
 		mode === "practice"
 			? { ...sources, title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { ...sources, title: t },
+			: { ...sources, title: t, ...(targetDate ? { targetDate } : {}) },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -267,6 +269,7 @@ export function NewSession({ initialConfigured, initialFolder, folderShortcut, m
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
+	const [targetDate, setTargetDate] = useState("");
 	const sources = useSessionSources(initialFolder, folderShortcut);
 	const [startError, setStartError] = useState<boolean | string>(false);
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
@@ -330,7 +333,7 @@ export function NewSession({ initialConfigured, initialFolder, folderShortcut, m
 		setBusy(true);
 		setStartError(false);
 		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), sources.payload)
+			starterRef.current, JSON.stringify(catalog?.slots.strong), sources.payload, targetDate)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
@@ -340,14 +343,14 @@ export function NewSession({ initialConfigured, initialFolder, folderShortcut, m
 				setBusy(false);
 				setStartError(error instanceof SourceSelectionError ? error.message : true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, sources.ready, sources.payload]);
+	}, [router, configured, zeroKeys, catalog, mode, sources.ready, sources.payload, targetDate]);
 
 	return (
 		<>
 			<DraftShell
 				busy={busy}
 				sourcesReady={sources.ready}
-				sourceControls={sources.controls}
+				sourceControls={<>{mode === "teach" && <SessionTarget value={targetDate} change={setTargetDate} disabled={busy} />}{sources.controls}</>}
 				startError={startError}
 				text={text}
 				onChange={applyText}

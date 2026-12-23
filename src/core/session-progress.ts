@@ -1,12 +1,17 @@
+import { targetWindow } from "./session-target.ts";
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { CheckpointStage } from "./question-core.ts";
 import type { Check } from "./retention.ts";
 
 const day = 86_400_000;
+const hour = day / 24;
+const minimumGap = hour / 4;
 const afterPracticeLabel = "Check after practice";
 export const checkpointRequest = "Give me my next session checkpoint without hints.";
 export const checkpointLabels = {
-	start: "Starting point", apply: "Fresh application", week: "One-week check", month: "One-month check",
+	start: "Starting point", apply: "Fresh application", followup: "Follow-up check", final: "Final check",
+	// Historical attempts retain the labels and timing rules they were given.
+	week: "One-week check", month: "One-month check",
 } satisfies Record<CheckpointStage, string>;
 
 export interface Checkpoint {
@@ -14,6 +19,7 @@ export interface Checkpoint {
 	nodeId: string;
 	title: string;
 	due: number;
+	reason?: string;
 	// Only the tutor gets prior cases. Correct answers never enter reports.
 	firstQuestion?: string;
 	afterPractice?: boolean;
@@ -23,31 +29,53 @@ export function comparable(c: Check) {
 		c.grade !== "assisted" && c.grade !== "unscorable" && c.scorePercent !== undefined;
 }
 
-// Use one chronology for both scheduling and reporting. A replay, a second
-// grade or a premature check cannot count twice or advance the timeline.
+// Replay is independent of the current target. The tutor can pose a new
+// follow-up only when the host schedules it. Old weekly/monthly records are
+// still checked against the original windows, never used to set future dates.
 function progression(checks: Check[], pendingApplication?: Check) {
 	const accepted = new Set<Check>();
+	const delayed = new Set<Check>();
 	let stage: CheckpointStage = "start";
 	let first: Check | undefined, application: Check | undefined;
+	let last: Check | undefined, week: Check | undefined;
+	let latestPractice = 0;
+	let legacyUntil = 0;
+	let legacyClosed = false;
 	let due: number | undefined = 0;
 	let afterPractice = false;
+	let streak = 0;
+	let interval = 0;
 	for (const c of checks) {
 		if (!first && (!c.checkpoint || !comparable(c))) afterPractice = true;
 		if (!c.checkpoint) {
+			if (!c.skipped) latestPractice = Math.max(latestPractice, c.at);
 			if (stage === "apply" && due === undefined && first && !c.task && !c.skipped && c.at > first.at)
 				due = c.at;
 			continue;
 		}
-		if (c.checkpoint !== stage || due === undefined || c.posed < due || c.at < c.posed) continue;
-		// During grading only, the tutor may need the next topic in this turn.
-		// Do not award provisional credit or include it in a report.
+		if (c.at < c.posed || due === undefined || c.posed < due) continue;
+		if (application) {
+			if (c.checkpoint === "week" || c.checkpoint === "month") {
+				if (legacyClosed || c.posed < legacyUntil) continue;
+			}
+			if (c.checkpoint === "week") {
+				if (week || c.posed < application.at + 7 * day) continue;
+			} else if (c.checkpoint === "month") {
+				if (!week || c.posed < Math.max(application.at + 30 * day, week.at + 7 * day)) continue;
+			} else if (c.checkpoint !== "followup" && c.checkpoint !== "final") continue;
+		} else if (c.checkpoint !== stage) continue;
+		// During grading only, preview the next topic without awarding credit.
 		if (stage === "apply" && c === pendingApplication) {
 			application = c;
 			due = undefined;
 			break;
 		}
+		const prior = last;
+		last = c;
+		due = c.at + minimumGap;
 		if (!comparable(c)) {
-			due = c.at + day;
+			if (c.checkpoint === "week" || c.checkpoint === "month") legacyUntil = c.at + day;
+			streak = 0;
 			continue;
 		}
 		accepted.add(c);
@@ -55,19 +83,61 @@ function progression(checks: Check[], pendingApplication?: Check) {
 			first = c;
 			stage = "apply";
 			due = undefined;
-		} else if (stage === "apply") {
-			application = c;
-			stage = "week";
-			due = c.at + 7 * day;
-		} else if (stage === "week") {
-			stage = "month";
-			due = Math.max(application!.at + 30 * day, c.at + 7 * day);
 		} else {
-			due = undefined;
-			break;
+			if (application && prior) {
+				interval = Math.max(0, c.posed - Math.max(prior.at, latestPractice));
+				if (interval >= day || c.checkpoint === "week" || c.checkpoint === "month") delayed.add(c);
+			}
+			if (c.checkpoint === "week") week = c;
+			else if (stage === "followup") legacyClosed = true;
+			if (stage === "apply") application = c;
+			streak = c.grade === "independent" ? streak + 1 : 0;
+			stage = "followup";
 		}
 	}
-	return { stage, first, application, due, accepted, afterPractice };
+	return { stage, first, application, due, accepted, delayed, afterPractice, last, streak, interval };
+}
+
+// Operational spacing policy. Anchor intervals to completed work so opening
+// Progress cannot move a due date. A missed window becomes one ready check.
+// The last study day supersedes any backlog. Never add work on exam day.
+function schedule(state: ReturnType<typeof progression>, window: ReturnType<typeof targetWindow>, now: number) {
+	const { stage, due, last, streak, interval } = state;
+	if (due === undefined || (window && now >= window.end)) return;
+	if (stage !== "followup" && (!last || state.accepted.has(last))) {
+		return { stage, due: due || now, reason: stage === "start"
+			? state.afterPractice ? "Measure your current level after practice." : "Try this topic before coaching."
+			: "Apply what you practised to a new problem without hints." };
+	}
+	if (!last || (window && due >= window.end)) return;
+	const retry = !state.accepted.has(last);
+	const weak = retry || !streak;
+	const runway = window ? window.end - last.at : Infinity;
+	// Successful retrieval widens the gap. A miss or help brings the next
+	// attempt forward. Keep one opportunity for a final check on short plans.
+	// Size the first gap to the goal. Repeated successes expand from the
+	// observed interval. Dividing the remaining time on *every* success
+	// would create ever more frequent checks as the deadline approached.
+	const initial = window ? Math.min(5 * day, runway / 6) : 3 * day;
+	const gap = weak ? Math.min(day, Math.max(2 * hour, runway / 10))
+		: Math.min(45, Math.max(1, Math.round((interval ? 2 * interval : initial) / day))) * day;
+	const next = new Date(last.at + Math.round(gap));
+	if (window) {
+		// Prefer a daytime return. These are availability times, never alarms.
+		if (next.getHours() >= 21) next.setHours(33, 0, 0, 0);
+		else if (next.getHours() < 9) next.setHours(9, 0, 0, 0);
+		if (last.checkpoint === "final" && last.posed >= window.final && !retry) return;
+		const finalDue = Math.max(due, window.final);
+		if (stage === "followup" && (now >= window.final || next.getTime() + (weak ? 6 * hour : day) >= window.final)) {
+			return { stage: "final" as const, due: finalDue,
+				reason: "One fresh, unaided problem before your target date." };
+		}
+	}
+	return { stage, due: window ? Math.min(next.getTime(), Math.max(due, window.final)) : next.getTime(),
+		reason: retry ? "Try a fresh case because the last check couldn’t count."
+			: weak ? "Review sooner because the last attempt was not independently correct."
+			: window ? "You solved it independently. This gap leaves time for another check before your target."
+			: "You solved it independently. Test it again after a break." };
 }
 
 function byTopic(checks: Check[]) {
@@ -83,6 +153,7 @@ function byTopic(checks: Check[]) {
 // A previously studied topic can get a reference score, never a pre-test.
 export function nextCheckpoint(chat: ChatRecord, checks: Check[], now: number, pendingApplication?: Check) {
 	if (chat.kind === "practice" || chat.course || !chat.tree?.nodes.length) return;
+	const window = targetWindow(chat);
 	const grouped = byTopic(checks);
 	const current = checks.findLast(c => !c.task && ((!c.checkpoint && !c.skipped) || c.checkpoint === "start" || c.checkpoint === "apply"))?.nodeId;
 	const { nodes, edges } = chat.tree;
@@ -95,10 +166,11 @@ export function nextCheckpoint(chat: ChatRecord, checks: Check[], now: number, p
 	for (const node of nodes) {
 		const history = grouped.get(node.id) ?? [];
 		if (node.id !== target && !history.some(c => c.checkpoint)) continue;
-		const { stage, due, first, afterPractice } = states.get(node.id)!;
-		if (due !== undefined) candidates.push({
-			nodeId: node.id, title: node.title, stage, due: due || now, firstQuestion: first?.question?.slice(0, 1200),
-			afterPractice: stage === "start" && afterPractice,
+		const state = states.get(node.id)!;
+		const timing = schedule(state, window, now);
+		if (timing) candidates.push({
+			nodeId: node.id, title: node.title, ...timing, firstQuestion: state.first?.question?.slice(0, 1200),
+			afterPractice: timing.stage === "start" && state.afterPractice,
 		});
 	}
 	// Prioritise overdue follow-ups even if another topic was just introduced.
@@ -109,9 +181,11 @@ export function nextCheckpoint(chat: ChatRecord, checks: Check[], now: number, p
 export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) {
 	const latest = checks.at(-1);
 	const next = latest?.checkpoint && latest.needsGrade ? undefined : nextCheckpoint(chat, checks, now);
-	const scored: Check[] = [];
+	const window = targetWindow(chat);
+	const scored: Check[] = [], later: Check[] = [];
 	const topics = Array.from(byTopic(checks), ([id, history]) => {
-		const { first: starting, application, accepted, afterPractice } = progression(history);
+		const { first: starting, application, accepted, afterPractice, delayed } = progression(history);
+		later.push(...delayed);
 		scored.push(...accepted);
 		let previous: Check | undefined;
 		const attempts = history.flatMap((c, i) => {
@@ -135,13 +209,13 @@ export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) 
 		const recent = guided.at(-1);
 		return { id, title: history[0]!.title, checks: guided.length, latest: recent?.grade, attempts: attempts.reverse() };
 	}).reverse();
-	const later = scored.filter(c => c.checkpoint === "week" || c.checkpoint === "month");
 	const rated = scored.filter(c => c.confidence !== undefined);
 	const mean = (field: "confidence" | "scorePercent") => rated.length
 		? Math.round(rated.reduce((n,c) => n + c[field]!, 0) / rated.length) : undefined;
 	return {
 		id: chat.id, title: chat.title, updatedAt: chat.updatedAt, topics,
-		next: next && { label: next.afterPractice ? afterPracticeLabel : checkpointLabels[next.stage], title: next.title, due: next.due,
+		targetDate: window?.date, finalWindow: window && now < window.final ? window.final : undefined, targetReached: !!window && now >= window.end,
+		next: next && { reason: next.reason, label: next.afterPractice ? afterPracticeLabel : checkpointLabels[next.stage], title: next.title, due: next.due,
 			ready: next.due <= now, followUp: next.stage !== "start" || checks.some(c => c.checkpoint) },
 		delayed: later.length, independent: later.filter(c => c.grade === "independent").length,
 		rated: rated.length, confidence: mean("confidence"), score: mean("scorePercent"),

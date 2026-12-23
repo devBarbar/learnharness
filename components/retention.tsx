@@ -39,15 +39,15 @@ export function Retention({ report, titles }: { report: RetentionReport; titles:
 		{stats.rated > 0 && <p>Average confidence {stats.confidence}% · {stats.held} of {stats.rated} rated reviews solved independently</p>}
 		{report.topics.length > 0 && <details>
 			<summary className="cursor-pointer font-medium">Topic estimates ({report.topics.length})</summary>
-			<label className="my-3 flex flex-wrap items-center gap-2">Exam date
+			<label className="my-3 flex flex-wrap items-center gap-2">Forecast date
 				<input type="date" className="rounded border bg-background p-1" value={exam} onChange={e => setExam(e.target.value)} />
 			</label>
 			{forecast > 0 && <p className="mb-2 text-xs text-muted-foreground">Estimated recall at noon without further practice. Provisional until you have several reviews.</p>}
 			<div className="max-h-80 overflow-y-auto">
 				{report.topics.map(t => <details className="border-t py-2" key={JSON.stringify([t.chatId, t.nodeId])}>
 					<summary className="cursor-pointer break-words">{t.title} · {duration(t.interval)}
-						{forecast > t.last && " · " + Math.round(100 * recallAt(forecast - t.last, t.interval)) + "% on exam day"}
-						<div className="text-xs text-muted-foreground">Next check {new Date(t.due).toLocaleString()} · {t.stats.count} scored</div>
+						{forecast > t.last && " · " + Math.round(100 * recallAt(forecast - t.last, t.interval)) + "% on that date"}
+						<div className="text-xs text-muted-foreground">Estimated interval ends {new Date(t.due).toLocaleString()} · {t.stats.count} scored</div>
 					</summary>
 					<Link className="underline" href={"/chat/" + t.chatId}>{titles[t.chatId] || "Resume lesson"}</Link>
 					{t.attempts.toReversed().map((a,i) => <p className="mt-1 text-xs" key={i}>

@@ -91,8 +91,12 @@ struct StudyTile: View {
 }
 
 struct SessionProgress: Decodable, Identifiable {
+    let targetDate: String?
+    let targetReached: Bool?
+    let finalWindow: Double?
     struct Next: Decodable {
         let label, title: String
+        let reason: String?
         let ready: Bool
         let followUp: Bool?
         let due: Double
@@ -116,15 +120,54 @@ struct SessionProgress: Decodable, Identifiable {
     let confidence, score: Int?
 }
 
+// The server owns the study calendar. Keep date-only values off UTC
+// conversion paths so February 1 doesn't move across time zones.
+struct SessionTargetPicker: View {
+    @Binding var value: String?
+    static var formatter: DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }
+    private var tomorrow: Date {
+        Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))!
+    }
+    var body: some View {
+        Toggle("Set a target date", isOn: Binding(get: { value != nil }, set: {
+            value = $0 ? Self.formatter.string(from: tomorrow) : nil
+        }))
+        if let value {
+            DatePicker("Target date", selection: Binding(get: {
+                Self.formatter.date(from: value) ?? tomorrow
+            }, set: { self.value = Self.formatter.string(from: $0) }), in: min(Self.formatter.date(from: value) ?? tomorrow, tomorrow)..., displayedComponents: .date)
+            Text("Leave the target day free. Take a final check the day before.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text("No deadline. Check timing follows your results.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct ProgressDetails: View {
     let progress: SessionProgress
     var start: (() -> Void)? = nil
 
     var body: some View {
-        if let next = progress.next {
+        if let target = progress.targetDate, let date = SessionTargetPicker.formatter.date(from: target) {
+            LabeledContent("Target", value: date.formatted(date: .long, time: .omitted))
+        }
+        if let final = progress.finalWindow {
+            Text("Final checks open \(Date(timeIntervalSince1970: final / 1000).formatted(date: .abbreviated, time: .shortened))")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if progress.targetReached == true {
+            Text("Target date reached. Edit it in Session progress to resume checks.")
+        } else if let next = progress.next {
             VStack(alignment: .leading, spacing: 5) {
                 Text(next.label).font(.headline)
                 Text(next.title)
+                if let reason = next.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
                 if next.ready {
                     if let start { Button("Take check without hints", action: start).buttonStyle(.borderedProminent) }
                     else { Text("Ready in the session. Finish any open question first.").font(.caption).foregroundStyle(.secondary) }
@@ -136,7 +179,7 @@ struct ProgressDetails: View {
         } else {
             Text(progress.topics.isEmpty ? "Share your goal and agree on a plan to begin." : "Keep practising in this session.")
         }
-        Text(progress.delayed == 0 ? "No scored one-week or one-month checks yet." :
+        Text(progress.delayed == 0 ? "No scored checks after a gap of 24 hours yet." :
             "\(progress.independent) of \(progress.delayed) delayed \(progress.delayed == 1 ? "check" : "checks") solved independently")
         if let confidence = progress.confidence, let score = progress.score {
             Text("Mean confidence \(confidence)% · Mean credit \(score)% · Rated checks \(progress.rated)")
@@ -167,32 +210,57 @@ struct ProgressDetails: View {
     }
 }
 
-private let progressGuide = "Starting point, coaching, fresh application, then checks after 7 and 30 days. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results."
+private let progressGuide = "After coaching, try a fresh problem. Your results set the next gap. With a target date, the final check falls on the day before. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results."
 
 struct LessonProgressSheet: View {
     let client: Client
     let id: String
     let start: (() -> Void)?
     @State private var progress: SessionProgress?
+    @State private var target: String?
+    @State private var saving = false
+    @State private var saveError: String?
     @State private var failed = false
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             List {
                 Text(progressGuide).font(.subheadline).foregroundStyle(.secondary)
-                if let progress { ProgressDetails(progress: progress, start: start) }
+                if let progress {
+                    Section {
+                        SessionTargetPicker(value: $target)
+                        if target != progress.targetDate {
+                            Button(target == nil ? "Remove deadline" : "Update schedule") { Task { await save(progress) } }
+                        }
+                        if let saveError { Text(saveError).foregroundStyle(.red) }
+                    }.disabled(saving)
+                    ProgressDetails(progress: progress, start: target == progress.targetDate && !saving ? start : nil)
+                }
                 else if failed { Button("Couldn’t load progress. Retry") { Task { await load() } } }
                 else { ProgressView() }
             }.navigationTitle("Session progress")
                 .toolbar { Button("Done") { dismiss() } }
         }.task { await load() }
     }
+    private func save(_ current: SessionProgress) async {
+        guard !saving else { return }
+        saving = true
+        saveError = nil
+        defer { saving = false }
+        do {
+            let body: [String: Any] = ["action": "set-target-date", "id": id,
+                "targetDate": (target as Any?) ?? NSNull(), "previous": (current.targetDate as Any?) ?? NSNull()]
+            let updated = try await client.send(SessionProgress.self, body)
+            progress = updated
+            target = updated.targetDate
+        } catch { saveError = error.localizedDescription }
+    }
     private func load() async {
         failed = false
         do {
-            let history = try await client.send(StudyHistory.self, query: ["view": "study"])
-            progress = history.sessions?.first { $0.id == id }
-            failed = progress == nil
+            let report = try await client.send(SessionProgress.self, query: ["view": "session-progress", "id": id])
+            progress = report
+            target = report.targetDate
         } catch { failed = true }
     }
 }
@@ -398,12 +466,12 @@ private struct RetentionView: View {
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(topic.title + " · " + duration(topic.interval))
-                Text("Next check \(Date(timeIntervalSince1970: topic.due / 1000).formatted()) · \(topic.attempts.count) scored")
+                Text("Estimated interval ends \(Date(timeIntervalSince1970: topic.due / 1000).formatted()) · \(topic.attempts.count) scored")
                     .font(.caption).foregroundStyle(.secondary)
                 if showExam, let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: exam),
                    noon.timeIntervalSince1970 * 1000 > topic.last {
                     let gap = noon.timeIntervalSince1970 * 1000 - topic.last
-                    Text("\(Int((100 * pow(history.target, gap / topic.interval)).rounded()))% estimated on exam day").font(.caption)
+                    Text("\(Int((100 * pow(history.target, gap / topic.interval)).rounded()))% estimated on that date").font(.caption)
                 }
             }
         }
@@ -421,9 +489,9 @@ private struct RetentionView: View {
                 Text("Average confidence \(confidence)% · \(history.stats.held) of \(history.stats.rated) rated reviews solved independently").font(.subheadline)
             }
             if !history.topics.isEmpty {
-                Toggle("Estimate recall on exam day", isOn: $showExam)
+                Toggle("Forecast recall for a date", isOn: $showExam)
                 if showExam {
-                    DatePicker("Exam date", selection: $exam, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                    DatePicker("Forecast date", selection: $exam, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
                     Text("Estimate at noon without more practice. Provisional until several reviews.").font(.caption)
                 }
                 ForEach(history.topics) { topicRow($0) }

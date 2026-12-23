@@ -58,7 +58,8 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"]): ChatRecord;
+	createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"], targetDate?: string): ChatRecord;
+	saveTargetDate(id: string, date: string | null): void;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): StoredChatRecord | null;
 	/** Local provider resume cache; absent clears it without changing activity. */
@@ -290,4 +291,3 @@ export interface AuthStore {
 	/** Remove one VAR if present (absent = no-op, still a silent success). */
 	deleteAuthVar(name: string): void;
 }
-

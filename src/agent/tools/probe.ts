@@ -1,3 +1,4 @@
+import { studyDate, validTarget } from "../../core/session-target.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { probeDoneInputSchema, PROBE_DONE_ACK_TEXT } from "../../core/contracts.ts";
@@ -40,7 +41,7 @@ function probeConcluded(messages: readonly LhMessage[]): boolean {
  *     one continuous flow. CONTEXT-SLIM (owner, context diet 2026-10-09):
  *     the call's arguments already carry the assessment (durable, streamed
  *     live), so the agent sees the fixed PROBE_DONE_ACK_TEXT — never an
- *     echo. details = {ok:true} only.
+ *     echo. details also carry any agreed target date.
  *
  * The first concluded probe_done (non-failed call plus matching successful
  * result) is also the construction seam: from that result on, every request
@@ -78,6 +79,9 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 				if (probeConcluded(record.messages)) {
 					return { ok: false, error: "The probe is already concluded — probe_done fires exactly once." };
 				}
+				const date = record.targetDate === undefined && !record.course ? input.targetDate : undefined;
+				if (date !== undefined && (!validTarget(date) || date <= studyDate(Date.now())))
+					return { ok: false, error: "Confirm a real future target date or omit it for no deadline." };
 				try {
 					ctx.deliver(buildProbeHandoffSteer(ctx.chatId));
 				} catch (err) {
@@ -88,11 +92,11 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 				}
 				// Context diet (owner, 2026-10-09): the assessment lives ONCE — as
 				// this call's arguments. content is the fixed ack (the agent never
-				// sees an echo); details = {ok:true} for the record/UI — the
+				// sees an echo); details hold the success flag and optional date — the
 				// probe-done card reads the call's input, which it always preferred.
 				return {
 					text: PROBE_DONE_ACK_TEXT,
-					details: { ok: true },
+					details: { ok: true, ...(date ? { targetDate: date } : {}) },
 				};
 			}),
 		},

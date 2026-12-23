@@ -6,6 +6,7 @@
 
 export * from "./chat-handler.ts";
 export { researchGet, researchPost, researchDelete, researchPaper } from "./research-courses.ts";
+export { sessionReport } from "./session-target.ts";
 export { todayHistory } from "./study.ts";
 export { reasoningLibrary, startReasoning } from "./spaced-reasoning.ts";
 export * from "./events-stream.ts";

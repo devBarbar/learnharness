@@ -32,6 +32,7 @@ export interface ProbeAssessment {
 
 /** probe_done tool input (the assessment the prober authors). */
 export interface ProbeDoneInput {
+	targetDate?: string;
 	assessment: ProbeAssessment;
 }
 
@@ -42,6 +43,7 @@ export interface ProbeDoneInput {
 // structural, not a convention. (Live crash 2026-09-12: the model sent
 // `assessment` as a STRING; the card cast it and died on `.strands.map`.)
 export const probeDoneInputSchema = Type.Object({
+	targetDate: Type.Optional(Type.String({ description: "Only an explicit, agreed future deadline in YYYY-MM-DD. Omit for open-ended study." })),
 	assessment: Type.Object(
 		{
 			strands: Type.Array(
@@ -76,6 +78,7 @@ export const probeDoneSchemaLock = (v: Static<typeof probeDoneInputSchema>): Pro
 /** probe_done tool output. */
 export interface ProbeDoneResult {
 	ok: boolean;
+	targetDate?: string;
 	/** Refusal reason when ok === false (open question, already concluded). */
 	error?: string;
 }
@@ -85,7 +88,7 @@ export interface ProbeDoneResult {
  *  transcript, streamed to the learner — so echoing it back in the
  *  result would duplicate the probe phase's largest payload in every
  *  future context. The agent sees this fixed line instead; `details`
- *  carries only {ok:true} for the record/UI. Same doctrine as
+ *  carries the success flag and any agreed target date. Same doctrine as
  *  CONCLUDE_ACK_TEXT. */
 export const PROBE_DONE_ACK_TEXT =
 	"Assessment recorded — it is shown to the learner now and the teacher plans from it. The turn ends here; the teaching phase takes over from here.";

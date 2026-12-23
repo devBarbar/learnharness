@@ -9,6 +9,7 @@ export interface SessionSources {
 export class SourceSelectionError extends Error {}
 
 interface SessionCreation extends SessionSources {
+	targetDate?: string;
 	title: string;
 	kind?: "practice";
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
@@ -32,7 +33,7 @@ export class SessionStarter {
 				body: JSON.stringify(body),
 			});
 			if (!res.ok) {
-				if ([409, 500, 503].includes(res.status) && (body.folderId || body.sources)) {
+				if ((res.status === 400 && body.targetDate) || ([409, 500, 503].includes(res.status) && (body.folderId || body.sources))) {
 					const reason = await res.json().catch(() => null);
 					throw new SourceSelectionError(reason?.error ?? OPENING_PROMPT_FAILURE);
 				}

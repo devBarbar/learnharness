@@ -19,6 +19,7 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { SessionTarget } from "./session-target";
 import { useSessionSources } from "./lesson-sources";
 import { SessionStarter, SourceSelectionError } from "@/components/start-session";
 import { StudyToday } from "./study-today";
@@ -77,6 +78,7 @@ export function Home({
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
+	const [targetDate, setTargetDate] = useState("");
 	const sources = useSessionSources();
 	const [startError, setStartError] = useState<boolean | string>(false);
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
@@ -164,6 +166,7 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				...sources.payload,
+				...(mode === "teach" && targetDate ? { targetDate } : {}),
 				title: t,
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
@@ -242,6 +245,7 @@ export function Home({
 							}} />
 						<SpacedReasoning disabled={busy || dictation.active} onSetup={configured ? undefined : () => setSetupOpen(true)} />
 					</div>
+					{mode === "teach" && <SessionTarget value={targetDate} change={setTargetDate} disabled={busy} />}
 					{sources.controls}
 					<ComposerActions
 						picker={(practiceProps.length > 0 || mode === "practice") && (

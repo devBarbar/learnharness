@@ -35,10 +35,12 @@ To save a readable transcript, right-click a teaching or practice session in the
 
 Start a **Teach** session with something you want to do. For example, “I want to tell whether a trial supports a causal claim and justify my decision in two sentences.” Include the conditions that matter. Attach a paper or a folder of study materials if you have one.
 
-1. Agree on the plan. Try the starting question without hints. The tutor commits to a solution before you answer. If you don’t know, say so. A zero is useful evidence.
+1. Pick a **Target date**, agree on a date with the tutor when setting the goal, or leave **No deadline** selected. Agree on the plan. Try the starting question without hints. The tutor commits to a solution before you answer. If you don’t know, say so. A zero is useful evidence.
 2. Work through coaching and ordinary checks. The tutor can then give you a new case that tests the same skill. Use **Progress** in the session to see scores, confidence, the question you answered and the next check.
-3. Return to the same conversation. Checks become due 7 and 30 days after the fresh application. If you took the week check late, the next check waits at least 7 more days. The tutor offers a due check at a suitable transition. You can also use **Take check without hints** when the composer is free. Checks run in the session when you study. No background tutor calls or reminders are required.
+3. Open **Progress** inside the session to see when to return and why. Weak topics come back sooner. Independent successes allow longer gaps. For a February 1 exam, the final check for each practised topic opens January 31. Missed follow-ups give way to that check. Come back to the session and use **Take check without hints** when the composer is free, or let the tutor offer the check. No background reminders are sent.
 4. Open **Today & progress** on Home to resume a session and check your flashcard results. A rating of **Again** means you wanted another review. The [learning evidence guide](learning-measurement.md) explains how to interpret the results.
+
+To move your exam, change the date in **Progress** and choose **Update schedule**. To keep learning indefinitely, clear the date and choose **Remove deadline**. Changing the date leaves your earlier results intact. The tutor stops scheduling checks on the target date. The **Forecast date** under the forgetting curve only estimates recall.
 
 Older conversations keep their saved work. If practice came first, **Check after practice** records your current performance. The app leaves the starting-score comparison blank for that topic. Existing course chats still open their notes and papers from **Course**. For new work with papers, attach them directly to a session.
 

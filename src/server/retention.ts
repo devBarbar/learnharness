@@ -1,3 +1,4 @@
+import { targetWindow } from "../core/session-target.ts";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import { lessonChecks, nextReview, retentionReport, type Check } from "../core/retention.ts";
 import type { RecallTurn } from "../agent/tools/retention.ts";
@@ -31,6 +32,8 @@ export function recallTurn(chat: ChatRecord, now = Date.now()): RecallTurn | und
 		return { answer, resume, checkpoint: scheduled, requested };
 	}
 	if (!last) return;
+	// The session calendar replaces the short adaptive review prompt for dated goals.
+	if (targetWindow(chat)) return { answer, resume };
 	if (last.checkpoint && now - last.at < 15 * 60_000) return { answer, resume };
 	if (last.task && now - last.at < 15 * 60_000) return { answer, resume };
 

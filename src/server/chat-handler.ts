@@ -67,6 +67,7 @@ import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.t
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
+import { targetInstructions } from "../core/session-target.ts";
 import { recallTurn } from "./retention.ts";
 import { composeInstructions, lessonSourcePrompt } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
@@ -848,6 +849,7 @@ export async function handleChatInput(
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
 	const agentOpts: AgentBuildOptions = {
+		sessionTiming: targetInstructions(record, Date.now()),
 		recall: teaching && record.kind !== "practice" && input.type !== "steers"
 			? recallTurn({ ...record, messages: agentMessages }) : undefined,
 		lessonSources: record.lessonSources,

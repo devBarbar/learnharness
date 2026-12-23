@@ -2,6 +2,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { sessionTarget, targetInstructions, targetWindow, validTarget } from "../src/core/session-target.ts";
 import { cardProgress, checkpointRequest, nextCheckpoint, sessionProgress } from "../src/core/session-progress.ts";
 import { lessonChecks, type Check } from "../src/core/retention.ts";
 import { newAnswerResult } from "../src/core/native-messages.ts";
@@ -18,7 +19,7 @@ const guided: Check = { ...cold, answerId: "guided", posed: 3, at: 4, checkpoint
 const apply: Check = { ...cold, answerId: "apply", posed: 5, at: 6, checkpoint: "apply", grade: "partial", scorePercent: 50 };
 const week: Check = { ...apply, checkpoint: "week", answerId: "week", posed: 7 * day + 6, at: 7 * day + 7, grade: "independent", scorePercent: 100 };
 
-test("only one timely fresh check per stage counts, even when resuming late", () => {
+test("legacy check eligibility is preserved while future checks use adaptive intervals", () => {
 	assert.equal(nextCheckpoint(chat, [], 1)?.stage, "start");
 	assert.equal(nextCheckpoint({ ...chat, kind: "practice" }, [], 1), undefined);
 	assert.equal(nextCheckpoint(chat, [guided], 5)?.stage, "start");
@@ -26,7 +27,7 @@ test("only one timely fresh check per stage counts, even when resuming late", ()
 	assert.equal(nextCheckpoint(chat, [cold, guided], 5)?.stage, "apply");
 	const single = { ...chat, tree: { ...chat.tree, nodes: chat.tree.nodes.slice(0, 1) } };
 	const progress = (extra: Check[]) => sessionProgress(single, [cold, guided, apply, ...extra], 31 * day);
-	assert.equal(progress([]).next?.due, week.posed);
+	assert.equal(progress([]).next?.due, apply.at + day);
 	assert.equal(progress([{ ...week, posed: week.posed - 1 }]).delayed, 0);
 	for (const attempt of [{ ...week, skipped: true }, { ...week, repeated: true }, { ...week, helped: true },
 		{ ...week, scorePercent: undefined }, { ...week, grade: "assisted" as const }]) {
@@ -37,19 +38,19 @@ test("only one timely fresh check per stage counts, even when resuming late", ()
 	}
 	const late = { ...week, posed: 30 * day, at: 30 * day + 1 };
 	const report = progress([late, late]);
-	assert.equal(report.next?.due, late.at + 7 * day);
+	assert.ok(report.next && report.next.due > late.at + day);
 	assert.equal(report.delayed, 1);
 	assert.equal(report.independent, 1);
 	assert.equal(report.confidence, 90);
 	assert.equal(report.score, 50);
 	assert.equal(report.topics[0]?.attempts[1]?.change, 100);
 	const done = progress([week, { ...week, checkpoint: "month", posed: 30 * day + 6, at: 30 * day + 7, grade: "missed", scorePercent: 0 }]);
-	assert.equal(done.next, undefined);
+	assert.equal(done.next?.due, 31 * day + 7);
 	assert.equal(done.independent, 1);
 	assert.equal(done.delayed, 2);
 	assert.equal(done.topics[0]?.attempts[0]?.gap, 23 * 1440 - 1);
 	assert.equal(done.topics[0]?.attempts[0]?.elapsed, 30);
-	assert.equal(nextCheckpoint(chat, [cold, guided, apply, { ...guided, nodeId: "b", at: day }], 8 * day)?.stage, "week");
+	assert.equal(nextCheckpoint(chat, [cold, guided, apply, { ...guided, nodeId: "b", at: day }], 8 * day)?.stage, "followup");
 });
 
 test("a submitted starting check stays pending until the tutor grades it", () => {
@@ -58,6 +59,118 @@ test("a submitted starting check stays pending until the tutor grades it", () =>
 	const attempt = report.topics[0]?.attempts[0];
 	assert.equal(attempt?.kind, "Starting point");
 	assert.equal(attempt?.result, "Awaiting grade");
+});
+
+const february = { ...chat, targetDate: "2027-02-01", tree: { ...chat.tree, nodes: chat.tree.nodes.slice(0, 1) } };
+const on = (date: string) => new Date(date).getTime();
+const jan10 = on("2027-01-10T09:00:00");
+const jan31 = on("2027-01-31T09:00:00");
+const exam = on("2027-02-01T00:00:00");
+const started = [cold, guided, { ...apply, grade: "independent" as const, scorePercent: 100 }]
+	.map(c => ({ ...c, posed: jan10 + c.posed - 6, at: jan10 + c.at - 6 }));
+
+test("an exam deadline adjusts spacing, keeps dates stable and replaces an overdue queue with a final check", () => {
+	const plan = sessionProgress(february, started, jan10);
+	assert.equal(plan.targetDate, "2027-02-01");
+	assert.equal(plan.next?.label, "Follow-up check");
+	assert.equal(plan.finalWindow, jan31);
+	assert.match(plan.next?.reason ?? "", /independently/);
+	assert.ok(plan.next && plan.next.due < jan31 && plan.next.due > jan10);
+	assert.equal(sessionProgress(february, started, jan10 + 3_600_000).next?.due, plan.next.due);
+	const weak = [...started.slice(0,2), { ...started[2]!, grade: "missed" as const, scorePercent: 0 }];
+	assert.ok(sessionProgress(february, weak, jan10).next!.due < plan.next.due);
+	const nearer = { ...february, targetDate: "2027-01-14" };
+	assert.ok(sessionProgress(nearer, started, jan10).next!.due < plan.next.due);
+	const final = sessionProgress(february, started, jan31);
+	assert.equal(final.next?.label, "Final check");
+	assert.equal(final.next?.ready, true);
+	assert.equal(final.next?.due, jan31);
+	assert.equal(final.delayed, 0);
+	assert.equal(sessionProgress(february, started, exam).next, undefined);
+	assert.equal(sessionProgress(february, started, exam).targetReached, true);
+	const completed = [...started, { ...started[2]!, answerId: "last", checkpoint: "final" as const, posed: jan31, at: jan31 + 1 }];
+	const finished = sessionProgress(february, completed, jan31 + 2);
+	assert.equal(finished.next, undefined);
+	assert.equal(finished.independent, 1);
+	for (const targetDate of ["2027-01-12", "2027-02-28", "2027-03-31", null]) {
+		const edited = sessionProgress({ ...february, targetDate }, completed, jan31 + 2);
+		assert.deepEqual(edited.topics, finished.topics);
+		assert.equal(edited.delayed, 1);
+		// After success at a 21-day gap, the next 42-day interval fits
+		// before a March exam. A February exam needs the final check sooner.
+		if (targetDate === "2027-01-12") assert.equal(edited.next, undefined);
+		else if (targetDate === "2027-02-28") {
+			assert.equal(edited.next?.label, "Final check");
+			assert.equal(edited.next.due, on("2027-02-27T09:00:00"));
+		} else {
+			assert.equal(edited.next?.label, "Follow-up check");
+			assert.equal(edited.next.due, jan31 + 1 + 42 * day);
+		}
+	}
+});
+
+test("successes expand without a last-minute pileup before February 1", () => {
+	for (const firstTry of ["independent", "missed"] as const) {
+		const history: Check[] = [...started.slice(0, 2), { ...started[2]!, grade: firstTry }];
+		const slots = [];
+		let now = jan10;
+		for (let i = 0; i < 12; i++) {
+			const next = nextCheckpoint(february, history, now);
+			if (!next) break;
+			assert.ok(next.due > now && next.due < exam);
+			const hour = new Date(next.due).getHours();
+			assert.ok(hour >= 9 && hour < 21);
+			slots.push(next);
+			now = next.due + 60_000;
+			history.push({ ...started[2]!, checkpoint: next.stage, posed: next.due, at: now, answerId: String(i) });
+		}
+		assert.equal(slots.at(-1)?.stage, "final");
+		assert.equal(slots.at(-1)?.due, jan31);
+		assert.ok(slots.length >= 2 && slots.length <= 6);
+	}
+});
+
+test("short study windows never manufacture delayed credit or schedule after an exam", () => {
+	const late = started.map(c => ({...c, at: c.at + jan31 - jan10, posed: c.posed + jan31 - jan10 }));
+	const next = sessionProgress(february, late, jan31).next!;
+	assert.equal(next.label, "Final check");
+	assert.ok(next.due > jan31 && next.due < exam);
+	const quick = { ...late[2]!, checkpoint: "final" as const, answerId: "quick", posed: next.due, at: next.due + 10 };
+	assert.equal(sessionProgress(february, [...late, quick], quick.at).delayed, 0);
+	assert.equal(sessionProgress(february, [...late, quick], quick.at).next, undefined);
+	assert.equal(sessionProgress(february, [...late, { ...quick, helped: true }], quick.at).next?.label, "Final check");
+	const tooLate = late.map(c => ({ ...c, posed: c.posed - jan31 + exam - 60_000, at: c.at - jan31 + exam - 60_000 }));
+	assert.equal(sessionProgress(february, tooLate, exam - 1).next, undefined);
+});
+
+test("no-deadline reviews expand after success, compress after a miss and skip repeated cases", () => {
+	const lesson = { ...february, targetDate: null };
+	const due = nextCheckpoint(lesson, started, jan10)!.due;
+	const sample = { ...started[2]!, answerId: "return", checkpoint: "followup" as const, posed: due, at: due + 50 };
+	const success = sessionProgress(lesson, [...started, sample, sample], sample.at);
+	assert.equal(success.delayed, 1);
+	assert.ok(success.next!.due - sample.at > due - jan10);
+	const prompted = { ...guided, posed: due - 5_000, at: due - 1_000 };
+	assert.equal(sessionProgress(lesson, [...started, prompted, sample], sample.at).delayed, 0);
+	const miss = sessionProgress(lesson, [...started, { ...sample, grade: "missed", scorePercent: 0 }], sample.at);
+	assert.equal(miss.delayed, 1);
+	assert.equal(miss.independent, 0);
+	assert.ok(miss.next!.due < success.next!.due);
+	assert.equal(sessionProgress(lesson, [...started, { ...sample, repeated: true }], sample.at).delayed, 0);
+});
+
+test("only valid dates from a successful handoff are used, and learner overrides win", () => {
+	assert.equal(validTarget("2027-02-29"), false);
+	assert.equal(validTarget("2028-02-29"), true);
+	assert.equal(validTarget("2027-02-01T00:00Z"), false);
+	const handoff = { ...chat, messages: [{ id: "p", role: "toolResult" as const, toolName: "probe_done", toolCallId: "t",
+		isError: false, timestamp: jan10, content: [], details: { ok: true, targetDate: "2027-02-01" } }] };
+	assert.equal(sessionTarget(handoff), "2027-02-01");
+	assert.equal(sessionTarget({ ...handoff, targetDate: null }), undefined);
+	assert.equal(sessionTarget({ ...handoff, targetDate: "2027-04-04" }), "2027-04-04");
+	assert.match(targetInstructions(handoff, jan10), /2027-02-01/);
+	assert.match(targetInstructions(handoff, exam), /has arrived/);
+	assert.equal(targetWindow({ ...chat, targetDate: "2027-03-29" })?.final, on("2027-03-28T09:00:00"));
 });
 
 test("the native check button sends the exact request recognised by the server", () => {
@@ -123,8 +236,8 @@ test("progress uses actual flashcard reviews, distinguishes unavailable data and
 		<LearningEvidence data={{ sessions: [session], cards }} />
 		<SessionEvidenceButton chatId={chat.id} start={() => { started++; return true; }} />
 	</>, { pathname: "/", fetch: async url => {
-		assert.equal(url, "/api/study");
-		return Response.json({ sessions: [session] });
+		assert.equal(url, "/api/study?session=" + chat.id);
+		return Response.json(session);
 	} });
 	try {
 		const dialog = document.querySelector("dialog")!;
