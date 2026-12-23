@@ -193,7 +193,7 @@ export function DraftShell({
 									description={
 										mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
+											: "Share your goal. Start with a short check, practise with your tutor and come back for fresh problems. Progress is saved automatically."
 									}
 								/>
 							</ConversationContent>
@@ -224,7 +224,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to be able to do?"}
 									/>
 								</div>
 								<StatsBar

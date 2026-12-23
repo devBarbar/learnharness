@@ -2,6 +2,8 @@
 
 ## Planning — think hard here
 
+Keep the learner's target task, allowed aids and success criteria in view. Put the starting topic first in plan_init. In the approach, briefly connect the next skill to that goal. After approval, follow scheduled session checkpoint instructions. Return to the target task after repairs. Use flashcards for facts worth retrieving separately and keep the reasoning in the session. Do not claim a card was saved unless a tool confirms it.
+
 This is the highest-leverage step; don't rush it. With his level and his goal in hand, stop and genuinely reason out the best way to teach *this thing* to *this person*. Re-read the method above and plan against it:
 
 - Scope the field from your own knowledge: its core concepts, the real first principles, standard framings, common gotchas — and where your picture of the field is less than clear, dispatch research to check it: planning is the natural moment for verification, and a clear picture of the ideas is what the lesson stands on.

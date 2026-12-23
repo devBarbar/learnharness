@@ -1,4 +1,5 @@
 import { lessonChecks, retentionReport, type Check } from "../core/retention.ts";
+import { cardProgress, sessionProgress, type CardProgress, type SessionProgress } from "../core/session-progress.ts";
 import { getGraph } from "../core/graph.ts";
 import { chainsForSelection, formatChainLine } from "../core/chains.ts";
 import { newGraphContextMessage } from "../core/native-messages.ts";
@@ -12,21 +13,25 @@ import { reviewDay, type ReviewFocus } from "../core/spaced-reasoning.ts";
 
 export async function todayHistory() {
 	const recent = new Set<string>();
+	let cards: CardProgress | undefined;
 	try {
 		const host = await getPluginHost();
-		const data = await host.call("flashcards", "get-state", {}) as {
-			propositions: { id: string; cues: { deleted?: boolean; lastReviewedAt?: number }[] }[];
-		};
+		const data = await host.call("flashcards", "get-state", {}) as Parameters<typeof cardProgress>[0];
+		cards = cardProgress(data);
 		const today = reviewDay(Date.now());
 		for (const p of data.propositions) if (p.cues.some(c => !c.deleted && (c.lastReviewedAt ?? 0) >= today)) recent.add(p.id);
 	} catch { /* Optional, disabled or unavailable. Study history is independent of cards. */ }
-	return studyHistory(recent);
+	return { ...studyHistory(recent), cards };
 }
 
 export function studyHistory(recent = new Set<string>()) {
 	const checks: Check[] = [];
-	const { graph, events, lessons, titles } = studyEvidence(checks);
-	return { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), retention: retentionReport(checks), titles };
+	const sessions: SessionProgress[] = [];
+	const { graph, events, lessons, titles } = studyEvidence(checks, sessions);
+	// An old lesson awaiting its first sample must not bury an overdue follow-up.
+	const due = (session: SessionProgress) => session.next?.ready ? session.next.due : Infinity;
+	sessions.sort((a,b) => due(a) - due(b) || b.updatedAt.localeCompare(a.updatedAt));
+	return { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), retention: retentionReport(checks), titles, sessions };
 }
 
 // Spaced reviews already have their own per-chain ledger. Only a later
@@ -38,7 +43,8 @@ export function checkFocus(events: Observation[], conclusion: string, since: num
 	return check?.correct === false && check.focus ? check.focus : fallback;
 }
 
-export function studyEvidence(checks?: Check[]) {
+export function studyEvidence(checks?: Check[], sessions?: SessionProgress[]) {
+	const now = Date.now();
 	const graph = getGraph(stores.graphStore);
 	const assessments = goalAssessments();
 	const anchors = new Map<string, Map<string, string[]>>();
@@ -61,7 +67,12 @@ export function studyEvidence(checks?: Check[]) {
 		const messages = projectNativePoseMessages(record);
 		if (record.kind !== "practice") {
 			lessons.add(record.id);
-			checks?.push(...lessonChecks({ ...record, messages }));
+			if (checks) {
+				const chat = { ...record, messages };
+				const history = lessonChecks(chat);
+				checks.push(...history);
+				if (!record.course && record.messages.length) sessions?.push(sessionProgress(chat, history, now));
+			}
 			titles[record.id] = record.title;
 			for (const message of messages) {
 				if (message.role !== "toolResult" || message.toolName !== "reentry_record" || message.isError) continue;

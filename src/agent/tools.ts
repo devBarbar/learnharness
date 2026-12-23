@@ -1,3 +1,5 @@
+import type { Checkpoint } from "../core/session-progress.ts";
+import { normalizedTask } from "../core/practice-evidence.ts";
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult, serverExecute } from "./tool-execute.ts";
@@ -222,6 +224,7 @@ type ReviewTask = { nodeId: string; next: "why" | "apply" };
 export function teachExplainToolFor(
 	ctx: PlanToolContext,
 	due?: ReviewTask & { alternatives?: ReviewTask[] },
+	checkpoint?: Checkpoint,
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
@@ -232,6 +235,12 @@ export function teachExplainToolFor(
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...explainInputProblems(input)];
+			if (input.checkpoint) {
+				if (input.type !== "check" || input.review || input.checkpoint !== checkpoint?.stage || input.nodeId !== checkpoint.nodeId)
+					problems.push("Use only the scheduled checkpoint and node with type check, without review.");
+				if (!input.question.trim() || normalizedTask(input.question) === normalizedTask(checkpoint?.firstQuestion ?? ""))
+					problems.push("Write a fresh problem in a different setting.");
+			}
 			const matches = (task: ReviewTask) => task.nodeId === input.nodeId && task.next === input.review;
 			if (input.review && (input.type !== "check" || !due || !(matches(due) || due.alternatives?.some(matches))))
 				problems.push("Review must match the scheduled task and node. Omit review for ordinary questions.");

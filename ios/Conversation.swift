@@ -3,12 +3,14 @@ import SwiftUI
 struct Conversation: View {
     let client: Client
     let id: String
+    let openingGoal: String?
     let practice: Bool
     let canMove: Bool
     let editVersion: Int
     let edit: (SessionEdit) -> Void
     let reload: () async -> Void
     let openLesson: (String) -> Void
+    @State private var showingProgress = false
     @State private var showCourse = false
     @State private var choosingTutor = false
     @StateObject private var audio = TutorAudio()
@@ -96,7 +98,7 @@ struct Conversation: View {
                             }
                         }
                         if s.course == nil && s.items.isEmpty && !s.busy && s.question == nil && s.problem == nil && s.reasoning == nil {
-                            ContentUnavailableView(practice ? "What would you like to practice?" : "What would you like to learn?",
+                            ContentUnavailableView(practice ? "What would you like to practice?" : "Send your goal to start the session",
                                                    systemImage: practice ? "pencil" : "book")
                         }
                         if !s.items.isEmpty {
@@ -232,11 +234,21 @@ struct Conversation: View {
                         .disabled(composing || sending || session == nil || offline != nil)
                 }
             }
+            if !practice, let session, session.course == nil, !session.items.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { typing = false; showingProgress = true } label: {
+                        Label("Session progress", systemImage: "chart.bar")
+                    }
+                }
+            }
             if session?.plan != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Plan") { typing = false; planFailed = false; showingPlan = true }
                 }
             }
+        }
+        .sheet(isPresented: $showingProgress) {
+            LessonProgressSheet(client: client, id: id, start: canStartCheckpoint ? startCheckpoint : nil)
         }
         .sheet(isPresented: $choosingTutor) {
             TutorModelPicker(client: client, chatID: id, draft: nil) { _ in await refresh() }
@@ -375,7 +387,7 @@ struct Conversation: View {
                 confidence = 50
                 if !text.isEmpty { issue = "This lesson changed on another device. Check your draft before sending." }
             }
-            if session == nil, next.items.isEmpty, next.question == nil, next.problem == nil, !next.busy, text.isEmpty, let starter = next.starter {
+            if session == nil, next.items.isEmpty, next.question == nil, next.problem == nil, !next.busy, text.isEmpty, let starter = next.starter ?? openingGoal {
                 text = starter
             }
             let changed = session != nil && next.metadata != session?.metadata
@@ -386,6 +398,19 @@ struct Conversation: View {
         } catch is Client.Unchanged {
             if sequence == request { offline = nil }
         } catch { if sequence == request && !Task.isCancelled { offline = error.localizedDescription } }
+    }
+
+    private var canStartCheckpoint: Bool {
+        guard let session else { return false }
+        return !session.busy && !session.failed && !session.desktopOnly && session.question == nil && session.problem == nil &&
+            !sending && !composing && offline == nil && text.isEmpty && changedPages == 0
+    }
+
+    private func startCheckpoint() {
+        guard canStartCheckpoint else { return }
+        showingProgress = false
+        text = "Give me my next session checkpoint without hints."
+        submit("text")
     }
 
     private func submit(_ action: String, skip: Bool = false) {

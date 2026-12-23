@@ -21,8 +21,6 @@ import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useSessionSources } from "./lesson-sources";
 import { SessionStarter, SourceSelectionError } from "@/components/start-session";
-import { ResearchCourses } from "./research-course";
-import { PerformanceGoals } from "./performance-goals";
 import { StudyToday } from "./study-today";
 import { SpacedReasoning } from "@/components/spaced-reasoning";
 import type { TurnUsage } from "@/src/core";
@@ -235,15 +233,13 @@ export function Home({
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
 					<div className="mb-2 flex flex-wrap items-start justify-center gap-2">
-						<ResearchCourses topic={topic} disabled={busy || dictation.active} onSetup={configured && !zeroKeys ? undefined : () => setSetupOpen(true)} />
-						<StudyToday onSetup={configured ? undefined : () => setSetupOpen(true)} disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length}
+						<StudyToday disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length}
 							prepare={(picks, draft) => {
 								setMode("practice");
 								setPracticeProps(picks);
 								topicRef.current = draft;
 								setTopic(draft);
 							}} />
-						<PerformanceGoals disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length} onSetup={configured ? undefined : () => setSetupOpen(true)} />
 						<SpacedReasoning disabled={busy || dictation.active} onSetup={configured ? undefined : () => setSetupOpen(true)} />
 					</div>
 					{sources.controls}
@@ -304,7 +300,7 @@ export function Home({
 								void start();
 							}
 						}}
-						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to be able to do?"}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>

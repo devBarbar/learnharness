@@ -1,0 +1,100 @@
+"use client";
+
+import { useRef, useState } from "react";
+import Link from "next/link";
+import { ChartNoAxesColumn, X } from "lucide-react";
+import type { CardProgress, SessionProgress } from "@/src/core";
+
+export type ProgressData = { sessions?: SessionProgress[]; cards?: CardProgress };
+
+function gapText(minutes: number) {
+	if (minutes < 60) return minutes + " min";
+	if (minutes < 1440) return Math.floor(minutes / 60) + " h";
+	return Math.floor(minutes / 1440) + " d";
+}
+
+function SessionResults({ session, start }: { session: SessionProgress; start?: () => void }) {
+	const { next, topics } = session;
+	return <div className="space-y-3 break-words">
+		{next ? <div className="rounded-xl bg-muted p-3">
+			<p className="font-semibold">{next.label} · {next.ready ? "Ready" : new Date(next.due).toLocaleString()}</p>
+			<p>{next.title}</p>
+			{start && next.ready && <button className="mt-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground" onClick={start}>Take check without hints</button>}
+			{!start && next.ready && <p className="mt-1 text-xs">Continue in the session. Finish any open question first.</p>}
+		</div> : <p>{topics.length ? "Keep practising in this session. Your tutor will revisit the goal." : "Describe your goal and agree on a plan with your tutor. Your starting check comes next."}</p>}
+		<p>{session.delayed ? <><strong>{session.independent} of {session.delayed}</strong> delayed checks solved independently</> : "No scored one-week or one-month checks yet."}</p>
+		{session.rated > 0 && <p>Mean confidence {session.confidence}% · Mean credit {session.score}% across {session.rated} rated checkpoints</p>}
+		{topics.map(topic => <details key={topic.id} className="border-t pt-2" open={topics.length === 1}>
+			<summary className="cursor-pointer font-medium">{topic.title}
+				<span className="block text-xs font-normal text-muted-foreground">{topic.checks} lesson checks{topic.latest && " · Latest grade: " + topic.latest} · {topic.attempts.length} additional attempts</span>
+			</summary>
+			{topic.attempts.map(a => <div key={a.id} className="my-3 border-l-2 border-primary/40 pl-3">
+				<div className="font-medium">{a.kind} · {a.result}{a.score != null && " · " + a.score + "% credit"}</div>
+				{a.change != null && <div>{a.change > 0 ? "+" : ""}{a.change} points from starting score</div>}
+				<p className="text-xs text-muted-foreground">{new Date(a.at).toLocaleString()}
+					{a.gap != null && " · " + gapText(a.gap) + " since prior check"}
+					{a.elapsed != null && " · Day " + a.elapsed + " after application"}
+					{a.confidence != null && " · " + a.confidence + "% confident"}</p>
+				{a.question && <p className="mt-1 text-sm">{a.question}</p>}
+			</div>)}
+		</details>)}
+	</div>;
+}
+
+const guidance = "Starting point → coaching → fresh application → checks after 7 and 30 days. Scores are tutor estimates. Only fresh attempts without recorded help count toward change. Other study can occur between checks.";
+
+export function LearningEvidence({ data }: { data: ProgressData }) {
+	return <section className="space-y-3">
+		<h3 className="text-lg font-semibold">Flashcards</h3>
+		{data.cards ? <p>{data.cards.reviews} reviews in 14 days · {data.cards.rated} of {data.cards.active} active cards rated · {data.cards.again} last rated Again</p>
+			: <p className="text-muted-foreground">Card results unavailable. Check the Flashcards plugin in Settings.</p>}
+		<h3 className="text-lg font-semibold">Session progress</h3>
+		<p className="text-xs text-muted-foreground">{guidance}</p>
+		{!data.sessions?.length && <p>Start a teaching session with a goal to see your work here.</p>}
+		{data.sessions?.map(session => <details key={session.id} className="rounded-xl border p-3">
+			<summary className="cursor-pointer break-words font-medium">{session.title}
+				<span className="block text-xs text-muted-foreground">{session.next?.ready ? session.next.label + " ready" :
+					session.delayed ? session.independent + " of " + session.delayed + " independent after a delay" : "View checks"}</span>
+			</summary>
+			<div className="mt-3"><SessionResults session={session} /></div>
+			<Link className="mt-3 inline-block font-medium underline" href={"/chat/" + session.id}>Continue session</Link>
+		</details>)}
+
+	</section>;
+}
+
+export function SessionEvidenceButton({ chatId, start }: { chatId: string; start?: () => boolean }) {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const [session, setSession] = useState<SessionProgress>();
+	const [failed, setFailed] = useState(false);
+	const [draft, setDraft] = useState(false);
+	const sequence = useRef(0);
+	async function open() {
+		const id = ++sequence.current;
+		if (!dialog.current?.open) dialog.current?.showModal();
+		setFailed(false);
+		setDraft(false);
+		setSession(undefined);
+		try {
+			const res = await fetch("/api/study", { cache: "no-store" });
+			if (!res.ok) throw Error();
+			const report: ProgressData = await res.json();
+			const current = report.sessions?.find(s => s.id === chatId);
+			if (!current) throw Error();
+			if (id === sequence.current) setSession(current);
+		} catch { if (id === sequence.current) setFailed(true); }
+	}
+	return <>
+		<button type="button" aria-label="Session progress" title="Session progress" onClick={open}
+			className="lh-no-drag flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-xs hover:bg-accent">
+			<ChartNoAxesColumn className="size-4" /><span className="hidden lg:inline">Progress</span>
+		</button>
+		<dialog ref={dialog} aria-label="Session progress" className="lh-no-drag m-auto max-h-[85dvh] w-[34rem] max-w-[94vw] rounded-2xl bg-background p-5 text-sm text-foreground shadow-xl backdrop:bg-black/35">
+			<div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Session progress</h2>
+				<button aria-label="Close" className="rounded-full p-2 hover:bg-muted" onClick={() => dialog.current?.close()}><X className="size-4" /></button>
+			</div>
+			{failed ? <button onClick={open}>Couldn’t load progress. Retry</button> : !session ? <p>Reading saved checks…</p> :
+				<><p className="mb-4 text-muted-foreground">{guidance}</p>{draft && <p role="status">Send or clear your draft first.</p>}<SessionResults session={session} start={start && (() => { if (start()) dialog.current?.close(); else setDraft(true); })} /></>}
+		</dialog>
+	</>;
+}

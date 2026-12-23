@@ -2,7 +2,7 @@
 
 ## User guides
 
-- [Performance goals](ios.md#performance-goals) — practice a whole task and compare independent attempts on desktop and iOS.
+- [Session progress](getting-started.md#session-progress) and [learning evidence](learning-measurement.md) — start with a goal and read results across devices.
 
 - [iPhone and iPad](ios.md) — pair the native app, resume lessons and practice over Tailscale.
 

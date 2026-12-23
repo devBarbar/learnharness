@@ -126,3 +126,4 @@ export * from "./plugin-agents.ts";
 export * from "./contracts/notebook.ts";
 
 export type { GoalsResponse, GoalView } from "./performance.ts";
+export { checkpointRequest, type CardProgress, type SessionProgress } from "./session-progress.ts";

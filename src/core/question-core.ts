@@ -233,6 +233,8 @@ export function normalizeQuizType(raw: unknown): QuizQuestionType | undefined {
  *  as checks, the standing default. */
 export function questionNeedsReveal(tool: string, rawInput: unknown, phase: string): boolean {
 	if ((tool !== "quiz" && tool !== "explain") || phase !== "teach") return false;
+	// Checkpoints precede any explanation, so show the task immediately.
+	if (tool === "explain" && (rawInput as { checkpoint?: unknown } | null)?.checkpoint) return false;
 	return normalizeQuizType((rawInput as { type?: unknown } | null)?.type) !== "predict";
 }
 
@@ -328,6 +330,9 @@ export const explainInputBase = Type.Object({
  *  and the plan-position field (same semantics as the quiz's — the seam
  *  recognizes BOTH tools). The required pair leads the property order,
  *  exactly as the teach quiz's (owner, 2026-10-09). */
+export const checkpointStages = ["start", "apply", "week", "month"] as const;
+export type CheckpointStage = typeof checkpointStages[number];
+
 export const explainInputObject = Type.Object({
 	type: predictCheckType,
 	nodeId: Type.String({
@@ -340,6 +345,9 @@ export const explainInputObject = Type.Object({
 			"Use ask_user_question for ungraded off-map clarification. Graded questions need a matching plan node. After an opening proposal, tag its follow-up check with the first node even when testing a limitation.",
 	}),
 	...explainInputBase.properties,
+	checkpoint: Type.Optional(Type.Union(checkpointStages.map(stage => Type.Literal(stage)), {
+		description: "Only for a session checkpoint scheduled this turn. Never combine with review.",
+	})),
 	review: Type.Optional(Type.Union([Type.Literal("why"), Type.Literal("apply")], {
 		description: "Only for a scheduled review requested this turn. Omit for ordinary checks.",
 	})),
@@ -353,6 +361,7 @@ export const explainInputObject = Type.Object({
  *  The PROBE recall parses against the bare base. */
 export const explainDisplayInputSchema = Type.Object({
 	...explainInputBase.properties,
+	checkpoint: explainInputObject.properties.checkpoint,
 	type: Type.Optional(Type.String()),
 });
 
@@ -802,7 +811,9 @@ export function questionDataFromCall(
 		// view (never collapsed) and the answered card tucks the explanation.
 		questionType: kind === "quiz" ? normalizeQuizType((input as { type?: unknown }).type) : undefined,
 		question: input.question,
-		context: input.details,
+		context: explainInput?.checkpoint
+			? ["Session checkpoint · Try without hints first.", input.details].filter(Boolean).join("\n\n")
+			: input.details,
 		mode,
 		options: ordered,
 		optionOrder,

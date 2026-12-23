@@ -40,4 +40,4 @@ Walk him through how he **could have discovered the thing himself**. Every step 
 
 3Blue1Brown (Grant Sanderson) is the master reference for this. Aim for that: nothing appears from nowhere; every move feels like something the learner might have reached for themselves.
 
-For [Performance goal · coach], plan backward from the learner’s intended task and criteria. If they cannot start, model one similar example, let them complete the next and fade hints. Offer a specific step to drill. At wrap-up invite a fresh independent attempt from Performance goals. Coaching alone cannot demonstrate independent performance.
+For [Performance goal · coach], plan backward from the learner’s intended task and criteria. If they cannot start, model one similar example, let them complete the next and fade hints. Offer a specific step to drill. At wrap-up invite a fresh independent attempt in this session. Coaching alone cannot demonstrate independent performance.

@@ -4,15 +4,15 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { BookOpenCheck, X } from "lucide-react";
 import type { StudyReport, RetentionReport } from "@/src/core";
-import { PerformanceGoals } from "./performance-goals";
+import { LearningEvidence, type ProgressData } from "./session-progress";
 import { Retention } from "./retention";
 
 type Picked = Pick<StudyReport["concepts"][number], "id" | "name" | "statement">;
 
-export function StudyToday({ prepare, disabled, onSetup }: { onSetup?: () => void; prepare: (picks: Picked[], prompt: string) => void; disabled: boolean }) {
+export function StudyToday({ prepare, disabled }: { prepare: (picks: Picked[], prompt: string) => void; disabled: boolean }) {
 	const request = useRef(0);
 	const modal = useRef<HTMLDialogElement>(null);
-	const [report, setReport] = useState<StudyReport & { retention?: RetentionReport }>();
+	const [report, setReport] = useState<StudyReport & ProgressData & { retention?: RetentionReport }>();
 	const [query, setQuery] = useState("");
 	const [selected, select] = useState("");
 	const [failed, setFailed] = useState(false);
@@ -52,11 +52,11 @@ export function StudyToday({ prepare, disabled, onSetup }: { onSetup?: () => voi
 		<dialog ref={modal} aria-label="Today and progress" className="m-auto max-h-[85dvh] w-[52rem] max-w-[94vw] rounded-3xl border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/35">
 			<div className="sticky top-0 flex items-center justify-between border-b bg-background px-6 py-4">
 				<h2 className="text-xl font-semibold">Today</h2>
-				<PerformanceGoals disabled={disabled} onSetup={onSetup ? () => { modal.current?.close(); onSetup(); } : undefined} />
+
 				<button aria-label="Close" onClick={() => modal.current?.close()} className="rounded-full p-2 hover:bg-muted"><X className="size-4" /></button>
 			</div>
 			{failed ? <button className="p-6" onClick={open}>Couldn’t load your history. Retry</button> : !report ? <p className="p-6">Reading your saved work…</p> :
-			<div className="grid gap-5 p-6 sm:grid-cols-[14rem_1fr]">
+			<div className="grid gap-5 p-6 sm:grid-cols-[14rem_minmax(0,1fr)]">
 				<div className="min-w-0">
 					<input type="search" aria-label="Find a concept" placeholder="Find a concept" className="mb-2 w-full rounded-lg border px-3 py-2 text-sm" value={query} onChange={e => setQuery(e.target.value)} />
 					<div className="max-h-[38vh] overflow-auto sm:max-h-[54vh]">
@@ -73,6 +73,7 @@ export function StudyToday({ prepare, disabled, onSetup }: { onSetup?: () => voi
 						<button className={action} disabled={disabled} onClick={() => practice([current.id])}>Prepare practice</button>
 						{current.sources.map((s, i) => <Link key={s} href={"/chat/" + s} className="ml-3 underline">{report.titles[s] || "Lesson " + (i + 1)}</Link>)}
 					</> : <>
+						<LearningEvidence data={report} />
 						{report.retention && <Retention report={report.retention} titles={report.titles} />}
 						<h3 className="text-lg font-semibold">{featured?.name ?? "Practice across lessons"}</h3>
 						<p>{featured?.next ?? "Choose a concept or mix material from your lessons."}</p>

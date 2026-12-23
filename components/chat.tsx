@@ -107,7 +107,8 @@ import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
-import { practiceGoal, reasoningAttempt, reasoningTarget } from "@/src/core";
+import { checkpointRequest, practiceGoal, reasoningAttempt, reasoningTarget } from "@/src/core";
+import { SessionEvidenceButton } from "./session-progress";
 import { SpacedReasoning } from "./spaced-reasoning";
 import { PracticeDock } from "@/components/practice-dock";
 import { useCompanionFocus } from "@/components/companion-focus";
@@ -1913,6 +1914,9 @@ export function Chat({
 					)}
 					{course && <CoursePanel id={course.courseId} lesson={course} question={courseQuestion}
 						onUpdated={syncFromServer} close={() => setCourseQuestion(null)} show={() => setCourseQuestion("")} />}
+					{!course && kind !== "practice" && nativeMessages.length > 0 && <SessionEvidenceButton key={chatId} chatId={chatId}
+						start={sendAllowed && !busy && !dictation.active && !pendingTextInput && !retryable && !composerClipboard.images.length
+							? () => { if (textRef.current.trim()) return false; void prepareText(checkpointRequest); return true; } : undefined} />}
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}

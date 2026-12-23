@@ -387,3 +387,68 @@ test("an empty closing turn after a lookup echo still owes a paused summary", as
 	assert.equal(pendingQuestionOf(chat.messages), null);
 	assert.deepEqual(mobileSession(chat).items.filter(i => i.role === "assistant").map(i => i.text), [note, summary]);
 });
+
+test("approved lesson → starting point → coaching → fresh application → delayed return, across devices", async () => {
+	const { mobileInput } = await import("../src/server/companion/mobile-session.ts");
+	const { studyHistory } = await import("../src/server/study.ts");
+	const { recallTurn } = await import("../src/server/retention.ts");
+	const { checkpointRequest } = await import("../src/core/session-progress.ts");
+	const { id: chatId } = chatStore.createChat("Calculate delivery rates");
+	const read = () => chatStore.getChat(chatId)!;
+	const progress = () => studyHistory().sessions.find(s => s.id === chatId)!;
+	chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveTree(chatId, { nodes: [{ id: "rates", title: "Rates" }], edges: [], version: 1 });
+	chatStore.saveMessages(chatId, [
+		{ ...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "probe" })], { stopReason: "toolUse" }), id: "assessment" },
+		{ id: "done", role: "toolResult", toolCallId: "probe", toolName: "probe_done", timestamp: 1, content: [], details: { ok: true }, isError: false },
+	]);
+	const turn = async (input: unknown, ...steps: AssistantMessage[]) => {
+		const faux = createFauxCore({});
+		faux.setResponses(steps.map(step => () => ({ ...step, timestamp: Date.now() })));
+		const response = await handleChatRequest(new Request("http://test/api/chat", {
+			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId, input }),
+		}), opts => createTeacherAgent({ chatId, chatStore, jobStore, spawn: () => {} }, {
+			...opts, toolToggles: { explain: true }, engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+		}));
+		assert.equal(response.status, 200);
+		const handle = runningTurn(chatId);
+		if (handle) await new Response(handle.subscribe()).text();
+	};
+	const pose = (checkpoint: string, text: string) => fauxAssistantMessage([
+		fauxToolCall("explain", { ...question, checkpoint, question: text, correctAnswer: "Private key. Reasoning 60, result 40." }, { id: checkpoint }),
+	], { stopReason: "toolUse" });
+	function respond(target: string) {
+		const { revision, question: q } = mobileSession(read());
+		assert.equal(q?.id, target);
+		assert.doesNotMatch(JSON.stringify(q), /Private key/);
+		if (target !== "guided") assert.match(q?.context ?? "", /without hints/);
+		return mobileInput(read(), { revision, target, action: "answer", text: "Attempt", confidence: 80 });
+	}
+	const mark = (id: string, scorePercent: number, pause = false) => fauxAssistantMessage([
+		fauxToolCall("grade_recall", { grade: scorePercent === 0 ? "missed" : "independent", scorePercent, pause }, { id }),
+	], { stopReason: "toolUse" });
+	await turn({ type: "text", text: "Yes, let's start." }, pose("start", "Map miles to hours."));
+	await turn(respond("start"), mark("g1", 0), feedback(), ask("guided"));
+	assert.equal(progress().next, undefined);
+	await turn(respond("guided"), mark("g2", 100), feedback(), pose("apply", "Plan a train journey."));
+	assert.equal(progress().topics[0]?.checks, 1);
+	await turn(respond("apply"), mark("g3", 100, true), feedback());
+	const report = progress();
+	assert.equal(report.next?.label, "One-week check", JSON.stringify(report));
+	assert.equal(report.next.ready, false);
+	assert.equal(report.topics[0]?.attempts[0]?.change, 100);
+	assert.equal(report.delayed, 0);
+	assert.doesNotMatch(JSON.stringify(report), /Private key/);
+	const resumed = read();
+	resumed.messages.push({ id: "return", role: "user", timestamp: report.next.due, content: "Continue." });
+	assert.equal(recallTurn(resumed, report.next.due)?.checkpoint?.stage, "week");
+	resumed.messages.pop();
+	const shift = 8 * 86_400_000;
+	chatStore.saveMessages(chatId, resumed.messages.map(m => ({ ...m, timestamp: m.timestamp - shift })));
+	assert.equal(progress().next?.ready, true);
+	await turn({ type: "text", text: checkpointRequest }, ask("wrong"), pose("week", "Estimate a factory output."));
+	await turn(respond("week"), mark("g4", 100, true), feedback());
+	assert.equal(progress().delayed, 1);
+	assert.equal(progress().independent, 1);
+	assert.equal(progress().next?.label, "One-month check");
+});

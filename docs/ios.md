@@ -19,9 +19,9 @@ On Windows, click the open title or press **F2** to rename it. Click the folder 
 
 To delete a session, swipe left or press and hold its row in **Library**. Tap **Delete**, check the title, then confirm or cancel. Deletion is permanent across devices. Your knowledge graph stays intact.
 
-Use **Today** for the review queue, recent lessons and suggested practice. **Library** searches saved sessions. **Progress** opens the knowledge graph and attempt history. Select an idea to see related concepts, source lessons and your next exercise. **Cards** lets you create decks, add and edit cards, and review one deck or all decks. Enable Flashcards on Windows first. On iPad the sidebar keeps recent sessions within reach. Use the gear for reading size, appearance and the confidence summary.
+Use **Today** for the review queue, recent lessons and suggested practice. **Library** searches saved sessions. **Progress** opens session results, flashcard totals, the knowledge graph and attempt history. Select an idea to see related concepts, source lessons and your next exercise. **Cards** lets you create decks, add and edit cards, and review one deck or all decks. Enable Flashcards on Windows first. On iPad the sidebar keeps recent sessions within reach. Use the gear for reading size, appearance and the confidence summary.
 
-Open a saved lesson or use + to create a lesson or practice session. For new sessions, type your first prompt after creating the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review cards** uses the enabled Flashcards core plugin and reviews across all decks.
+Open a saved lesson or use + to create a lesson or practice session. In a new lesson, describe your goal in the form. Review the draft and send it in the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review cards** uses the enabled Flashcards core plugin and reviews across all decks.
 
 Choose **Tutor model** when creating a session or tap the open session’s title to change it. Select a model, choose a **Thinking** level if offered, and tap **Save**. This changes only that session across devices. The desktop defaults stay the same.
 
@@ -37,17 +37,11 @@ Lessons, questions, practice and flashcards use bundled Markdown and KaTeX for t
 
 The + beside the draft opens dictation, handwriting and text import. On-device dictation requires a supported language and microphone and speech permissions. Import text from a UTF-8 document, an unlocked PDF with selectable text or an image. Review the draft before sending. The original stays on your device. Choose files up to 20 MB, PDFs up to 250 pages and excerpts up to 30,000 UTF-16 units. The existing Safari notebook still follows the desktop window.
 
-## Research courses
+## Session progress
 
-Open **Research courses** from Today or the iPad sidebar. The paired desktop runs the [research and teaching workflow](getting-started.md#learn-from-scientific-papers). You can leave the phone or tablet while it searches. Return to the course to review the findings. Tap a finding to inspect its evidence or exclude the paper. The tutor uses only verified, approved papers. For a partial result, use **Retry incomplete checks** to keep your findings and retry interrupted papers. If nothing was verified, use **Search again** to adjust the limit and retry. Choose **Approve and start course** to open one continuous Teach chat.
+Tap the chart in a lesson to check your progress or take a due check. Today offers a shortcut to a ready session. In **Progress → Sessions**, expand a session and a topic to see dated attempts, credit, confidence when available, and change since the first independent attempt. The Mac calculates these from your saved answers and tutor feedback. [How checks work](getting-started.md#session-progress).
 
-Tap the diagram in the opening message or **Plan** in the toolbar to expand the live map. Tell the tutor which topic to explore. Use the book button to edit your course note, review papers, or request more research. Review proposed changes before adding papers. **Cited passages** opens the saved page or section on your device. The desktop also offers the original PDF.
-
-Open the course on any paired device to continue. Older courses start with a recap if you have previous messages. Open **Course history** to read earlier lesson chats and notes.
-
-You can only delete course chats with their course. Deletion permanently removes linked chats, saved papers, history, and course notes across devices. If research is running, stop it or wait for it to finish.
-
-In **Research courses**, swipe left or press and hold the course, then tap **Delete**. Choose **Delete course, keep graph** to keep all graph contributions. Choose **Delete course and graph traces** to remove the course’s contributions. Topics shared with other sessions or imported notes stay.
+Use **Cards** for review. Progress shows the last 14 study days of reviews and how many active cards you last rated Again. Existing course conversations and their papers remain accessible through the library.
 
 ## Answer by hand
 
@@ -76,14 +70,3 @@ LEARNING_PORT=8448 LEARNING_HOST=your-mac.your-tailnet.ts.net bash ios/testfligh
 Omit `--upload` to export locally. The script uses Xcode, Node and existing App Store Connect and distribution signing configuration in `~/.config/learnharness` or `~/.config/ai-life-planner`. It writes archives and exports to `~/Library/Caches/learnharness-ios/releases`. No signing keys are stored in the repository. App Store Connect must have an iOS record for `dev.barbar.learnharness`.
 
 Use the client-only builds in [Mac hosting](mac-host.md) on both desktops.
-
-## Performance goals
-
-Open **Performance goals** from Today on iPhone or iPad, or from the desktop sidebar or Home screen. Describe one task, the conditions you want and what success looks like. Choose a retry interval in days. For example, try assessing a paper with the text available, citing the design and justifying your conclusion. Ordinary lessons and practice remain available without a goal.
-
-- **Default sources** lets you attach up to 64 files and folders when creating a goal or change them later. On the Mac, choose **Edit sources** on an existing goal, then **Add files** or **Add folder** and **Save defaults**. On iPhone or iPad, tap **Default sources** and choose **Browse MacBook** or **Copy from Files**. Each new attempt, coaching session or drill gets the available sources. Unavailable items stay saved for when they reconnect. Resuming a session keeps its original selection.
-- **Try the whole task** opens Practice with a prepared draft. Send it when ready. Work independently first. Request help if needed. Asking a side question counts as help, even if the answer is still streaming. Only the first problem in that session contributes to the goal. Resume it from the goal or skip it without credit. Skipping unlinks the unfinished chat and leaves it in the library. Cases already shown there still count as familiar. Tutor images and displayed reference material count as help on independent attempts.
-- **Get coaching** opens a Teach session. **Drill this step** opens focused Practice. Enter a specific weakness or use an earlier difficulty. Sending the prepared draft shares the goal and relevant recorded evidence with your configured tutor. Return to the goal and try a fresh complete task after the drill.
-- **Log real-world work** records an outcome and evidence such as tests or reviewer feedback at the time you save it. Self-reports schedule reminders from the save date. Only intervals between two consecutive tutor assessments count toward delayed results. A tutor verdict describes the practice task only. It cannot certify performance outside the app.
-- To compare strategies, name the strategy you actually used for each whole task. Keep cases and conditions comparable. The delayed column counts independent successes among attempts started at least the chosen number of 24-hour days after the previous scored task. An unfinished or skipped task supplies no result. Time between tasks does not rule out other study.
-- A goal and its self-reports live on the Mac. Refresh to see changes from another device. Removing a linked chat removes its contribution. Deleting the goal keeps its chats, including any evidence already shared in their context. Today stops scoring the goal’s first task in each attempt because the linked evidence is no longer available. Later practice in those chats still counts.

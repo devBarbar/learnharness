@@ -90,7 +90,116 @@ struct StudyTile: View {
     }
 }
 
+struct SessionProgress: Decodable, Identifiable {
+    struct Next: Decodable {
+        let label, title: String
+        let ready: Bool
+        let due: Double
+    }
+    struct Topic: Decodable, Identifiable {
+        let id, title: String
+        let checks: Int
+        let latest: String?
+        let attempts: [Attempt]
+    }
+    struct Attempt: Decodable, Identifiable {
+        let id, kind, result: String
+        let question: String?
+        let at: Double
+        let score, confidence, elapsed, gap, change: Int?
+    }
+    let id, title: String
+    let topics: [Topic]
+    let next: Next?
+    let delayed, independent, rated: Int
+    let confidence, score: Int?
+}
+
+struct ProgressDetails: View {
+    let progress: SessionProgress
+    var start: (() -> Void)? = nil
+
+    var body: some View {
+        if let next = progress.next {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(next.label).font(.headline)
+                Text(next.title)
+                if next.ready {
+                    if let start { Button("Take check without hints", action: start).buttonStyle(.borderedProminent) }
+                    else { Text("Ready in the session. Finish any open question first.").font(.caption).foregroundStyle(.secondary) }
+                } else {
+                    Text(Date(timeIntervalSince1970: next.due / 1000), format: .dateTime.day().month().hour().minute())
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            Text(progress.topics.isEmpty ? "Share your goal and agree on a plan to begin." : "Keep practising in this session.")
+        }
+        Text(progress.delayed == 0 ? "No scored one-week or one-month checks yet." :
+            "\(progress.independent) of \(progress.delayed) delayed checks solved independently")
+        if let confidence = progress.confidence, let score = progress.score {
+            Text("Mean confidence \(confidence)% and mean credit \(score)% across \(progress.rated) rated checkpoints.")
+                .font(.subheadline)
+        }
+        ForEach(progress.topics) { topic in
+            DisclosureGroup {
+                ForEach(topic.attempts) { a in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("\(a.kind) · \(a.result)").font(.subheadline.bold())
+                        if let score = a.score { Text("\(score)% credit") }
+                        if let change = a.change { Text("\(change > 0 ? "+" : "")\(change) points from starting score") }
+                        if let confidence = a.confidence { Text("\(confidence)% confident") }
+                        if let question = a.question { Text(question).font(.callout) }
+                        Text(Date(timeIntervalSince1970: a.at / 1000), format: .dateTime.day().month().year().hour().minute())
+                        if let gap = a.gap { Text(gap >= 1440 ? "\(gap / 1440) days since prior check" : "\(gap) min since prior check") }
+                        if let day = a.elapsed { Text("Day \(day) after application") }
+                    }.font(.caption).padding(.vertical, 4)
+                }
+            } label: {
+                VStack(alignment: .leading) {
+                    Text(topic.title)
+                    Text("\(topic.checks) lesson checks · \(topic.attempts.count) additional attempts").font(.caption)
+                    if let latest = topic.latest { Text("Latest lesson grade: \(latest)").font(.caption) }
+                }
+            }
+        }
+    }
+}
+
+private let progressGuide = "Starting point, coaching, fresh application, then checks after 7 and 30 days. Scores are tutor estimates. Only fresh attempts without recorded help count toward change. Other study can occur between checks."
+
+struct LessonProgressSheet: View {
+    let client: Client
+    let id: String
+    let start: (() -> Void)?
+    @State private var progress: SessionProgress?
+    @State private var failed = false
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            List {
+                Text(progressGuide).font(.subheadline).foregroundStyle(.secondary)
+                if let progress { ProgressDetails(progress: progress, start: start) }
+                else if failed { Button("Couldn’t load progress. Retry") { Task { await load() } } }
+                else { ProgressView() }
+            }.navigationTitle("Session progress")
+                .toolbar { Button("Done") { dismiss() } }
+        }.task { await load() }
+    }
+    private func load() async {
+        failed = false
+        do {
+            let history = try await client.send(StudyHistory.self, query: ["view": "study"])
+            progress = history.sessions?.first { $0.id == id }
+            failed = progress == nil
+        } catch { failed = true }
+    }
+}
+
 struct StudyHistory: Decodable {
+    struct Cards: Decodable { let active, rated, again, reviews: Int }
+    let cards: Cards?
+    let sessions: [SessionProgress]?
     let retention: RetentionHistory?
     struct Concept: Decodable, Identifiable {
         let id, name, statement, next: String
@@ -152,11 +261,34 @@ struct StudyBrowser: View {
                     attempts(report.timeline.filter { $0.concepts.contains(concept.id) && matches($0) })
                 } else {
                     Picker("Progress", selection: $tab) {
-                        Text("Knowledge graph").tag(0)
+                        Text("Sessions").tag(2)
+                        Text("Graph").tag(0)
                         Text("Attempts").tag(1)
                     }.pickerStyle(.segmented)
-                    if let history = report.retention { RetentionView(history: history, titles: report.titles ?? [:], open: open) }
-                    if tab == 0 {
+                    if tab != 2, let history = report.retention { RetentionView(history: history, titles: report.titles ?? [:], open: open) }
+                    if tab == 2 {
+                        Section("Flashcards") {
+                            if let cards = report.cards {
+                                Text("\(cards.reviews) reviews in 14 days")
+                                Text("\(cards.rated) of \(cards.active) active cards rated · \(cards.again) last rated Again")
+                            } else { Text("Card results unavailable. Check the Flashcards plugin on desktop.") }
+                        }
+                        Section("Session progress") {
+                            Text(progressGuide).font(.caption).foregroundStyle(.secondary)
+                            if report.sessions?.isEmpty != false { Text("Start a session with your goal to see your work here.") }
+                            ForEach((report.sessions ?? []).filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { session in
+                                DisclosureGroup {
+                                    ProgressDetails(progress: session)
+                                    Button("Continue session") { open(session.id) }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(session.title).font(.headline)
+                                        if let next = session.next, next.ready { Text("\(next.label) ready").font(.caption).foregroundStyle(.teal) }
+                                    }
+                                }
+                            }
+                        }
+                    } else if tab == 0 {
                         if report.mix.count > 1 { Button("Practice across lessons") { practice(report.mix) } }
                         if report.concepts.isEmpty { Text("Your concepts appear here after the tutor extracts them.") }
                         let filtered = report.concepts.filter { search.isEmpty || ($0.name + " " + $0.statement).localizedCaseInsensitiveContains(search) }
@@ -175,7 +307,7 @@ struct StudyBrowser: View {
                     }
                 }
             } else if issue == nil { ProgressView("Reading saved attempts…") }
-        }.refreshable { await reload() }.searchable(text: $search, prompt: "Search concepts or attempts")
+        }.refreshable { await reload() }.searchable(text: $search, prompt: "Search sessions, concepts or attempts")
     }
 
     private func matches(_ item: StudyHistory.Attempt) -> Bool {

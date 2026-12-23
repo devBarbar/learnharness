@@ -6,10 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DefaultSources } from "./lesson-sources";
 import { DeleteGroupDialog, DeleteSessionDialog, folderDeleteCopy, type GroupDeletionTarget } from "@/components/delete-session-dialog";
-import { PerformanceGoals } from "./performance-goals";
-import { ResearchCourses } from "./research-course";
-import { useModelSetup } from "./setup-cta";
-import { SetupDialog } from "./setup-dialog";
 import type { ChatDeleteMode, Course, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
@@ -448,8 +444,6 @@ function SessionsSidebar() {
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
-	const { configured, zeroKeys } = useModelSetup(false);
-	const [setupOpen, setSetupOpen] = useState(false);
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -919,12 +913,8 @@ function SessionsSidebar() {
 						<span className="min-w-0 truncate">Practice</span>
 						<span className="sr-only">create a new practice session</span>
 					</button>
-					<ResearchCourses sidebar topic="" disabled={false} onDeleted={onGroupDeleted}
-						onSetup={configured && !zeroKeys ? undefined : () => setSetupOpen(true)} />
-					<PerformanceGoals sidebar disabled={false}
-						onSetup={configured && !zeroKeys ? undefined : () => setSetupOpen(true)} />
 				</PluginSidebarActions>
-				<SetupDialog open={setupOpen} onClose={() => setSetupOpen(false)} onDone={() => setSetupOpen(false)} />
+
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
 					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>

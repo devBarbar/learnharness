@@ -2,6 +2,9 @@ import type { ChatRecord } from "./contracts/chat.ts";
 import type { LhMessage } from "./native-messages.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "./session-evidence.ts";
 
+import { checkpointStages, type CheckpointStage } from "./question-core.ts";
+import { normalizedTask, practiceHelp } from "./practice-evidence.ts";
+
 export const targetRecall = 0.8;
 const minute = 60_000;
 const day = 1440 * minute;
@@ -16,6 +19,11 @@ export interface Check {
 	at: number;
 	posed: number;
 	task?: Task;
+	checkpoint?: CheckpointStage;
+	question?: string;
+	scorePercent?: number;
+	helped?: boolean;
+	repeated?: boolean;
 	grade?: Grade;
 	confidence?: number;
 	skipped?: boolean;
@@ -45,19 +53,35 @@ export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]
 	const nodes = new Map(chat.tree.nodes.map(n => [n.id, n.title]));
 	const verdicts = recallVerdicts(chat.messages);
 	const checks: Check[] = [];
-	for (const e of evidence ?? projectSessionEvidence(chat)?.events ?? []) {
+	const seen = new Set<string>();
+	const events = evidence ?? projectSessionEvidence(chat)?.events ?? [];
+	const repeats = new Set<string>();
+	for (const e of events) {
+		if (e.kind === "question" && e.text) {
+			const key = normalizedTask(e.text);
+			if (seen.has(key)) repeats.add(e.messageIndex + "/" + e.partIndex);
+			seen.add(key);
+		}
 		if (e.kind !== "answer" || !e.pose || !e.atMs) continue;
 		const pose = chat.messages[e.pose.messageIndex];
 		if (pose?.role !== "assistant") continue;
 		const part = pose.content[e.pose.partIndex];
 		if (part?.type !== "toolCall" || (part.name !== "quiz" && part.name !== "explain")) continue;
-		const { type, nodeId, review } = part.arguments;
+		const { type, nodeId, review, checkpoint, question } = part.arguments;
 		if (type !== "check" || typeof nodeId !== "string" || !nodes.has(nodeId)) continue;
 		const task = part.name === "explain" && (review === "why" || review === "apply") ? review : undefined;
+		const stage = part.name === "explain" && !task && checkpointStages.find(value => value === checkpoint);
+		const repeated = !!stage && repeats.has(e.pose.messageIndex + "/" + e.pose.partIndex);
+		const helped = !!stage && practiceHelp(chat.messages.slice(e.pose.messageIndex, e.messageIndex),
+			chat.sideChats, e.pose.atMs ?? 0, e.atMs);
 		const grade = e.dontKnow ? "missed" : part.name === "explain" ? verdicts.get(e.messageId)?.grade
 			: e.correct === undefined ? undefined : e.correct ? "independent" : "missed";
 		checks.push({ chatId: chat.id, nodeId, title: nodes.get(nodeId)!, answerId: e.messageId, at: e.atMs,
-			posed: e.pose.atMs ?? e.atMs, task, grade, confidence: e.confidence, skipped: e.dismissed,
+			question: typeof question === "string" ? question : undefined,
+			checkpoint: stage || undefined, repeated, helped,
+			scorePercent: e.dontKnow ? 0 : verdicts.get(e.messageId)?.scorePercent,
+			posed: e.pose.atMs ?? e.atMs, task,
+			grade: repeated ? "unscorable" : helped && grade === "independent" ? "assisted" : grade, confidence: e.confidence, skipped: e.dismissed,
 			needsGrade: !grade && !e.dismissed && part.name === "explain" });
 	}
 	return checks;
@@ -157,7 +181,7 @@ export type DueReview = ReviewTopic & { alternatives?: ReviewTopic[] };
 export function nextReview(report: RetentionReport, local: Check[], now: number): DueReview | undefined {
 	const latest = local.at(-1);
 	if (!latest || latest.skipped || (latest.task && now - latest.at < 15 * minute)) return;
-	const current = local.findLast(c => !c.task && !c.skipped);
+	const current = local.findLast(c => !c.task && !c.checkpoint && !c.skipped);
 	// A review is an interlude. Avoid testing the step just taught and
 	// leave space for the lesson between reviews, even with a long backlog.
 	const lastReview = local.findLast(c => c.task);

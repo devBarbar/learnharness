@@ -97,10 +97,11 @@ struct Home: View {
     @State private var section = StudyArea.today
     @State private var preferredColumn = NavigationSplitViewColumn.detail
     @State private var reportRequest = 0
+    @State private var openingGoal: (id: String, text: String)?
     @State private var report: StudyHistory?
     @State private var studyError: String?
     @State private var selection: [String] = []
-    @State private var progressTab = 0
+    @State private var progressTab = 2
     @State private var showSettings = false
     @AppStorage("showConfidence") private var showConfidence = true
     @AppStorage("paperStyle") private var paperStyle = "system"
@@ -110,9 +111,6 @@ struct Home: View {
         NavigationSplitView(preferredCompactColumn: $preferredColumn) {
                     List {
                         Section("Study") {
-                            Button { preferredColumn = .detail; path = ["research"] } label: {
-                                Label("Research courses", systemImage: "books.vertical")
-                            }
                             ForEach(StudyArea.allCases) { area in
                                 Button { switchTo(area) } label: {
                                     Label(area.rawValue, systemImage: area.icon)
@@ -206,7 +204,11 @@ struct Home: View {
                         Text("Lesson").tag("teach")
                         Text("Practice").tag("practice")
                     }.pickerStyle(.segmented)
-                    TextField("Session title", text: $title)
+                    TextField(kind == "teach" ? "What do you want to be able to do?" : "Session title", text: $title, axis: .vertical)
+                    if kind == "teach" {
+                        Text("Send the goal in your session to start. Your tutor checks your starting point, coaches you and revisits it later. Progress is saved automatically.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Button { choosingTutor = true } label: {
                         LabeledContent("Tutor model", value: tutorModel?.label ?? "Desktop default")
                     }
@@ -265,27 +267,10 @@ struct Home: View {
                 }
             }
             .navigationDestination(for: String.self) { id in
-                if id == "performance" {
-                    PerformanceGoals(client: client) { chat in
-                        Task {
-                            await load()
-                            if path.last == "performance" { path.append(chat) }
-                        }
-                    }
-                }
-                else if id == "research" {
-                    CourseLibrary(client: client, didDelete: courseDeleted) { path.append("course:" + $0) }
-                }
-                else if id.hasPrefix("course:") {
-                    ResearchDetail(client: client, courseId: String(id.dropFirst(7))) { chat in
-                        guard path.last == id else { return }
-                        path[path.count - 1] = chat
-                    }
-                }
-                else if id == "review" { Flashcards(client: client) }
+                if id == "review" { Flashcards(client: client) }
                 else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5))) }
                 else {
-                    Conversation(client: client, id: id, practice: lessons?.first { $0.id == id }?.kind == "practice",
+                    Conversation(client: client, id: id, openingGoal: openingGoal?.id == id ? openingGoal?.text : nil, practice: lessons?.first { $0.id == id }?.kind == "practice",
                                  canMove: folders != nil, editVersion: editVersion, edit: { editing = $0 }, reload: load,
                                  openLesson: { next in
                                      if let index = path.lastIndex(of: next) { path.removeSubrange((index + 1)...) }
@@ -304,6 +289,13 @@ struct Home: View {
                     Button("Reconnect") { Task { await load(); await loadStudy() } }
                     Button("Pair again") { showSettings = true }
                 }
+                if let session = report?.sessions?.first(where: { $0.next?.ready == true }), let next = session.next {
+                    Button { path.append(session.id) } label: {
+                        Label(next.label + " ready · " + session.title, systemImage: "checkmark.circle")
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                            .background(.background, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                }
                 if let queue = reasoning {
                     ReviewBanner(queue: queue, loading: startingReview, open: { Task { await openReasoning(queue) } })
                         .disabled(startingReview || error != nil || queue.token == nil)
@@ -314,9 +306,7 @@ struct Home: View {
                 } else if lessons == nil && error == nil { ProgressView("Opening library…") }
                 if let reviewError { Text(reviewError).foregroundStyle(.red) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) {
-                    StudyTile(name: "Performance goals", icon: "target", color: .indigo) { path.append("performance") }
-                    StudyTile(name: "New lesson", icon: "book.fill", color: .teal) { begin("teach") }
-                    StudyTile(name: "Research courses", icon: "books.vertical.fill", color: .teal) { path.append("research") }
+                    StudyTile(name: "New session", icon: "book.fill", color: .teal) { begin("teach") }
                     StudyTile(name: "Practice", icon: "pencil.and.outline", color: .indigo) { begin("practice") }
                     if let report, report.mix.count > 1 {
                         StudyTile(name: "Mixed practice", icon: "shuffle", color: .orange) { begin("practice", report.mix) }
@@ -460,16 +450,6 @@ struct Home: View {
         await loadStudy()
     }
 
-    private func courseDeleted(_ id: String) async {
-        let linked = Set((lessons ?? []).filter { $0.courseId == id }.map(\.id))
-        lessons?.removeAll { $0.courseId == id }
-        if let index = path.firstIndex(where: { linked.contains($0) || $0 == "course:" + id }) {
-            path.removeSubrange(index...)
-        }
-        await load()
-        await loadStudy()
-    }
-
     private func loadStudy() async {
         reportRequest += 1
         let sequence = reportRequest
@@ -519,11 +499,15 @@ struct Home: View {
         saving = true
         defer { saving = false }
         do {
-            var payload: [String: Any] = ["action": "create", "title": title, "kind": kind]
+            // The server caps session titles at 200 UTF-16 units. Preserve the full goal in the draft.
+            let goal = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = String(decoding: goal.utf16.prefix(200), as: UTF16.self)
+            var payload: [String: Any] = ["action": "create", "title": label, "kind": kind]
             if let tutorModel { payload["tutorModel"] = tutorModel.payload }
             sourceDraft.apply(to: &payload)
             if kind == "practice" && !selection.isEmpty { payload["concepts"] = selection }
             let created = try await client.send(Created.self, payload)
+            if kind == "teach" { openingGoal = (created.id, goal) }
             creating = false
             title = ""
             createError = nil

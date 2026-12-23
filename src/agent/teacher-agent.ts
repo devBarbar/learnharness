@@ -435,9 +435,11 @@ After conclude, give one visible closing sentence confirming the result or corre
 		},
 		streamFn: course?.streamFn ?? guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
-		...(gradedLesson || questionLedger || narrationHooks ? {
+		...(gradedLesson || questionLedger || narrationHooks || opts.recall?.requested ? {
 			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
 				const name = context.toolCall.name;
+				if (opts.recall?.requested && (name !== "explain" || !context.toolCall.arguments.checkpoint))
+					return { block: true, reason: "Pose only the scheduled explain checkpoint without any hints." };
 				if (name === sendToUserTool.name) {
 					const text = sendToUserText(context.toolCall);
 					if (gradeState === "pending" || gradeState === "pausedDelivered" ||
@@ -489,6 +491,11 @@ After conclude, give one visible closing sentence confirming the result or corre
 			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn))
 				return { action: "end" };
 			if (gradeState === "posed") return { action: "end" };
+			if (opts.recall?.requested && !signal?.aborted && (turn.message.stopReason === "stop" || turn.toolResults.length)) {
+				if (++refusedTurns >= 3) throw new Error("The tutor couldn’t pose the checkpoint. Retry from Session progress.");
+				recoverAfter = turn.message;
+				return { action: "continue" };
+			}
 			if (gradeState === "paused" || gradeState === "pausedDelivered") {
 				// A note alongside a lookup cannot incorporate its result.
 				// Keep the pause in force while the tutor finishes the summary.
@@ -550,7 +557,7 @@ After conclude, give one visible closing sentence confirming the result or corre
 			// Model-only reminder. A queued steer takes precedence over recovery.
 			if (recoverAfter && messages.at(-1) === recoverAfter) projected.push({
 				role: "system", timestamp: recoverAfter.timestamp,
-				content: gradeState === "paused"
+				content: opts.recall?.requested ? "Use the explain tool now with the scheduled checkpoint and node. No hints." : gradeState === "paused"
 					? "The answer is graded. Give the requested closing feedback now. Do not repeat a lookup note or ask another question."
 					: "The last written answer still needs a grade. Call grade_recall now. Do not repeat feedback.",
 			});
@@ -661,7 +668,8 @@ export function createTeacherAgent(
 	opts: AgentBuildOptions = {},
 ) {
 	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
-	if (!opts.tools && ctx && opts.recall?.due) tools.explain = withArgumentHeal(teachExplainToolFor(ctx, opts.recall.due));
+	if (!opts.tools && ctx && (opts.recall?.due || opts.recall?.checkpoint))
+		tools.explain = withArgumentHeal(teachExplainToolFor(ctx, opts.recall.due, opts.recall.checkpoint));
 	if (!opts.tools && opts.recall?.answer) tools.grade_recall = gradeRecall(opts.recall.answer);
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
@@ -732,4 +740,3 @@ export type ProberAgent = ReturnType<typeof createProberAgent>;
 export type TeacherAgent = ReturnType<typeof createTeacherAgent>;
 export type PracticeAgent = ReturnType<typeof createPracticeAgent>;
 export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent;
-

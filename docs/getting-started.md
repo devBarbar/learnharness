@@ -31,34 +31,16 @@ Sessions are saved locally, including earlier messages when context is compacted
 
 To save a readable transcript, right-click a teaching or practice session in the sidebar and choose **Export as Markdown**. The export includes recorded learner answers, thinking (including reading notes and practice working), offered and selected question options (and any written Other answer), self-reported confidence when available, and the correct options, explanations, or reference answers revealed after submission. Session and message times use the server's local time zone (your machine in the desktop app), with a numeric UTC offset and seconds precision. It does not include model reasoning, image attachments, or separate side-question conversations. Older sessions may not have all these fields. Review the transcript for private information before sharing it.
 
-## Learn from scientific papers
+## Session progress
 
-1. Select **Research courses** in the sidebar or above the home composer. Enter a goal, such as “How long does retrieval practice help schoolchildren remember facts?” Choose how many papers to check per research run (1–40, initially 20), then select **Start research** and **Confirm search**. Leave the desktop app running. You can close the course window, stop the search, or retry interrupted work.
-2. Read the brief and inspect the findings, caveats, disagreements, and gaps. Exclude papers or refine the search if needed. Choose **Approve and start course** once you have at least one verified paper.
-3. The course opens in one Teach chat with a mind map and a question. Answer the question or tell the tutor where to start. Choose **Plan** to see how the topics connect. The tutor adapts the map as you talk. A visited topic means you discussed it.
-4. Choose **Course** for your course note, papers and research controls. Choose **Research this question** to request additional papers. Review the proposed changes. **Keep current course** declines them. **Approve changes** updates the plan and evidence in the same chat. If your plan has changed, review the refreshed proposal. Earlier citations still open the pages used for those answers.
+Start a **Teach** session with something you want to do. For example, “I want to tell whether a trial supports a causal claim and justify my decision in two sentences.” Include the conditions that matter. Attach a paper or a folder of study materials if you have one.
 
-Reopen the course or its active chat to continue. If an older course had separate lesson chats, the first visit creates one course chat with a recap of earlier work. **Course history** keeps the original conversations and notes available to read.
+1. Agree on the plan. Try the starting question without hints. The tutor commits to a solution before you answer. If you don’t know, say so. A zero is useful evidence.
+2. Work through coaching and ordinary checks. The tutor can then give you a new case that tests the same skill. Use **Progress** in the session to see scores, confidence, the question you answered and the next check.
+3. Return to the same conversation. Checks become due 7 and 30 days after the fresh application. If you took the week check late, the next check waits at least 7 more days. The tutor offers a due check at a suitable transition. You can also use **Take check without hints** when the composer is free. Checks run in the session when you study. No background tutor calls or reminders are required.
+4. Open **Today & progress** on Home to resume a session and check your flashcard results. A rating of **Again** means you wanted another review. The [learning evidence guide](learning-measurement.md) explains how to interpret the results.
 
-Deleting a course permanently removes its linked chats, papers, history, and notes across devices. To delete a course, select the trash icon under **Saved courses** or right-click its folder and choose **Delete**. Other items in that folder stay. The knowledge graph stays intact by default. Select **Also remove its graph traces** to remove the course’s contributions. Topics shared with other sessions or imported notes stay.
-
-Search terms go to Europe PMC (including PubMed), OpenAlex, Crossref and PLOS. The app combines matches by DOI and selects relevant titles. The limit covers full-text attempts across the whole run. **Other possible sources** shows up to 120 saved titles. The labels tell you whether the app has a likely open copy, still needs to look for one, or couldn’t locate a supported open copy. A title alone cannot support a finding.
-
-To check more papers in a draft or an approved course, expand **Other possible sources**. Choose a batch (initially up to 20) or **Select all**, then **Check saved titles** and confirm. This skips discovery and tries likely open copies first. The estimate uses prior course spending per checked paper. Actual charges vary, and providers that report no price can still use plan quota. New findings are proposed for your review. Your plan and progress stay in place until you accept changes.
-
-The tutor checks each topic against the approved papers. If an answer fails verification, the tutor can retry with a narrower answer. **Continue from my answer** lets the tutor pick up your saved reply without posting it twice or starting a new search. **Research this question** looks for additional evidence when the approved papers leave a question open. In a German lesson, these actions are **Mit meiner Antwort weiter** and **Diese Frage recherchieren**.
-
-If OpenAlex throttles shared access, you can optionally set OPENALEX_API_KEY in the desktop app’s environment and restart it. The key is used only for OpenAlex requests.
-
-The app checks selected PLOS and Frontiers articles with the publisher. For additional journals it looks for an open, accepted research or review article in PubMed Central, checks the latest archive version, and requires a DOAJ-listed journal via OpenAlex. Journal listing is evidence of a review policy, not proof of the quality of an individual paper. Both routes require matching Crossref records, checks for publication notices, readable full text, an exact passage and a separate model check. Models can still make mistakes. Check the passages and limitations before approving.
-
-If some papers were verified and others were interrupted, choose **Retry incomplete checks**. This keeps your findings and checks only interrupted or waiting papers, up to the displayed count. This does not start a new literature search. During an OpenAlex outage, archive papers within your limit wait without using an attempt. Approving ends pending checks and moves waiting titles to **Other possible sources**.
-
-An empty result cannot establish that no evidence exists. If verification fails or nothing qualifies, choose **Search again**. You can change the limit and the focus. Each search can incur charges. Check the paper limit before confirming. If a narrower search adds nothing, your earlier findings stay in the brief. With the same focus, the app retries incomplete checks and temporary access errors once before skipping those papers. It remembers rejected papers and counts distinct papers across retries. A new focus allows fresh checks. A failed check never counts as evidence.
-
-The desktop data directory holds the course, original PDFs, full-text HTML or XML, and extracted passages under `research-courses`. Search terms go to literature services. Your configured models receive the goal, selected excerpts, and relevant lesson context. Research and reply verification use additional model calls and can incur charges. Configure the Researcher and Strong models and allow background use for the connections you choose. Antigravity cannot run verified lessons.
-
-Course lessons use text and lesson questions. They exclude attached files, side chats, unrelated session memory, and plugin tools. The tutor waits for a separate model check before displaying a reply. This can add latency and the model can still misread a paper. Follow the citation to check important claims.
+Older conversations keep their saved work. A starting score in an existing lesson measures where you are when you take that check. Existing course chats still open their notes and papers from **Course**. For new work with papers, attach them directly to a session.
 
 ## Dictation
 

@@ -60,7 +60,7 @@ export function studyObservations(chat: ChatRecord, anchors: Map<string, string[
 			const check = checks.get(e.messageId);
 			const grade = check?.grade;
 			const correct = grade === "independent" ? true : grade === "misconception" || grade === "missed" ? false : undefined;
-			const label = check?.task === "apply" ? "New problem" : "Explanation";
+			const label = check?.checkpoint ? "Session check" : check?.task === "apply" ? "New problem" : "Explanation";
 			results.push({ ...base, concepts: ids.length === 1 ? ids : [], confidence: e.confidence, correct,
 				focus: grade === "misconception" ? "repair" : grade === "missed" ? "rebuild" : grade === "independent" ? "apply" : undefined,
 				label: grade ? label + " · " + grade : "Explanation attempted",
