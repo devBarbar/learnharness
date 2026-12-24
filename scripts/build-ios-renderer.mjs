@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 process.chdir(fileURLToPath(new URL("../", import.meta.url)));
@@ -16,7 +16,8 @@ for (const font of await readdir(katex + "dist/fonts")) {
 	if (font.endsWith(".woff2")) await copyFile(katex + "dist/fonts/" + font, outdir + "/fonts/" + font);
 }
 for (const page of ["prose", "plan"]) {
-	await copyFile("ios/web/" + page + ".css", outdir + "/" + page + ".css");
+	const css = await readFile("ios/web/" + page + ".css", "utf8");
+	await writeFile(outdir + "/" + page + ".css", css + (page === "plan" ? await readFile("components/plan-readiness.css", "utf8") : ""));
 	await writeFile(outdir + "/" + page + ".html", `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">

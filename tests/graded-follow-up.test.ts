@@ -475,6 +475,45 @@ test("approved lesson → starting point → coaching → fresh application → 
 	assert.equal(mobileSession(read()).question?.id, "repair");
 	chatStore.saveMessages(chatId, prior.messages);
 	chatStore.saveTree(chatId, prior.tree!);
+	const { weakestRequest } = await import("../src/core/plan-readiness.ts");
+	const { sessionReport } = await import("../src/server/session-target.ts");
+	await turn(respond("apply"), mark("weak", 0, true), feedback());
+	const plan = await sessionReport(chatId, undefined, "readiness").json();
+	assert.equal(plan.weakest, "rates");
+	assert.equal(plan.topics[0].score, 0);
+	assert.doesNotMatch(JSON.stringify(plan), /Private key|Exam solution|correctAnswer/);
+	const weak = read();
+	weak.messages.push({ id: "pick", role: "user", timestamp: Date.now(), content: weakestRequest });
+	assert.equal(recallTurn(weak)?.coach?.id, "rates");
+	assert.equal(recallTurn(weak)?.checkpoint, undefined);
+	const revisit = recallTurn(weak, Date.now() + 2 * 86_400_000);
+	assert.equal(revisit?.checkpoint?.nodeId, "rates");
+	assert.equal(revisit?.requested, true);
+
+	// Interrupt Speed for a practice question on Rates. The grading turn
+	// also needs the return instruction, even when no checkpoint is due.
+	const { newAnswerResult } = await import("../src/core/native-messages.ts");
+	const { recallPrompt } = await import("../src/agent/tools/retention.ts");
+	weak.tree = expandedTree;
+	const pick = weak.messages.pop()!;
+	const speed = { ...question, checkpoint: "start" as const, question: "Compare two boats.", nodeId: "speed" };
+	const first = questionDataFromCall("explain", "start-next", speed);
+	const start = newAnswerResult(first.id, "explain", buildAnswer(first, { text: "Attempt" }));
+	const at = Date.now();
+	weak.messages.push({ ...nextStart, id: "speed-pose", timestamp: at }, { ...start, timestamp: at + 1 },
+		{ role: "toolResult", id: "speed-mark", toolCallId: "g", toolName: "grade_recall", isError: false,
+			timestamp: at + 2, content: [], details: { answerId: start.id, grade: "independent", scorePercent: 100 } },
+		{ ...pick, timestamp: at + 3 });
+	assert.equal(recallTurn(weak, at + 3)?.resume, "Speed");
+	const drill = questionDataFromCall("explain", "drill", question);
+	weak.messages.push({ ...ask("drill"), id: "drill-pose", timestamp: at + 4 },
+		{ ...newAnswerResult(drill.id, "explain", buildAnswer(drill, { text: "Attempt" })), timestamp: at + 5 });
+	const grading = recallTurn(weak, at + 5);
+	assert.equal(grading?.answer?.nodeId, "rates");
+	assert.equal(grading?.checkpoint, undefined);
+	assert.match(recallPrompt(grading, true), /resume the interrupted topic.*"Speed"/);
+
+	chatStore.saveMessages(chatId, prior.messages);
 	await turn(respond("apply"), mark("g3", 100, true), feedback());
 	const report = progress();
 	assert.equal(report.next?.label, "Follow-up check", JSON.stringify(report));

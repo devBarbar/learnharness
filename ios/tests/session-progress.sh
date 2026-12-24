@@ -3,11 +3,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 {
   echo 'import Foundation'
+  sed -n '/^    struct Plan: /,/^    }$/p' Client.swift
   for model in SessionProgress RetentionHistory StudyHistory; do
     sed -n "/^struct $model: /,/^}/p" Study.swift
   done
   cat <<'SWIFT'
 let decoder = JSONDecoder()
+let oldPlan = try decoder.decode(Plan.self, from: Data(#"{"nodes":[],"edges":[]}"#.utf8))
+precondition(oldPlan.readiness == nil)
+let testReport = #"{"topics":[{"id":"a","title":"Rates","level":"weak","score":0,"practice":1,"mock":false,"struggling":false,"attempts":[{"at":18,"kind":"Starting point","result":"missed","score":0}],"next":"After practice"}],"ended":false,"pending":false,"weakest":"a"}"#
+var plan = oldPlan
+plan.readiness = try decoder.decode(Plan.Readiness.self, from: Data(testReport.utf8))
+plan.canStudy = true
+let encoded = try JSONEncoder().encode(plan)
+let rendered = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+precondition(rendered["canStudy"] as? Bool == true)
+let saved = try decoder.decode(Plan.self, from: encoded)
+precondition(saved.readiness?.weakest == "a" && saved.readiness?.topics.first?.attempts.first?.score == 0)
 let legacy = #"{"concepts":[],"timeline":[],"mix":[],"confident":0,"misses":0}"#
 let old = try decoder.decode(StudyHistory.self, from: Data(legacy.utf8))
 precondition(old.sessions == nil && old.cards == nil)

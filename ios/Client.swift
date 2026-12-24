@@ -50,6 +50,36 @@ struct Session: Decodable {
         struct Edge: Codable, Equatable { let from, to: String }
         let nodes: [Node]
         let edges: [Edge]
+        struct Readiness: Codable, Equatable {
+            struct Topic: Codable, Equatable {
+                struct Attempt: Codable, Equatable {
+                    let at: Double
+                    let kind, result: String
+                    let score: Int?
+                }
+                let id, title, level, next: String
+                let score, change: Int?
+                let practice: Int
+                let latest, reason: String?
+                let due: Double?
+                let struggling, mock: Bool
+                let attempts: [Attempt]
+            }
+            let topics: [Topic]
+            let ended, pending: Bool
+            let weakest: String?
+        }
+        var readiness: Readiness?
+        var canStudy = false
+        var readinessFailed = false
+
+        enum CodingKeys: String, CodingKey { case nodes, edges, readiness, canStudy, readinessFailed }
+        init(from decoder: Decoder) throws {
+            let input = try decoder.container(keyedBy: CodingKeys.self)
+            nodes = try input.decode([Node].self, forKey: .nodes)
+            edges = try input.decode([Edge].self, forKey: .edges)
+            readiness = try input.decodeIfPresent(Readiness.self, forKey: .readiness)
+        }
     }
     struct Problem: Decodable { let id, statement: String }
     struct Question: Decodable {

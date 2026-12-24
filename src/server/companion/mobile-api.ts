@@ -54,6 +54,7 @@ export async function mobileGet(req: Request) {
 		return researchPaper(params.get("courseId") ?? "", params.get("paperId") ?? "", params);
 	}
 	if (params.get("view") === "goals") return readGoals();
+	if (params.get("view") === "readiness") return sessionReport(params.get("id"), undefined, "readiness");
 	if (params.get("view") === "session-progress") return sessionReport(params.get("id"));
 	if (params.get("view") === "study") return mobileJson(await todayHistory());
 	if (!params.has("id")) {

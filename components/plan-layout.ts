@@ -165,6 +165,7 @@ export function blockLayout(
 	nodes: readonly LayoutNode[],
 	edges: ReadonlyArray<{ from: string; to: string }>,
 	measure: LabelMeasure,
+	showGrade = false,
 ) {
 	const x = new Map<string, number>();
 	const y = new Map<string, number>();
@@ -195,8 +196,8 @@ export function blockLayout(
 	for (const n of nodes) {
 		const wrapped = measure.lines(n.title, MAX_LINE_EM * measure.fontSize);
 		const widest = Math.max(1, ...wrapped.map(measure.width));
-		const w = Math.max(NODE_W_MIN, Math.ceil(widest) + 2 * PAD_X);
-		const h = Math.max(minH, wrapped.length * lineH + 2 * PAD_Y);
+		const w = Math.max(showGrade ? 156 : NODE_W_MIN, Math.ceil(widest) + 2 * PAD_X);
+		const h = Math.max(minH, wrapped.length * lineH + 2 * PAD_Y) + (showGrade ? 20 : 0);
 		lines.set(n.id, wrapped);
 		nodeW.set(n.id, w);
 		nodeH.set(n.id, h);

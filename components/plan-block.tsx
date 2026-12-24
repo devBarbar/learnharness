@@ -12,6 +12,8 @@ import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
 import { InteractionLayerOwner } from "./interaction-layers";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
+import { ReadinessPanel, gradeLabel, type PlanPage } from "./plan-readiness";
+import type { PlanReadiness } from "@/src/core";
 import { PlanDiagram, GRAPH_PAD, GLOW_REACH, LABEL_TYPE } from "./plan-diagram";
 export { latestTree, type PopupMessage };
 export * from "./plan-diagram";
@@ -174,7 +176,7 @@ const NO_EDGES: ReadonlyArray<{ from: string; to: string }> = [];
  * Does NOT measure while the diagram has no layout box (an ancestor with
  * display:none reads 0 widths); the chart layout stays until it shows.
  */
-export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: ReadonlyArray<{ from: string; to: string }> } | null) {
+export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: ReadonlyArray<{ from: string; to: string }> } | null, grades = false) {
 	// Canonical reads can recreate the same plan, and status changes do not
 	// move its boxes. Key the chart and real-font probe on ordered geometry
 	// inputs, not the identities of the record's arrays or view objects.
@@ -189,8 +191,8 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 	const sentinel = useRef<SVGTextElement>(null);
 	const measurer = useRef<SVGTextElement>(null);
 	const breaker = useRef<HTMLDivElement>(null);
-	const chart = useMemo(() => blockLayout(nodes, edges, chartMeasure), [nodes, edges]);
-	const [measured, setMeasured] = useState<{ nodes: typeof nodes; edges: typeof edges; layout: PlanLayout } | null>(null);
+	const chart = useMemo(() => blockLayout(nodes, edges, chartMeasure, grades), [nodes, edges, grades]);
+	const [measured, setMeasured] = useState<{ nodes: typeof nodes; edges: typeof edges; layout: PlanLayout; grades: boolean } | null>(null);
 	useLayoutEffect(() => {
 		const watch = sentinel.current;
 		const el = measurer.current;
@@ -198,7 +200,7 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		if (nodes.length === 0 || !watch || !el || !box || typeof el.getComputedTextLength !== "function") return;
 		const measure = () => {
 			if (watch.getComputedTextLength() === 0) return; // not rendered yet
-			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box)) });
+			setMeasured({ nodes, edges, grades, layout: blockLayout(nodes, edges, probeMeasure(el, box), grades) });
 		};
 		measure();
 		const remeasure = () => flushSync(measure);
@@ -226,8 +228,8 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 			fonts?.removeEventListener("loadingdone", remeasure);
 			observer?.disconnect();
 		};
-	}, [nodes, edges, fontFamily]);
-	const layout = measured && measured.nodes === nodes && measured.edges === edges ? measured.layout : chart;
+	}, [nodes, edges, fontFamily, grades]);
+	const layout = measured && measured.nodes === nodes && measured.edges === edges && measured.grades === grades ? measured.layout : chart;
 	const probe: PlanProbe = { sentinel, measurer, breaker };
 	return { layout, probe };
 }
@@ -299,7 +301,9 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
+export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, chatId, study }: {
+	chatId?: string;
+	study?: () => void;
 	messages: readonly PopupMessage[];
 	onClose: () => void;
 	nodeLink?: (id: string) => { href: string; label: string } | undefined;
@@ -312,6 +316,36 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 	);
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
 
+	const [saved, setSaved] = useState<{ chatId: string; treeKey: string; report: PlanReadiness }>();
+	const [page, change] = useState<PlanPage>({ list: false });
+	const [failed, setFailed] = useState(false);
+	const [refresh, retry] = useState(0);
+	const treeKey = JSON.stringify(tree?.nodes.map(n => [n.id, n.title]));
+	const report = saved && saved.chatId === chatId && saved.treeKey === treeKey ? saved.report : undefined;
+	useEffect(() => {
+		if (!chatId || !treeKey) return;
+		const controller = new AbortController();
+		let timer: ReturnType<typeof setTimeout>;
+		async function read(id: string) {
+			try {
+				const response = await fetch("/api/study?view=readiness&session=" + encodeURIComponent(id),
+					{ cache: "no-store", signal: controller.signal });
+				if (!response.ok) throw Error();
+				const result: PlanReadiness = await response.json();
+				if (JSON.stringify(result.topics.map(t => [t.id, t.title])) !== treeKey) throw Error();
+				if (controller.signal.aborted) return;
+				setSaved({ chatId: id, treeKey: treeKey!, report: result });
+				setFailed(false);
+			} catch {
+				if (controller.signal.aborted) return;
+				setFailed(true);
+			}
+			timer = setTimeout(() => read(id), 30_000);
+		}
+		void read(chatId);
+		return () => { controller.abort(); clearTimeout(timer); };
+	}, [chatId, treeKey, refresh, messages.length]);
+	const grades = useMemo(() => report && new Map(report.topics.map(t => [t.id, t])), [report]);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const layer = usePageSurfaceLayer({
 		enabled: true, rootRef,
@@ -333,7 +367,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 
 	// ONE layout for both the fit math and the drawing — measured once, so
 	// the zoom-to-fit frames exactly the boxes on screen.
-	const plan = usePlanLayout(tree);
+	const plan = usePlanLayout(tree, !!grades);
 	const { layout } = plan;
 	// The fit box is the PADDED ink box — the diagram renders with POPUP_PAD
 	// (= the glow's reach) so the blurred glow never clips at the frame, and
@@ -373,6 +407,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		const viewport = viewportRef.current;
 		if (!frame || !viewport) return;
 		const onWheel = (e: WheelEvent) => {
+			if ((e.target as Element).closest?.(".rn-panel")) return;
 			e.preventDefault();
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 			const factor = Math.exp(-dy * 0.0015);
@@ -413,7 +448,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		const d = dragRef.current;
 		if (!d || d.pointerId !== e.pointerId) return;
 		const dx = e.clientX - d.px, dy = e.clientY - d.py;
-		if (d.link && !d.moved && dx === 0 && dy === 0) return;
+		if (d.link && !d.moved && Math.hypot(dx, dy) < 5) return;
 		d.moved = true;
 		setView((v) => v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + dx, y: d.y + dy });
 	};
@@ -433,6 +468,11 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		if (e.detail !== 0 && draggedLinkRef.current === e.currentTarget) {
 			draggedLinkRef.current = null;
 			e.preventDefault();
+			return;
+		}
+		if (grades) {
+			e.preventDefault();
+			change({ list: false, id: decodeURIComponent(href.slice(1)) });
 			return;
 		}
 		if (!onFollowNode || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -456,6 +496,10 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex}
 			role="region" aria-label="The full plan"
 			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
+			{chatId && failed && <button type="button" className="p-3 text-sm" onClick={() => retry(n => n + 1)}>
+				Couldn’t refresh grades. Retry</button>}
+			{report && <ReadinessPanel report={report} current={statuses?.current} page={page} change={change}
+				stale={failed} study={!failed ? study : undefined} link={nodeLink} follow={onFollowNode} />}
 			<div
 				ref={viewportRef}
 				data-plan-viewport=""
@@ -494,7 +538,11 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 								glowId={statuses?.current ?? null}
 								markerId={markerId}
 								pad={POPUP_PAD}
-								nodeLink={nodeLink}
+								grades={grades}
+								nodeLink={grades ? id => {
+									const t = grades.get(id);
+									return t && { href: "#" + encodeURIComponent(id), label: gradeLabel(t) + ". Show evidence" };
+								} : nodeLink}
 								onNodeClick={clickNode}
 								naturalSize
 							/>

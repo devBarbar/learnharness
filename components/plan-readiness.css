@@ -1,0 +1,60 @@
+/* Shared between the desktop popup and the local iOS plan renderer. */
+.rn-panel, [data-grade] {
+	--rn-ok: #086a4a;
+	--rn-retry: #835600;
+	--rn-weak: #af3329;
+	--rn-muted: #58606c;
+	--rn-current: #0964b0;
+	--rn-bg: var(--background, Canvas);
+	--rn-border: color-mix(in srgb, currentColor 17%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+	#summary .rn-panel, #summary [data-grade], #graph [data-grade] {
+		--rn-ok: #67e0ae; --rn-retry: #ffd074; --rn-weak: #ff9388; --rn-muted: #b1b8c2; --rn-current: #77c4ff;
+	}
+}
+:root:not(.light) [data-page-surface-frame] :is(.rn-panel, [data-grade]) {
+	--rn-ok: #67e0ae; --rn-retry: #ffd074; --rn-weak: #ff9388; --rn-muted: #b1b8c2; --rn-current: #77c4ff;
+}
+[data-grade="confirmed"] { --rn-tone: var(--rn-ok) }
+[data-grade="recheck"] { --rn-tone: var(--rn-retry) }
+[data-grade="weak"] { --rn-tone: var(--rn-weak) }
+[data-grade="unscored"] { --rn-tone: var(--rn-muted) }
+.rn-panel { font-size: .875rem; line-height: 1.4; max-height: 42%; flex-shrink: 0; overflow: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--rn-border); }
+.rn-panel[data-open=true] { position: absolute; inset: 0; max-height: none; background: var(--rn-bg); z-index: 4; }
+.rn-panel[data-open=true] ~ [data-plan-viewport], #summary:has([data-open=true]) ~ :is(#viewport, nav) { visibility: hidden }
+.rn-inner { box-sizing: border-box; max-width: 760px; margin: auto; padding: 8px 16px 12px; overflow-wrap: anywhere }
+.rn-panel button { border-radius: 9px; font: inherit; color: inherit; font-weight: 550; min-width: 0; min-height: 40px; padding: 6px 12px; text-align: left; border: 1px solid var(--rn-border); background: transparent; cursor: pointer }
+.rn-panel :is(button,a):focus-visible, .rn-panel button:hover { background: color-mix(in srgb, currentColor 7%, transparent) }
+.rn-panel :is(button,a):focus-visible { outline: 2px solid var(--rn-current); outline-offset: -2px }
+.rn-head, .rn-action, .rn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.rn-head { position: sticky; top: -1px; background: var(--rn-bg); padding: 3px 0; z-index: 1 }
+[data-page-surface-frame] .rn-head { padding-right: 36px }
+.rn-strip { margin: 8px 0; display: flex; gap: 3px; overflow: hidden }
+.rn-panel i { display: inline-block; height: 7px; width: 7px; border-radius: 2px; background: var(--rn-tone) }
+.rn-strip i { flex: 1 }
+.rn-key { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .85em }
+.rn-key i { margin-right: 4px; vertical-align: 1px }
+.rn-panel .rn-current { display: block; padding: 5px 0; border: 0; min-height: 38px; font-weight: 400 }
+.rn-current strong, .rn-panel .rn-blue, .rn-jump { color: var(--rn-current) }
+.rn-panel small, .rn-panel p { display: block; font-size: .9em; color: var(--rn-muted) }
+.rn-panel p { margin: 8px 0 }
+.rn-panel .rn-row { padding: 12px 0; font-weight: 450; width: 100%; border: 0; border-radius: 0; border-top: 1px solid var(--rn-border); box-sizing: border-box }
+.rn-row > :last-child { text-align: right; min-width: min(41%, 125px) }
+.rn-panel [data-grade] { color: var(--rn-tone) }
+.rn-detail h3 { font-size: 1.25em; font-weight: 600; margin: 16px 0 6px }
+.rn-detail h4 { font-weight: 600; margin: 14px 0 6px }
+.rn-grade { font-size: 1.3em; font-weight: 650; font-variant-numeric: tabular-nums }
+.rn-next { background: color-mix(in srgb, currentColor 6%, transparent); border-radius: 12px; padding: 12px; margin: 14px 0 }
+.rn-action { margin-top: 6px; justify-content: start; flex-wrap: wrap; gap: 6px 12px }
+.rn-action small { flex: 1 1 120px }
+.rn-action button { color: var(--rn-bg); background: var(--foreground, var(--ink)); min-height: 44px }
+.rn-action button:hover, .rn-action button:focus-visible { color: inherit }
+.rn-action button:disabled { opacity: .6; cursor: default }
+.rn-jump { display: inline-block; padding: 10px 0 }
+.rn-node rect { fill: color-mix(in srgb, var(--rn-tone) 19%, var(--rn-bg)); stroke: var(--rn-tone); stroke-width: 1.7px }
+.rn-node[data-status=current] rect, a:focus-visible .rn-node rect { stroke: var(--rn-current); stroke-width: 4px }
+.rn-node text { fill: var(--foreground, var(--ink)); pointer-events: none }
+.rn-node .rn-score { font: 600 11px -apple-system, system-ui, sans-serif; fill: var(--rn-tone) }
+.rn-node[data-grade=unscored] rect { fill: color-mix(in srgb, var(--rn-tone) 7%, var(--rn-bg)) }
+.rn-node:hover rect { stroke-width: 3px }

@@ -28,6 +28,12 @@ The National Research Council’s [*Knowing What Students Know*](https://www.nat
 
 The [scheduler](../src/core/session-progress.ts) uses each topic’s last result and the time left. With no deadline, the first independent application normally leads to a check three days later. A successful follow-up can double the last interval, up to 45 days. A miss or help generally brings the topic back within a day. With a target date, the first gap depends on time available. Later successes widen the gap. A review too close to the last study day gives way to the final check. The final window opens at 9 am on the preceding day using the tutor host’s calendar. A new check waits at least 15 minutes after the last application. If there is no time for another attempt, the app leaves that evidence missing. A missed window generates no score. Older one-week and one-month checks keep their original eligibility rules.
 
+## Topic readiness
+
+The plan counts topics confirmed after a delay. The count measures coverage. It cannot predict an exam grade or account for different marks per topic. Explicitly named terminal mock exams such as “Timed mock exam” are shown separately in the list. Older plans have no exam field, so unusual titles may still count as topics.
+
+The latest eligible score is kept separate from readiness. A new missed, partial or assisted attempt can flag a weakness without replacing that score. Only a fresh independent success after the required delay can confirm a topic. Practice, skipped questions, repeated cases and flashcard ratings cannot earn confirmation. **Study weakest topics** prioritizes evidence of difficulty, then due checks and lower scores. Before the due date the tutor coaches that skill. Practice can shorten the actual interval, so a later check may need another delay to qualify.
+
 ## Reading the app's evidence
 
 - **[Session progress](../src/core/session-progress.ts)** compares each eligible checkpoint with the first comparable starting score for its plan topic. A topic with prior practice gets a **Check after practice** label and no starting-score comparison. Moving from an initial 25% to 70% earns a change of +45 percentage points. Delayed results count independent successes over all eligible delayed checks, including misses. Confidence and credit averages use the same attempts with recorded confidence, including the default 50% if you leave it selected. Averages cover all eligible stages. No unanswered prompt counts as evidence.

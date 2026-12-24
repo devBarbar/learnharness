@@ -113,6 +113,10 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 				},
 				fetch: async (input) => {
 					const url = String(input);
+					if (url === "/api/study?view=readiness&session=one") return Response.json({
+						topics: TREE.nodes.map(n => ({ ...n, mock: false, level: "weak", score: 0, practice: 1, next: "After practice",
+							attempts: [{ at: 1, kind: "Fresh application", score: 0, result: "missed" }] })), weakest: "a",
+					});
 					if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
 					if (url === "/api/settings") return Response.json({});
 					if (url === "/api/chats/one") return Response.json({ id: "one", messages });
@@ -144,6 +148,15 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		await fixture.click(chip()!);
 		assert.ok(popup(), "first click on plan-chip should mount plan-popup");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
+
+		const graded = popup()!.querySelector<HTMLElement>('[data-testid="plan-node-a"]')!;
+		assert.equal(graded.getAttribute("data-grade"), "weak");
+		assert.match(graded.textContent!, /0% · Needs work/);
+		await fixture.click(graded);
+		assert.equal(popup()!.querySelector(".rn-detail h3")?.textContent, "Alpha node");
+		assert.match(popup()!.querySelector(".rn-detail")!.textContent!, /Fresh application/);
+		await fixture.click(popup()!.querySelector<HTMLButtonElement>(".rn-head button")!);
+		assert.equal(popup()!.querySelector(".rn-detail"), null);
 
 		// 3. Second click closes plan-popup and sets aria-expanded="false".
 		await fixture.click(chip()!);

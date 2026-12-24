@@ -5,7 +5,10 @@
 body { margin: 0; color: var(--ink); font-family: var(--font-prose); -webkit-user-select: none; }
 main { height: 100dvh; display: flex; flex-direction: column; }
 header { padding: .6em 1em; text-align: center; font-weight: 500; font-size: .9em; }
-#viewport { overflow: hidden; position: relative; flex: 1; touch-action: none; }
+#summary { display: contents }
+#summary button { min-height: 44px }
+#summary .rn-panel[data-open=false] { max-height: min(58dvh, calc(100dvh - 180px)) }
+#viewport { min-height: 0; overflow: hidden; position: relative; flex: 1; touch-action: none; }
 #graph { width: max-content; transform-origin: 0 0; position: absolute; }
 svg { display: block; }
 .fill-none { fill: none; }
@@ -19,6 +22,11 @@ svg { display: block; }
 [class~="fill-muted-foreground/80"] { fill: var(--dim); }
 .text-xs { font-size: 12px; }
 .font-medium { font-weight: 600; }
-nav:not([hidden]) { display: flex; justify-content: center; gap: .6em; padding: 1em; }
+nav:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: center; gap: .6em; padding: .5em; }
 button { min-width: 48px; min-height: 48px; font: 600 1.1em var(--font-prose); border-radius: 16px; border: 1px solid var(--line); color: var(--ink); background: var(--card); touch-action: manipulation; }
+#focus { font-size: .85em; padding-inline: .7em }
+#summary .rn-action button { color: Canvas; background: var(--ink) }
+#summary .rn-panel .rn-row { min-height: 48px }
+#summary .rn-panel { -webkit-user-select: text }
+#summary .rn-panel[data-open=true] { min-height: 100dvh }
 button:active { opacity: .6; }

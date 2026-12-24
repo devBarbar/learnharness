@@ -58,6 +58,7 @@ struct LessonContent: UIViewRepresentable {
 
     let document: Document
     var compact = false
+    var onStudy: (() -> Void)?
     var onListen: ((String) -> Void)?
     var onPassage: ((URL) -> Void)?
     var onHeight: (CGFloat) -> Void = { _ in }
@@ -72,6 +73,7 @@ struct LessonContent: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(context.coordinator, name: "height")
+        if onStudy != nil { config.userContentController.add(context.coordinator, name: "studyWeakest") }
         if onListen != nil { config.userContentController.add(context.coordinator, name: "listen") }
         let view = WKWebView(frame: .zero, configuration: config)
         view.isOpaque = false
@@ -94,6 +96,7 @@ struct LessonContent: UIViewRepresentable {
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "height")
         view.configuration.userContentController.removeScriptMessageHandler(forName: "listen")
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "studyWeakest")
         view.navigationDelegate = nil
         view.stopLoading()
     }
@@ -147,6 +150,12 @@ struct LessonContent: UIViewRepresentable {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame else { return }
+            if message.name == "studyWeakest" {
+                guard case .plan(let plan) = parent.document, plan.canStudy,
+                      let weakest = plan.readiness?.weakest, message.body as? String == weakest else { return }
+                parent.onStudy?()
+                return
+            }
             if message.name == "listen" {
                 guard let key = message.body as? String, case .prose(let entries) = parent.document,
                       entries.contains(where: { $0.role == "assistant" && $0.speechKey == key }) else { return }

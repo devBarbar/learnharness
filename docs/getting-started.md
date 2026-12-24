@@ -31,6 +31,12 @@ Sessions are saved locally, including earlier messages when context is compacted
 
 To save a readable transcript, right-click a teaching or practice session in the sidebar and choose **Export as Markdown**. The export includes recorded learner answers, thinking (including reading notes and practice working), offered and selected question options (and any written Other answer), self-reported confidence when available, and the correct options, explanations, or reference answers revealed after submission. Session and message times use the server's local time zone (your machine in the desktop app), with a numeric UTC offset and seconds precision. It does not include model reasoning, image attachments, or separate side-question conversations. Older sessions may not have all these fields. Review the transcript for private information before sharing it.
 
+## Reading your plan
+
+Open **Plan** in a teaching session. Tap a topic for its scores, change since the first check, and next check. **All topics** gives the same information as a list. A blue outline marks where you are. On iPhone, a large plan opens on a few topics around your current one. Choose **Full map** for every connection, then pinch to zoom.
+
+The percentage is the last scored unaided checkpoint. Green means you solved a fresh problem independently after a delay. Yellow means you need a later check. Red flags a partial answer, a miss or more recent difficulty on a scored topic. Grey topics have no independent score yet, even if you have practised them. **Study weakest topics** gives you a due check or targeted practice when a check would be premature. Finish an open question or draft first. See [how readiness is counted](learning-measurement.md#topic-readiness).
+
 ## Session progress
 
 Start a **Teach** session with something you want to do. For example, “I want to tell whether a trial supports a causal claim and justify my decision in two sentences.” Include the conditions that matter. Attach a paper or a folder of study materials if you have one.

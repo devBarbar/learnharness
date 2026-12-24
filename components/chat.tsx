@@ -107,7 +107,7 @@ import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
-import { checkpointRequest, practiceGoal, reasoningAttempt, reasoningTarget } from "@/src/core";
+import { weakestRequest, checkpointRequest, practiceGoal, reasoningAttempt, reasoningTarget } from "@/src/core";
 import { SessionEvidenceButton } from "./session-progress";
 import { SpacedReasoning } from "./spaced-reasoning";
 import { PracticeDock } from "@/components/practice-dock";
@@ -2458,7 +2458,14 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} nodeLink={planNodeLink} onFollowNode={followPlanNode} />}
+				{planOpen && <PlanPopup messages={messages} chatId={!course && kind !== "practice" ? chatId : undefined}
+					study={sendAllowed && !busy && !dictation.active && !pendingTextInput && !retryable && !composerClipboard.images.length && !textRef.current.trim() && !pendingRef.current && !pluginOwnsDock && !activeProblemRef.current && !compacting
+						? () => {
+							if (busyRef.current || textRef.current.trim()) return;
+							setPlanOpen(false);
+							void prepareText(weakestRequest);
+						} : undefined}
+					onClose={() => setPlanOpen(false)} nodeLink={planNodeLink} onFollowNode={followPlanNode} />}
 				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover

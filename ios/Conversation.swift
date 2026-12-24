@@ -31,6 +31,8 @@ struct Conversation: View {
     @State private var writing = false
     @State private var changedPages = 0
     @State private var planFailed = false
+    @State private var planReport: Session.Plan.Readiness?
+    @State private var planReportFailed = false
     @State private var session: Session?
     @State private var text = ""
     @State private var choices: Set<String> = []
@@ -292,7 +294,8 @@ struct Conversation: View {
                     if planFailed {
                         ContentUnavailableView("Couldn’t display the plan", systemImage: "exclamationmark.triangle")
                     } else if let plan = session?.plan {
-                        LessonContent(document: .plan(plan), onError: { planFailed = true })
+                        LessonContent(document: .plan(livePlan(plan)), onStudy: studyWeakest, onError: { planFailed = true })
+                            .task(id: session?.revision) { await readPlan(plan) }
                     } else {
                         ContentUnavailableView("No plan yet", systemImage: "point.3.connected.trianglepath.dotted")
                     }
@@ -398,6 +401,41 @@ struct Conversation: View {
         } catch is Client.Unchanged {
             if sequence == request { offline = nil }
         } catch { if sequence == request && !Task.isCancelled { offline = error.localizedDescription } }
+    }
+
+    private func livePlan(_ plan: Session.Plan) -> Session.Plan {
+        var result = plan
+        if let planReport, planReport.topics.map(\.id) == plan.nodes.map(\.id),
+           planReport.topics.map(\.title) == plan.nodes.map(\.title) {
+            result.readiness = planReport
+        }
+        result.readinessFailed = planReportFailed
+        result.canStudy = canStartCheckpoint && !planReportFailed && !writing && !practice && session?.course == nil
+        return result
+    }
+
+    private func readPlan(_ plan: Session.Plan) async {
+        guard !practice, session?.course == nil else { return }
+        while !Task.isCancelled {
+            do {
+                let report = try await client.send(Session.Plan.Readiness.self, query: ["view": "readiness", "id": id])
+                guard !Task.isCancelled else { return }
+                planReport = report
+                planReportFailed = report.topics.map(\.id) != plan.nodes.map(\.id) ||
+                    report.topics.map(\.title) != plan.nodes.map(\.title)
+            } catch {
+                if !Task.isCancelled { planReportFailed = true }
+            }
+            try? await Task.sleep(for: .seconds(30))
+        }
+    }
+
+    private func studyWeakest() {
+        guard canStartCheckpoint, !writing, let plan = session?.plan, livePlan(plan).canStudy,
+              livePlan(plan).readiness?.weakest != nil else { return }
+        showingPlan = false
+        text = "Help me study my weakest topic from the plan."
+        submit("text")
     }
 
     private var canStartCheckpoint: Bool {

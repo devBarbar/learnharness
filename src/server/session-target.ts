@@ -1,3 +1,4 @@
+import { planReadiness } from "../core/plan-readiness.ts";
 import { sessionProgress } from "../core/session-progress.ts";
 import { lessonChecks } from "../core/retention.ts";
 import { sessionTarget, studyDate, validTarget } from "../core/session-target.ts";
@@ -11,7 +12,7 @@ const reply = (value: unknown, status = 200) =>
 
 // Both clients read and edit the same session, including before the first
 // question. A stale date editor must not overwrite an edit on another device.
-export function sessionReport(id: unknown, edit?: unknown) {
+export function sessionReport(id: unknown, edit?: unknown, view?: string | null) {
 	const record = typeof id === "string" && /^[\w-]{1,128}$/.test(id) && stores.chatStore.getChat(id);
 	if (!record || record.kind === "practice" || record.course)
 		return reply({ error: "Lesson not found." }, 404);
@@ -29,5 +30,6 @@ export function sessionReport(id: unknown, edit?: unknown) {
 		catch { return reply({ error: "Couldn’t save the date. Try again." }, 500); }
 		chat.targetDate = targetDate;
 	}
-	return reply(sessionProgress(chat, lessonChecks(chat), now));
+	const checks = lessonChecks(chat);
+	return reply(view === "readiness" ? planReadiness(chat, checks, now) : sessionProgress(chat, checks, now));
 }

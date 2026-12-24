@@ -6,7 +6,7 @@ import type { Check } from "./retention.ts";
 const day = 86_400_000;
 const hour = day / 24;
 const minimumGap = hour / 4;
-const afterPracticeLabel = "Check after practice";
+export const afterPracticeLabel = "Check after practice";
 export const checkpointRequest = "Give me my next session checkpoint without hints.";
 export const checkpointLabels = {
 	start: "Starting point", apply: "Fresh application", followup: "Follow-up check", final: "Final check",
@@ -32,7 +32,7 @@ export function comparable(c: Check) {
 // Replay is independent of the current target. The tutor can pose a new
 // follow-up only when the host schedules it. Old weekly/monthly records are
 // still checked against the original windows, never used to set future dates.
-function progression(checks: Check[], pendingApplication?: Check) {
+export function progression(checks: Check[], pendingApplication?: Check) {
 	const accepted = new Set<Check>();
 	const delayed = new Set<Check>();
 	let stage: CheckpointStage = "start";
@@ -140,7 +140,7 @@ function schedule(state: ReturnType<typeof progression>, window: ReturnType<type
 			: "You solved it independently. Test it again after a break." };
 }
 
-function byTopic(checks: Check[]) {
+export function byTopic(checks: Check[]) {
 	const grouped = new Map<string, Check[]>();
 	for (const c of checks) {
 		if (!grouped.has(c.nodeId)) grouped.set(c.nodeId, []);
@@ -149,17 +149,35 @@ function byTopic(checks: Check[]) {
 	return grouped;
 }
 
+// Practising an already applied skill is a detour. Look back only as far
+// as the last completed application, so an abandoned start cannot block
+// the next topic. A lesson can also be interrupted before its first score.
+export function unfinishedTopic(checks: Check[], states = new Map(
+	[...byTopic(checks)].map(([id, history]) => [id, progression(history)]),
+)) {
+	for (let i = checks.length - 1; i >= 0; i--) {
+		const c = checks[i]!;
+		const state = states.get(c.nodeId);
+		if (!state || c.task) continue;
+		if (state.application === c) break;
+		if (state.application) continue;
+		if ((!c.checkpoint && !c.skipped) || c.checkpoint === "start" || c.checkpoint === "apply") return c;
+	}
+}
+
 // Move on to a new topic once the current one has a scored application.
 // A previously studied topic can get a reference score, never a pre-test.
 export function nextCheckpoint(chat: ChatRecord, checks: Check[], now: number, pendingApplication?: Check) {
-	if (chat.kind === "practice" || chat.course || !chat.tree?.nodes.length) return;
+	return checkpointQueue(chat, checks, now, pendingApplication)[0];
+}
+
+export function checkpointQueue(chat: ChatRecord, checks: Check[], now: number, pendingApplication?: Check) {
+	if (chat.kind === "practice" || chat.course || !chat.tree?.nodes.length) return [];
 	const window = targetWindow(chat);
 	const grouped = byTopic(checks);
-	const current = checks.findLast(c => !c.task && ((!c.checkpoint && !c.skipped) || c.checkpoint === "start" || c.checkpoint === "apply"))?.nodeId;
 	const { nodes, edges } = chat.tree;
 	const states = new Map(nodes.map(node => [node.id, progression(grouped.get(node.id) ?? [], pendingApplication)]));
-	const active = current ? states.get(current) : undefined;
-	const target = active && !active.application ? current : nodes.find(node =>
+	const target = unfinishedTopic(checks, states)?.nodeId ?? nodes.find(node =>
 		!grouped.has(node.id) && edges.every(edge => edge.to !== node.id || states.get(edge.from)?.application)
 	)?.id;
 	const candidates: Checkpoint[] = [];
@@ -175,7 +193,7 @@ export function nextCheckpoint(chat: ChatRecord, checks: Check[], now: number, p
 	}
 	// Prioritise overdue follow-ups even if another topic was just introduced.
 	const rank = (c: Checkpoint) => c.due > now ? 3 : c.stage === "start" ? 2 : c.stage === "apply" ? 1 : 0;
-	return candidates.sort((a,b) => rank(a) - rank(b) || a.due - b.due)[0];
+	return candidates.sort((a,b) => rank(a) - rank(b) || a.due - b.due);
 }
 
 export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) {

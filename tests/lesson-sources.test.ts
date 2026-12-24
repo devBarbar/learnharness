@@ -261,4 +261,18 @@ test("session dates persist across desktop and paired mobile, including edits, c
 	const { id: phoneID } = await (await post({ ...create, targetDate })).json();
 	assert.equal(stores.chatStore.getChat(phoneID)?.targetDate, targetDate);
 	assert.equal((await post({ ...edit, id: "../bad" })).status, 404);
+	stores.chatStore.saveTree(id, { version: 1, nodes: [{ id: "cpu", title: "CPU" }], edges: [] });
+	const endpoint = url + "?view=readiness&id=" + id;
+	assert.equal((await mobileGet(new Request(endpoint))).status, 403);
+	const phonePlan = await mobileGet(new Request(endpoint, { headers }));
+	const desktopPlan = await GET(new Request("http://localhost/api/study?view=readiness&session=" + id));
+	assert.equal(phonePlan.status, 200);
+	assert.equal(phonePlan.headers.get("cache-control"), "no-store");
+	const report = await phonePlan.json();
+	const desktopReadiness = await desktopPlan.json();
+	// The first starting check opens at request time on each device.
+	assert.ok(report.topics[0].due <= Date.now() && desktopReadiness.topics[0].due <= Date.now());
+	assert.deepEqual(report, { ...desktopReadiness, topics: [{ ...desktopReadiness.topics[0], due: report.topics[0].due }] });
+	assert.equal(report.topics[0].level, "unscored");
+	assert.equal(report.topics[0].score, undefined);
 });

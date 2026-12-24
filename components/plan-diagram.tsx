@@ -1,5 +1,7 @@
 "use client";
 
+import { gradeLabel } from "./plan-readiness.tsx";
+import type { TopicReadiness } from "@/src/core";
 import { cn } from "@/lib/utils";
 import { edgePathD, HEAD_H, HEAD_W, NODE_W_MIN, STROKE_W, type LayoutNode, type PlanLayout } from "./plan-layout.ts";
 import type { PlanNodeStatus } from "@/src/core";
@@ -85,7 +87,9 @@ export function PlanDiagram({
 	fill,
 	nodeLink,
 	onNodeClick,
+	grades,
 }: {
+	grades?: ReadonlyMap<string, TopicReadiness>;
 	/** usePlanLayout's result for these same nodes + edges. */
 	layout: PlanLayout;
 	nodes: readonly LayoutNode[];
@@ -217,7 +221,8 @@ export function PlanDiagram({
 			})}
 			{nodes.map((n) => {
 				const status = statusOf(n.id);
-				const glow = n.id === glowId && !monochrome;
+				const grade = grades?.get(n.id);
+				const glow = n.id === glowId && !monochrome && !grade;
 				const lines = layout.lines.get(n.id) ?? [n.title];
 				// The box hugs its measured, wrapped lines; text centers in it
 				// both ways — each line's middle sits on its own row's middle
@@ -225,7 +230,7 @@ export function PlanDiagram({
 				// offset is needed.
 				const h = layout.nodeH.get(n.id) ?? 0;
 				const w = layout.nodeW.get(n.id) ?? NODE_W_MIN;
-				const y0 = (h - lines.length * layout.lineH) / 2 + layout.lineH / 2;
+				const y0 = (h - (grade ? 20 : 0) - lines.length * layout.lineH) / 2 + layout.lineH / 2;
 				const link = nodeLink?.(n.id);
 				const node = (
 					<g
@@ -233,12 +238,14 @@ export function PlanDiagram({
 						transform={`translate(${layout.x.get(n.id) ?? 0}, ${layout.y.get(n.id) ?? 0})`}
 						data-testid={`plan-node-${n.id}`}
 						data-status={status}
+						className={grade ? "rn-node" : undefined}
+						data-grade={grade?.level}
 					>
 						{/* Rectangular — no corner rounding (owner). */}
 						<rect
 							width={w}
 							height={h}
-							className={cn(monochrome ? MONO_BOX : BOX[status], link && "transition-colors group-hover/plan-node:fill-accent group-focus-visible/plan-node:stroke-ring group-focus-visible/plan-node:stroke-2")}
+							className={grade ? undefined : cn(monochrome ? MONO_BOX : BOX[status], link && "transition-colors group-hover/plan-node:fill-accent group-focus-visible/plan-node:stroke-ring group-focus-visible/plan-node:stroke-2")}
 							strokeWidth={STROKE_W}
 						/>
 						{glow && (
@@ -263,11 +270,14 @@ export function PlanDiagram({
 								y={y0 + i * layout.lineH}
 								textAnchor="middle"
 								dominantBaseline="central"
-								className={monochrome ? MONO_TEXT : TEXT[status]}
+								className={grade ? LABEL_TYPE : monochrome ? MONO_TEXT : TEXT[status]}
 							>
 								{line}
 							</text>
 						))}
+						{grade && <text className="rn-score" x={w/2} y={h - 12} textAnchor="middle" dominantBaseline="central">
+							{gradeLabel(grade)}
+						</text>}
 					</g>
 				);
 				return link ? <a key={n.id} href={link.href} aria-label={`${n.title}: ${link.label}`} className="group/plan-node cursor-pointer"
