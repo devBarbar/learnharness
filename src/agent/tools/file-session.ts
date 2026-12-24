@@ -48,10 +48,10 @@ export function filingPrompt(filing: SessionFiling | undefined, practice: boolea
 	const task = open.name && open.folder ? "The learner’s opening message stands in as this session’s title, and it has no folder yet. Name and file it"
 		: open.name ? "The learner’s opening message stands in as this session’s title. Name it"
 		: "This session has its name but no folder yet. File it";
-	const name = !open.name ? "" : "\n\nName: two to five words in the language the learner writes in. " +
-		(open.folder ? "In a folder, say what this session covers within the subject and leave the folder’s name out. Outside a folder, name the subject itself. "
-			: shelf.home ? `It sits in the folder ${JSON.stringify(shelf.home.name)}, so say what it covers within that subject and leave the folder’s name out. ` : "Name the subject itself. ") +
-		"Make it easy to tell from the sessions beside it. Skip words like session, lesson or introduction." +
+	const name = !open.name ? "" : "\n\nName: two to five words in the language the learner writes in, never a single word. " +
+		(open.folder ? "In a folder, say which part of the subject this session covers and what for, and leave the folder’s name out. Outside a folder, name the subject itself. "
+			: shelf.home ? `It sits in the folder ${JSON.stringify(shelf.home.name)}, so say which part of that subject it covers and what for, and leave the folder’s name out. ` : "Name the subject itself. ") +
+		"Make it easy to tell from the sessions beside it. Skip words that fit any session, like lesson, practice or introduction." +
 		(practice ? " Never give away a method or result the learner should find." : "");
 	const folder = !open.folder ? "" : "\n\nFolder: a folder holds everything on one subject, such as a course, an exam or a field. " +
 		"Use an existing folder when this session belongs to its subject. If none fits, but a session listed outside covers the same subject, create a folder for both and name it after that subject in one to four words. " +
