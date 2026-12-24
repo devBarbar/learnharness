@@ -287,6 +287,13 @@ struct StudyHistory: Decodable {
     let mix: [String]
     let confident, misses: Int
     let titles: [String: String]?
+    /// Where a session is filed. The outermost folder is its subject.
+    struct Filed: Decodable {
+        let subject: String
+        /// Folder names from the subject inwards.
+        let path: [String]
+    }
+    let folders: [String: Filed]?
     // The Progress planisphere. src/core/sky.ts lays it out and explains
     // each field. Positions on the dial count slots from `start`.
     struct Sky: Decodable, Equatable {
@@ -311,6 +318,11 @@ struct StudyHistory: Decodable {
             let topics: [Topic]
             let edges, work: [[Int]]
         }
+        struct Subject: Decodable, Equatable, Identifiable {
+            let id, name: String
+            let x, y, r: Double
+            let lessons: [Int]
+        }
         struct Idea: Decodable, Equatable, Identifiable {
             let id: String
             let lesson, size: Int
@@ -328,9 +340,23 @@ struct StudyHistory: Decodable {
         let slots, links: [[Int]]
         let marks: [Mark]
         let lessons: [Lesson]
+        // Older desktop apps send neither subjects nor their borders.
+        let subjects: [Subject]?
+        let borders: [[Double]]?
         let ideas: [Idea]
     }
     let sky: Sky?
+}
+
+extension StudyHistory {
+    func folder(_ id: String) -> String? { folders?[id].map { $0.path.joined(separator: " › ") } }
+    /// A session's name wherever it appears away from its folder.
+    func label(_ id: String, _ title: String) -> String { title + (folder(id).map { " · " + $0 } ?? "") }
+    /// What Progress shows of one subject, in the order the report gives.
+    func members(_ subject: String) -> [String] {
+        var seen: Set<String> = []
+        return ((sessions ?? []).map(\.id) + (sky?.lessons ?? []).map(\.id)).filter { folders?[$0]?.subject == subject && seen.insert($0).inserted }
+    }
 }
 
 struct RetentionHistory: Decodable {

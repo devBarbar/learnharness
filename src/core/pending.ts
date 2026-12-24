@@ -91,6 +91,9 @@ export const TOGGLEABLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
 
 export const QUERY_SESSIONS_TOOL = "query_sessions";
 
+/** Names and files a new session. Registered only while something is open. */
+export const FILE_SESSION_TOOL = "file_session";
+
 /** Writable agent.tools keys: the job toggles, the main-session memory
  * switch, and the quizzing-mechanics switch (`explain: true` arms free
  * recall). `quiz` itself stays mechanics-managed, not individually writable. */
@@ -173,6 +176,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
 	pdf: "Reading a PDF…",
 	plan_init: "Drawing up the plan…",
 	probe_done: "Concluding the assessment…",
+	[FILE_SESSION_TOOL]: "Filing the session…",
 };
 
 /** The activity label for ONE running tool (owner, streaming round

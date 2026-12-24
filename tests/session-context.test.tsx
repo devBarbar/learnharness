@@ -1,12 +1,14 @@
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { Chat } from "../components/chat.tsx";
 import { RenameRow, SessionRow } from "../components/sidebar.tsx";
 import { DeleteSessionBody, DeleteSessionDialog, TRACES_COPY } from "../components/delete-session-dialog.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 /**
  * Wave 6 chunk A — the deletion + context-menu seams on the sidebar:
@@ -48,6 +50,84 @@ describe("RenameRow — the inline rename surface", () => {
 		assert.ok(input.includes("px-0"), "input carries no left padding");
 		assert.ok(input.includes("border-b"), "the underline is the editing cue");
 		assert.ok(!input.includes("bg-background"), "no filled field box — text stays put");
+	});
+});
+
+describe("a title field that is opened and left alone", () => {
+	const type = async (input: HTMLInputElement, value: string) => act(async () => {
+		input.focus();
+		Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+		// React was imported before linkedom, so use its legacy change-event path.
+		input.dispatchEvent(new window.Event("keyup", { bubbles: true }));
+	});
+	/** linkedom has no text selection, and no type for a plain text field. */
+	const typable = (dom: { window: { HTMLInputElement: typeof HTMLInputElement } }) => {
+		const { prototype } = dom.window.HTMLInputElement;
+		Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
+		prototype.select = () => {};
+		Object.defineProperty(prototype, "type", { configurable: true, get() { return this.getAttribute("type") ?? "text"; } });
+	};
+	const leave = async (input: HTMLInputElement) => act(async () => { input.dispatchEvent(new window.Event("focusout", { bubbles: true })); });
+
+	it("in the sidebar, keeps the name the tutor gave the session meanwhile", async () => {
+		const saved: string[] = [];
+		const row = (title: string) => <RenameRow chat={{ ...chat, title }} onCommit={next => saved.push(next)} onCancel={() => saved.push("nothing")} />;
+		const f = await mountPluginChrome({ activate() {} }, row("Explain paging again"), { prepareDom: typable });
+		try {
+			const input = f.document.querySelector<HTMLInputElement>("input")!;
+			await f.render(row("Paging from scratch"));
+			await leave(input);
+			assert.deepEqual(saved, ["nothing"]);
+			await type(input, "Paging, my way");
+			await leave(input);
+			assert.deepEqual(saved, ["nothing", "Paging, my way"]);
+		} finally { await f.close(); }
+	});
+
+	it("in the header, keeps it too, and shows it", async () => {
+		const observer = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+		Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+		let title = "Explain paging again";
+		const saved: string[] = [];
+		const f = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title={title} initialMessages={[]} />, {
+			pathname: "/chat/one",
+			prepareDom(dom) {
+				typable(dom);
+				const define = (target: object, key: string, value: unknown) => Object.defineProperty(target, key, { configurable: true, value });
+				define(dom.window, "location", new URL("http://fixture/chat/one"));
+				define(dom.window, "localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+				define(dom.window.HTMLElement.prototype, "getAnimations", () => []);
+			},
+			fetch: async (input, init) => {
+				const url = String(input);
+				if (init?.method === "PUT") { title = JSON.parse(String(init.body)).title; saved.push(title); return Response.json({ title }); }
+				if (url === "/api/chats/one?view=organization") return Response.json({ title, folders: [], folderId: null });
+				if (url === "/api/chats/one") return Response.json({ id: "one", messages: [] });
+				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
+				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
+				return Response.json(url === "/api/models" ? { providers: [], models: [], slots: {} } : {});
+			},
+		});
+		const heading = () => f.document.querySelector<HTMLElement>("[data-plugin-chrome-title]")!;
+		const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+		try {
+			assert.equal(heading().textContent, title);
+			await f.click(heading());
+			title = "Paging from scratch";
+			await leave(heading() as HTMLInputElement);
+			await settle();
+			assert.deepEqual(saved, []);
+			assert.equal(heading().textContent, "Paging from scratch");
+			await f.click(heading());
+			await type(heading() as HTMLInputElement, "Paging, my way");
+			await leave(heading() as HTMLInputElement);
+			await settle();
+			assert.deepEqual(saved, ["Paging, my way"]);
+			assert.equal(heading().textContent, "Paging, my way");
+		} finally {
+			await f.close();
+			if (observer) Object.defineProperty(globalThis, "ResizeObserver", observer); else Reflect.deleteProperty(globalThis, "ResizeObserver");
+		}
 	});
 });
 

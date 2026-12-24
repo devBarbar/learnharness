@@ -5,14 +5,15 @@ import { CheckIcon, ChevronDownIcon, FolderIcon, InboxIcon, XIcon } from "lucide
 import { HostDialog } from "@/components/host-dialog";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { folderTint } from "@/components/sidebar-folders";
-import type { folderLabels } from "@/src/core";
+import type { folderLabels, LessonSource } from "@/src/core";
 import { cn } from "@/lib/utils";
 
-type Location = { title: string; folders: ReturnType<typeof folderLabels> | null; folderId: string | null };
+type Location = { title: string; lessonSources?: LessonSource[]; folders: ReturnType<typeof folderLabels> | null; folderId: string | null };
 
-/** Read only the active chat and organization, even with the sidebar closed. */
-export function SessionLocation({ id, onTitle, onClose }: {
-	id: string; onTitle?: (title: string) => void; onClose?: () => void;
+/** Read only the active chat and organization, even with the sidebar closed.
+ * Filing can change the title, the folder and the files at once. */
+export function SessionLocation({ id, onTitle, onSources, onClose }: {
+	id: string; onTitle?: (title: string) => void; onSources?: (sources?: LessonSource[]) => void; onClose?: () => void;
 }) {
 	const [location, setLocation] = useState<Location>();
 	const [open, setOpen] = useState(!!onClose);
@@ -33,10 +34,11 @@ export function SessionLocation({ id, onTitle, onClose }: {
 			setReadFailed(false);
 			setLocation(data);
 			onTitle?.(data.title);
+			onSources?.(data.lessonSources);
 		} catch {
 			if (!controller.signal.aborted) setReadFailed(true);
 		}
-	}, [id, onTitle]);
+	}, [id, onTitle, onSources]);
 	useEffect(() => {
 		void read();
 		return () => request.current?.abort();

@@ -7,7 +7,7 @@
  * per-chunk jobs, owner 2026-09-28). Titles joined from the chat store;
  * a missing chat record still reports the run.
  */
-import { chatStore, extractionStatuses } from "@/src/server";
+import { extractionStatuses, sessionName } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,10 +20,10 @@ export async function GET() {
 		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
 		chatId: run.chatId,
 		// The run's own label (the file path for notes imports) wins; chat
-		// runs fall back to the chat store's title. Chunk jobs append their
+		// runs fall back to the session's name. Chunk jobs append their
 		// part ("· 2/5") — one row per chunk of the fan-out.
 		title:
-			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
+			(run.label ?? sessionName(run.chatId) ?? run.chatId) +
 			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,

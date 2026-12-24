@@ -82,6 +82,8 @@ type GrepField =
 	| { field: "options_json" | "choices_json"; entry_index: number };
 export type SessionGrepHit = GrepRow & GrepField & {
 	title: string;
+	/** The learner's folder, if the session is in one. */
+	folder?: string;
 	snippet: string;
 	/** Character offset for plain fields, one-based like SQLite substr(). */
 	offset?: number;

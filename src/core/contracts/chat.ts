@@ -28,6 +28,10 @@ export interface ChatRecord {
 	id: string;
 	course?: import("./research-course.ts").CourseBinding;
 	title: string;
+	/** What the tutor still settles once for a new session (core/session-filing.ts).
+	 * Empty afterwards: a later session on the same subject may still take this one
+	 * into a new folder. Absent on sessions from before, which stay as they are. */
+	unsettled?: ("name" | "folder")[];
 	createdAt: string;
 	updatedAt: string;
 	messages: LhMessage[];

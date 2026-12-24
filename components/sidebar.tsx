@@ -369,9 +369,11 @@ export function SessionRow({
 /** The inline-rename row (wave 6): same geometry as SessionRow, but the
  *  title line becomes a text input — select-all on entry (the click means
  *  "replace", the header rename's rule), Enter/blur commits, Esc discards.
- *  The row retains the list's density mid-edit. */
+ *  Leaving the title as it was is no rename: the tutor may have named the
+ *  session meanwhile. The row retains the list's density mid-edit. */
 export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false }: { chat: ChatListItem; onCommit: (next: string) => void; onCancel: () => void; depth?: number; compact?: boolean }) {
-	const [draft, setDraft] = useState(chat.title);
+	const [opened] = useState(chat.title);
+	const [draft, setDraft] = useState(opened);
 	const interactions = useOptionalInteractionLayers();
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	useEffect(() => {
@@ -400,7 +402,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 					value={draft}
 					spellCheck={false}
 					onChange={(e) => setDraft(e.target.value)}
-					onBlur={() => onCommit(draft)}
+					onBlur={() => draft === opened ? onCancel() : onCommit(draft)}
 					onKeyDown={(e) => {
 						if (e.key === "Enter") e.currentTarget.blur();
 						if (e.key === "Escape") {
@@ -447,8 +449,9 @@ function SessionsSidebar() {
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
-	   message is sent (and that message becomes its title). Search: a
-	   client-side filter over the poll snapshot — no server round trip. */
+	   message is sent (and that message stands in as its title until the
+	   tutor names it). Search: a client-side filter over the poll
+	   snapshot — no server round trip. */
 	const newSession = useCallback(() => {
 		router.push("/chat/new");
 	}, [router]);
@@ -456,8 +459,8 @@ function SessionsSidebar() {
 	/* FUZZY (owner round 8, 2026-10-05): subsequence match ranked by
 	 * fuzzyScore — prefix beats word-boundary beats scattered. FOLDERS
 	 * (approved plan): the list is the shared source organization's tree;
-	 * the type filter still narrows sessions first, search keeps matching
-	 * titles only, and each tree level ranks by match while searching.
+	 * the type filter still narrows sessions first, search matches titles
+	 * and folders, and each tree level ranks by match while searching.
 	 * Outside search every level orders by recent activity. Any active
 	 * filter or search hides folders without matches. */
 	const { directory, failure: folderFailure, clearFailure: clearFolderFailure, reportFailure: reportFolderFailure, change: changeFolders } = useSourceDirectory(open);

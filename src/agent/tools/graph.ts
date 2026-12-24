@@ -29,6 +29,8 @@ import { createPropositionCandidateSearch, propositionCandidateBatch, type Candi
 export interface GraphToolContext {
 	chatStore: ChatStore;
 	graphStore: GraphStore;
+	/** The learner's folder of each session, by id. */
+	folders?: () => ReadonlyMap<string, string>;
 }
 
 const listSessionsInput = Type.Object({});
@@ -48,16 +50,18 @@ export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentToo
 			label: "list_sessions",
 			description:
 				"List the sessions of the learner's persistent knowledge graph — every chat or imported-notes file that ever contributed a proposition, most recent first. Birth-session clusters group propositions by where each first entered the graph, and session names are those clusters' labels. " +
-				"Each line: the session's name, kind (chat/file), how many propositions were born in it, its dates, and its id — use that id with list_propositions. " +
+				"Each line: the session's name, kind (chat/file), the learner's folder if it has one, how many propositions were born in it, its dates, and its id — use that id with list_propositions. " +
 				"This index gives a compact overview of coverage, not learner understanding.",
 			parameters: listSessionsInput,
 			execute: serverExecute("list_sessions", listSessionsInput, async (): Promise<string> => {
 				const sessions = graphSessionIndex(deps);
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
-				const lines = sessions.map((s, i) =>
-					`${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}, ` +
-					`born ${s.createdAt ?? "unknown date"}${s.updatedAt ? `, last active ${s.updatedAt}` : ""}) — id: ${s.id}`,
-				);
+				const folders = ctx.folders?.();
+				const lines = sessions.map((s, i) => {
+					const folder = folders?.get(s.id);
+					return `${i + 1}. ${s.name} (${s.kind}, ${folder ? `folder ${JSON.stringify(folder)}, ` : ""}${s.propositions} proposition${s.propositions === 1 ? "" : "s"}, ` +
+						`born ${s.createdAt ?? "unknown date"}${s.updatedAt ? `, last active ${s.updatedAt}` : ""}) — id: ${s.id}`;
+				});
 				return `${sessions.length} session(s) in the knowledge graph, most recent first:\n${lines.join("\n")}`;
 			}),
 		},

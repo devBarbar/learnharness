@@ -4,9 +4,10 @@ import { stores } from "./stores.ts";
 import type { ChatStore, GraphStore, SourceOrganizationStore } from "../core/ports.ts";
 import { getGraph } from "../core/graph.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
+import { filedSources, folderPath, sessionLabel } from "../core/session-folders.ts";
 import {
-	applyOrganizationAction, parseOrganizationAction, placeImportedSource, placementOf,
-	type SourceDirectory, type SourceEntry,
+	applyOrganizationAction, emptySourceOrganization, parseOrganizationAction, placeImportedSource, placementOf,
+	type SourceDirectory, type SourceEntry, type SourceOrganization,
 } from "../core/source-organization.ts";
 
 export class SourceOrganizationInputError extends Error {}
@@ -73,6 +74,21 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 }
 
 export const sourceDirectory = createSourceDirectory(stores);
+
+/** Unreadable folders only cost the names and places they give. */
+export function libraryFolders(): SourceOrganization {
+	try { return stores.sourceOrganizationStore.read(); }
+	catch { return emptySourceOrganization(); }
+}
+
+/** The folder of every session and imported file, as "Science › Physics". */
+export const sessionFolders = () => new Map([...filedSources(libraryFolders())].map(([id, { path }]) => [id, folderPath(path)]));
+
+/** A session's name with its folder, or undefined once it's deleted. */
+export function sessionName(id: string): string | undefined {
+	const title = stores.chatStore.getChat(id)?.title;
+	return title && sessionLabel(title, sessionFolders().get(id));
+}
 
 /** Bound actual JSON bytes as well as declared size; never buffer an unbounded
  * operation body. A cancelled tee must not delay the refusal. */

@@ -145,7 +145,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
             Picker("Session folder", selection: Binding(get: { draft.folderID ?? "" }, set: { id in
                 draft = SourceDraft(folderID: id.isEmpty ? nil : id)
             })) {
-                Text("Unfiled").tag("")
+                Text("Automatic").tag("")
                 if let id = draft.folderID, !folders.contains(where: { $0.id == id }) {
                     Text("Selected folder").tag(id)
                 }

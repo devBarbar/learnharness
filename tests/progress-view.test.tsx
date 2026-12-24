@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { StudyToday } from "../components/study-today.tsx";
 import { Beads, CardField, cardsPerDot, Certainty, MemoryCurve } from "../components/progress/progress-charts.tsx";
 import { bySoonest, type ProgressReport } from "../components/progress/progress-rail.tsx";
-import { closeUp, SkyPainter, stageFor, wide, type Frame, type Tones } from "../components/progress/sky-paint.ts";
+import { closeUp, SkyPainter, stageFor, subjectView, wide, type Camera, type Frame, type Hit, type Tones } from "../components/progress/sky-paint.ts";
 import type { ChatRecord } from "../src/core/contracts/chat.ts";
 import type { GraphNode } from "../src/core/contracts/graph.ts";
 import { retentionReport, type Check } from "../src/core/retention.ts";
@@ -42,15 +42,35 @@ function report(extra: Partial<ProgressReport> = {}): ProgressReport {
 		retention: retentionReport(checks), cards: { active: 12, rated: 7, again: 2, reviews: 11 }, sky, ...extra };
 }
 
-async function open(load: () => Response | Promise<Response>, disabled = false) {
+/** Two sessions on physics, one in an inner folder, a lone session in a folder
+ * and one outside of them. */
+function library() {
+	const plan = (id: string, title: string, days: number, topics: string[]): ChatRecord => ({ ...chat, id, title, createdAt: new Date(ago(days)).toISOString(), messages: [],
+		tree: { version: 1, nodes: topics.map(title => ({ id: title, title })), edges: [] } });
+	const fall = plan("chat_fall", "Falling", 20, ["Gravity", "Drag"]), cells = plan("chat_cells", "Cells", 15, ["Membranes"]), talk = plan("chat_talk", "Rhetoric", 10, ["Ethos"]);
+	const saved = [...nodes.slice(0, 2), idea("n_drop", "Drop", fall.id, "", 19)];
+	const folders: ProgressReport["folders"] = { [chat.id]: { subject: "physics", path: ["Physics"] }, [fall.id]: { subject: "physics", path: ["Physics", "Motion"] }, [cells.id]: { subject: "biology", path: ["Biology"] } };
+	const sources = [chat, fall, cells, talk].map(c => ({ ...skySource(c, c === chat ? checks : [], saved, now), subject: folders[c.id] && { id: folders[c.id]!.subject, name: folders[c.id]!.path[0]! } }));
+	return report({ ...studyReport(saved, chains, answers, new Set([chat.id, fall.id])), titles: { [chat.id]: chat.title, [fall.id]: fall.title }, folders,
+		sessions: [talk, cells, fall, chat].map(c => sessionProgress(c, c === chat ? checks : [], now)), sky: buildSky({ nodes: saved, chains }, sources, answers, now) });
+}
+
+const size = { width: 1028, height: 840 };
+/** With `drawn`, the sky has a size and a canvas, so it can be tapped. */
+async function open(load: () => Response | Promise<Response>, disabled = false, drawn = false) {
 	const prepared: [string[], string][] = [];
 	const f = await mountPluginChrome({ activate() {} }, <StudyToday prepare={(picks, prompt) => prepared.push([picks.map(p => p.id), prompt])} disabled={disabled} />, {
 		pathname: "/", fetch: async url => { assert.equal(url, "/api/study"); return load(); },
 		prepareDom(dom) {
-			const observer = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
-			Object.assign(globalThis, { ResizeObserver: class { observe() {} disconnect() {} } });
+			const saved = Object.fromEntries(["ResizeObserver", "ImageData"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+			Object.assign(globalThis, { ImageData: Pixels, ResizeObserver: class {
+				constructor(private readonly report: (entries: { contentRect: typeof size }[]) => void) {}
+				observe() { if (drawn) this.report([{ contentRect: size }]); }
+				disconnect() {}
+			} });
 			Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }), matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) });
-			return () => { if (observer) Object.defineProperty(globalThis, "ResizeObserver", observer); else Reflect.deleteProperty(globalThis, "ResizeObserver"); };
+			if (drawn) Object.assign(dom.window.HTMLCanvasElement.prototype, { getContext: () => surface().context, getBoundingClientRect: () => ({ left: 0, top: 0, ...size }) });
+			return () => { for (const [key, value] of Object.entries(saved)) if (value) Object.defineProperty(globalThis, key, value); else Reflect.deleteProperty(globalThis, key); };
 		},
 	});
 	const dialog = document.querySelector("dialog")!;
@@ -77,6 +97,10 @@ async function open(load: () => Response | Promise<Response>, disabled = false) 
 		box.checked = !box.checked;
 		await f.click(box);
 	};
+	const pointer = (kind: string) => async ([x, y]: readonly [number, number]) => {
+		const event = Object.assign(new window.Event(kind, { bubbles: true }), { clientX: x, clientY: y, button: 0, pointerId: 1 });
+		await act(async () => { dialog.querySelector("canvas")!.dispatchEvent(event); await new Promise(resolve => setTimeout(resolve, 5)); });
+	};
 	/** Returns whether the view used the key itself. */
 	const escape = async () => {
 		const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" });
@@ -84,7 +108,7 @@ async function open(load: () => Response | Promise<Response>, disabled = false) 
 		return event.defaultPrevented;
 	};
 	await f.click(document.querySelector<HTMLButtonElement>("button")!);
-	return { ...f, dialog, prepared, text, button, press, type, toggle, escape };
+	return { ...f, dialog, prepared, text, button, press, type, toggle, tap: pointer("pointerdown"), move: pointer("pointermove"), escape };
 }
 
 test("Progress opens on saved numbers and leads from a session to its topic, an idea and practice", async () => {
@@ -137,6 +161,71 @@ test("Escape steps back one page at a time and then leaves the view alone", asyn
 		await closed.press("Close");
 		assert.equal(await closed.escape(), false, "a closed view never takes the key");
 	} finally { await closed.close(); }
+});
+
+test("sessions are listed by subject, and a subject has a page of its own", async () => {
+	const f = await open(() => Response.json(library()));
+	try {
+		assert.match(f.text(), /Follow-up check ready ?Rates ?Rates of change · Physics/);
+		assert.match(f.text(), /Sessions ?Rhetoric0 of 1 ?Biology ?Cells0 of 1 ?Physics ?Falling · Motion0 of 2 ?Rates of change1 of 2/);
+		assert.equal([...f.dialog.querySelectorAll("button")].some(b => b.textContent === "Biology"), false, "a single session needs no page around it");
+		await f.press("Physics");
+		assert.match(f.text(), /Physics ?1 of 4 topics started, 3 ideas/);
+		assert.match(f.text(), /Follow-up check ready ?Rates ?Rates of change ?Continue/);
+		assert.doesNotMatch(f.text(), /Rhetoric|Cells/);
+		await f.press(/^Ideas3/);
+		assert.match(f.text(), /3 ideas ?Physics/);
+		assert.match(f.text(), /Drop ?Falling(?! ·)/, "its subject is known here");
+		assert.equal(await f.escape(), true);
+		await f.press(/^Falling · Motion/);
+		assert.match(f.text(), /Falling ?Physics › Motion ?0 of 2 topics started, 1 idea/);
+		assert.equal(await f.escape(), true);
+		assert.match(f.text(), /1 of 4 topics started/);
+		assert.equal(await f.escape(), true);
+		assert.match(f.text(), /Everything saved/);
+		await f.press(/^Cells/);
+		assert.match(f.text(), /Cells ?Biology ?0 of 1 topic started/);
+		await f.type("drop");
+		assert.match(f.text(), /1 match/);
+		assert.match(f.text(), /Drop ?Falling · Physics › Motion/);
+		await f.press(/^Drop/);
+		assert.match(f.text(), /Practice this idea ?Falling · Physics › Motion/, "an idea names the session it came from");
+	} finally { await f.close(); }
+});
+
+test("a tap leads from a subject to a session and its topic, and empty sky leads back out", async () => {
+	const report = library(), sky = report.sky!, painter = new SkyPainter(surface().context, sky, stageFor(size.width, size.height), tones, fonts), end = skyEnd(sky);
+	const at = (title: string) => sky.lessons.findIndex(l => l.title === title), falling = at("Falling"), subject = subjectView(sky, sky.subjects.find(s => s.name === "Physics")!), near = closeUp(sky, falling);
+	/** A point of the disc where this view has nothing to open. */
+	const empty = (view: Camera) => {
+		for (let r = 0.9; r > 0; r -= 0.1) for (let a = 0; a < 6; a += 0.5) {
+			const x = painter.stage.x + Math.cos(a) * r * painter.stage.r, y = painter.stage.y + Math.sin(a) * r * painter.stage.r;
+			if (!painter.hit(x, y, view, end)) return [x, y] as const;
+		}
+		return assert.fail("no empty sky");
+	};
+	const f = await open(() => Response.json(report), false, true);
+	try {
+		const centre = painter.place({ lesson: falling }, wide);
+		await f.move(centre);
+		assert.match(f.text(), /Physics ?2 sessions, 1 of 4 topics started, 3 ideas|Gravity ?Not started|Drag ?Not started|Drop ?Falling · Physics › Motion/);
+		await f.tap(centre);
+		assert.match(f.text(), /Physics ?1 of 4 topics started, 3 ideas/, "the subject comes first, whatever the tap touched");
+		await f.tap(painter.place({ lesson: falling, topic: 0 }, subject));
+		assert.match(f.text(), /Falling ?Physics › Motion ?0 of 2 topics started/, "then the session");
+		await f.tap(painter.place({ lesson: falling, topic: 1 }, near));
+		assert.match(f.text(), /2\. Drag ?Not started/, "and up close what the tap touched");
+		await f.tap(painter.place({ lesson: falling, idea: sky.ideas.findIndex(i => i.id === "n_drop") }, near));
+		assert.match(f.text(), /Statement about Drop/);
+		await f.tap(empty(near));
+		assert.match(f.text(), /Physics ?1 of 4 topics started/);
+		await f.tap(empty(subject));
+		assert.match(f.text(), /Everything saved/);
+		await f.tap(painter.place({ lesson: at("Cells") }, wide));
+		assert.match(f.text(), /Cells ?Biology ?0 of 1 topic started/, "a subject with one session opens it directly");
+		await f.tap(empty(closeUp(sky, at("Cells"))));
+		assert.match(f.text(), /Everything saved/);
+	} finally { await f.close(); }
 });
 
 test("search covers names and statements across every lesson", async () => {
@@ -231,29 +320,33 @@ test("sessions are listed by their next target, then in the order of the report"
 
 const tones: Tones = { dark: true, disc: ["#000000", "#000000"], ink: "rgba(1,1,1,1)", text: "#fff", sub: "#888", next: "#00f",
 	age: [[0, 0, 0], [255, 255, 255]], glow: [[0, 0, 0], [255, 255, 255]], mark: { confirmed: "rgba(1,1,1,1)", recheck: "rgba(1,1,1,1)", weak: "rgba(1,1,1,1)" } };
+class Pixels { data: Uint8ClampedArray; constructor(width: number, height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 function surface() {
-	const words: string[] = [], check = (name: string, value: unknown) => { if (typeof value === "number") assert.ok(Number.isFinite(value), `${name} got ${value}`); };
+	const words: string[] = [], places: { text: string; x: number; y: number }[] = [], check = (name: string, value: unknown) => { if (typeof value === "number") assert.ok(Number.isFinite(value), `${name} got ${value}`); };
 	const context = new Proxy<Record<string, unknown>>({ globalAlpha: 1 }, {
 		get: (state, key: string) => key in state ? state[key] : (...args: unknown[]) => {
 			args.forEach(value => check(key, value));
-			if (key === "fillText") words.push(String(args[0]));
+			if (key === "fillText") { words.push(String(args[0])); places.push({ text: String(args[0]), x: Number(args[1]), y: Number(args[2]) }); }
 			return key === "measureText" ? { width: String(args[0]).length * 6 } : { addColorStop: (stop: number) => check("stop", stop) };
 		},
 		set: (state, key: string, value) => { check(key, value); state[key] = value; return true; },
 	});
-	return { context: context as unknown as CanvasRenderingContext2D, words };
+	return { context: context as unknown as CanvasRenderingContext2D, words, places };
+}
+const fonts = { sans: "Sans", serif: "Serif" };
+function lesson(id: string, n: number, days: number, target?: string): SkySource {
+	const topics = Array.from({ length: n }, (_, i) => ({ id: "t" + i, title: "A topic with quite a long name " + i }));
+	return skySource({ ...chat, id, title: "Lesson about " + id, createdAt: new Date(ago(days)).toISOString(), targetDate: target,
+		tree: { version: 1, nodes: topics, edges: topics.slice(1).map((t, i) => ({ from: "t" + i, to: t.id })) }, messages: topics.slice(0, n / 2).map((t, i) => pose("p" + i, t.id, ago(days))) }, [], [], now);
 }
 /** Many lessons, ideas without a plan, a single star and a long history. */
 function skies(): Sky[] {
-	const plan = (n: number) => Array.from({ length: n }, (_, i) => ({ id: "t" + i, title: "A topic with quite a long name " + i }));
-	const lesson = (id: string, n: number, days: number, target?: string): SkySource => skySource({ ...chat, id, title: "Lesson about " + id, createdAt: new Date(ago(days)).toISOString(), targetDate: target,
-		tree: { version: 1, nodes: plan(n), edges: plan(n).slice(1).map((t, i) => ({ from: "t" + i, to: t.id })) }, messages: plan(n).slice(0, n / 2).map((t, i) => pose("p" + i, t.id, ago(days))) }, [], [], now);
 	const loose = (id: string, kind: SkySource["kind"]): SkySource => ({ id, kind, title: "Collected " + kind, created: ago(5), topics: [], edges: [], about: new Map() });
 	const many = Array.from({ length: 60 }, (_, i) => idea("n" + i, "Idea " + i, ["alpha", "src_1", "gone"][i % 3]!, "", i % 30));
-	const soon = new Date(now + 9 * day).toISOString().slice(0, 10);
-	return [report().sky!,
+	const soon = new Date(now + 9 * day).toISOString().slice(0, 10), subject = { id: "maths", name: "Mathematics" };
+	return [report().sky!, library().sky!,
 		buildSky({ nodes: many, chains: [{ id: "x", premises: ["n0", "n1"], conclusion: "n3", createdAt: chat.createdAt, provenance: [] }] },
-			[lesson("alpha", 24, 40, soon), lesson("beta", 9, 12, soon), lesson("gamma", 1, 2), loose("src_1", "notes")], [{ chatId: "beta", at: ago(1), concepts: [] }], now)!,
+			[{ ...lesson("alpha", 24, 40, soon), subject }, { ...lesson("beta", 9, 12, soon), subject }, lesson("gamma", 1, 2), { ...loose("src_1", "notes"), subject }], [{ chatId: "beta", at: ago(1), concepts: [] }], now)!,
 		buildSky({ nodes: [idea("only", "Only one", "gone", "", 0)], chains: [] }, [], [], now)!,
 		buildSky({ nodes: [idea("old", "Old", "src_1", "", 1500)], chains: [] }, [loose("src_1", "notes")], [], now)!];
 }
@@ -261,14 +354,13 @@ function skies(): Sky[] {
 function offscreen(t: TestContext) {
 	const saved = Object.fromEntries(["document", "ImageData"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	t.after(() => { for (const [key, value] of Object.entries(saved)) if (value) Object.defineProperty(globalThis, key, value); else Reflect.deleteProperty(globalThis, key); });
-	Object.assign(globalThis, { document: { createElement: () => ({ getContext: () => ({ putImageData() {} }) }) },
-		ImageData: class { data: Uint8ClampedArray; constructor(width: number, height: number) { this.data = new Uint8ClampedArray(width * height * 4); } } });
+	Object.assign(globalThis, { document: { createElement: () => ({ getContext: () => ({ putImageData() {} }) }) }, ImageData: Pixels });
 }
 
 test("the painter draws every kind of sky at every moment without a broken number", t => {
 	offscreen(t);
 	for (const sky of skies()) for (const [width, height] of [[1028, 840], [560, 708]] as const) {
-		const { context, words } = surface(), painter = new SkyPainter(context, sky, stageFor(width, height), tones, { sans: "Sans", serif: "Serif" });
+		const { context, words } = surface(), painter = new SkyPainter(context, sky, stageFor(width, height), tones, fonts);
 		const base: Frame = { at: skyEnd(sky), from: wide, to: wide, flight: 1, flare: false };
 		for (const at of [0, 0.5, sky.today / 2, skyEnd(sky)]) painter.draw({ ...base, at, flare: true, hover: { lesson: 0 } });
 		painter.draw({ ...base, found: new Set([0]) });
@@ -279,6 +371,39 @@ test("the painter draws every kind of sky at every moment without a broken numbe
 			painter.draw({ ...base, from: near, to: near, topic: lesson.topics.length ? 0 : undefined, idea: first < 0 ? undefined : first, hover: { lesson: i, topic: lesson.topics.length ? 0 : undefined } });
 			if (lesson.topics.some(topic => topic.steps.length)) assert.ok(words.some(word => lesson.topics.some(topic => topic.title.startsWith(word))), "started topics are named");
 		});
+		for (const subject of sky.subjects) if (subject.lessons.length > 1) {
+			const view = subjectView(sky, subject);
+			for (const flight of [0, 0.3, 0.8, 1]) painter.draw({ ...base, to: view, flight });
+			painter.draw({ ...base, from: view, to: view, hover: { lesson: subject.lessons[0]! } });
+			for (const lesson of subject.lessons) for (const flight of [0.2, 0.7]) {
+				painter.draw({ ...base, from: view, to: closeUp(sky, lesson), flight });
+				painter.draw({ ...base, from: closeUp(sky, lesson), to: view, flight });
+			}
+		}
+	}
+});
+
+test("a tap on a name opens what it names", t => {
+	offscreen(t);
+	for (const library of [[2, 1, 1], [5, 3, 1, 1, 2], Array.from({ length: 20 }, (_, i) => 1 + i * 7 % 3)]) {
+		const sources = library.flatMap((n, s) => Array.from({ length: n }, (_, i): SkySource => ({ ...lesson(`s${s}_${i}`, 2 + (s * 5 + i * 3) % 11, 30 - i),
+			title: `Session${s}x${i}`, subject: n > 1 ? { id: "f" + s, name: "Subject" + s } : undefined })));
+		const sky = buildSky({ nodes: [], chains: [] }, sources, [], now)!, end = skyEnd(sky);
+		for (const [width, height] of [[1028, 840], [420, 560]] as const) {
+			const { context, places } = surface(), painter = new SkyPainter(context, sky, stageFor(width, height), tones, fonts);
+			const read = (view: Camera, names: { name: string; lessons: number[] }[]) => {
+				places.length = 0;
+				painter.draw({ at: end, from: view, to: view, flight: 1, flare: false });
+				for (const { name, lessons } of names) {
+					const [written, ...more] = places.filter(p => p.text === name);
+					assert.ok(written && !more.length, name + " is written once");
+					const hit = painter.hit(written.x, written.y, view, end) as Hit | undefined;
+					assert.ok(hit && lessons.includes(hit.lesson), name + " stands in its own area");
+				}
+			};
+			read(wide, sky.subjects);
+			for (const subject of sky.subjects) if (subject.lessons.length > 1) read(subjectView(sky, subject), subject.lessons.map(i => ({ name: sky.lessons[i]!.title, lessons: [i] })));
+		}
 	}
 });
 
@@ -287,7 +412,7 @@ test("the rim leaves out a month name that a target date would cross", t => {
 	const first = new Date(2026, 1, 20, 12), rim = (target?: string) => {
 		const { context, words } = surface(), source: SkySource = { id: "one", kind: "lesson", title: "One", created: first.getTime(), target, topics: [], edges: [], about: new Map() };
 		const sky = buildSky({ nodes: [{ ...idea("n", "N", "one", "", 0), createdAt: first.toISOString() }], chains: [] }, [source], [], new Date(2026, 2, 13, 18).getTime())!;
-		new SkyPainter(context, sky, stageFor(1028, 840), tones, { sans: "Sans", serif: "Serif" }).draw({ at: skyEnd(sky), from: wide, to: wide, flight: 1, flare: false });
+		new SkyPainter(context, sky, stageFor(1028, 840), tones, fonts).draw({ at: skyEnd(sky), from: wide, to: wide, flight: 1, flare: false });
 		return ["FEB", "MAR"].filter(month => words.join("").includes(month));
 	};
 	assert.deepEqual(rim(), ["FEB", "MAR"]);
@@ -297,7 +422,7 @@ test("the rim leaves out a month name that a target date would cross", t => {
 
 test("a pointer finds the star, idea, lesson or date under it", () => {
 	for (const sky of skies()) {
-		const painter = new SkyPainter(surface().context, sky, stageFor(1028, 840), tones, { sans: "Sans", serif: "Serif" }), { stage } = painter, end = skyEnd(sky);
+		const painter = new SkyPainter(surface().context, sky, stageFor(1028, 840), tones, fonts), { stage } = painter, end = skyEnd(sky);
 		sky.lessons.forEach((lesson, i) => {
 			const near = closeUp(sky, i), [x, y] = painter.place({ lesson: i }, wide), over = painter.hit(x, y, wide, end);
 			assert.ok(over && over !== "dial" && over.lesson === i);
@@ -313,6 +438,14 @@ test("a pointer finds the star, idea, lesson or date under it", () => {
 			});
 			assert.equal(painter.hit(x, y, wide, -1), undefined, "nothing shows before it was saved");
 		});
+		for (const subject of sky.subjects) if (subject.lessons.length > 1) {
+			const view = subjectView(sky, subject);
+			sky.lessons.forEach((lesson, i) => {
+				const [x, y] = painter.place({ lesson: i }, view), over = painter.hit(x, y, view, end);
+				if (Math.hypot(x - stage.x, y - stage.y) < stage.r - 5) assert.equal((over as Hit | undefined)?.lesson, subject.lessons.includes(i) ? i : undefined, "only its own sessions answer");
+				else assert.ok(!subject.lessons.includes(i), "a subject shows all of its sessions");
+			});
+		}
 		assert.equal(painter.hit(stage.x, stage.y - stage.r - stage.band / 2, wide, end), "dial");
 		assert.equal(painter.hit(1, 1, wide, end), undefined);
 	}

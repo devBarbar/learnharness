@@ -47,14 +47,20 @@ export function slotDate(sky: Pick<Sky, "start" | "unit">, slot: number) {
 	return date;
 }
 
-/** Mock exams are not study topics, as in the session plan. */
-export function skyCounts(sky: Sky, at: number, lesson?: SkyLesson) {
-	const index = lesson && sky.lessons.indexOf(lesson);
-	const topics = (lesson ? [lesson] : sky.lessons).flatMap(l => l.topics.filter(t => !t.mock));
+/** Counts for some lessons, or for all of them. Mock exams are not study
+ * topics, as in the session plan. */
+export function skyCounts(sky: Sky, at: number, lessons?: readonly number[]) {
+	const topics = (lessons?.map(i => sky.lessons[i]!) ?? sky.lessons).flatMap(l => l.topics.filter(t => !t.mock));
 	return {
-		ideas: sky.ideas.filter(i => i.at <= at && (index === undefined || i.lesson === index)).length,
+		ideas: sky.ideas.filter(i => i.at <= at && (!lessons || lessons.includes(i.lesson))).length,
 		started: topics.filter(t => levelAt(t, at)).length, topics: topics.length,
 	};
+}
+
+/** The lesson in whose room a point of the disc lies. */
+export function lessonAt(sky: Pick<Sky, "lessons">, x: number, y: number) {
+	const away = (l: SkyLesson) => (l.x - x) ** 2 + (l.y - y) ** 2 - l.r ** 2;
+	return sky.lessons.reduce((best, l, i) => away(l) < away(sky.lessons[best]!) ? i : best, 0);
 }
 
 /** Calendar days from the host's today to a target date. */

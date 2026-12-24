@@ -9,8 +9,9 @@ import { derivePlanStatusesLh, planCallsLh } from "../src/core/contracts/plan.ts
 import { newUserMessage } from "../src/core/native-messages.ts";
 import { readinessSteps } from "../src/core/plan-readiness.ts";
 import type { Check } from "../src/core/retention.ts";
-import { arrange, buildSky, constellation, skySource, type Sky, type SkySource } from "../src/core/sky.ts";
-import { daysUntil, dialAngle, dialPosition, levelAt, replayAt, skyCounts, skyEnd, slotDate } from "../src/core/sky-view.ts";
+import { buildSky, constellation, skySource, type Sky, type SkyLesson, type SkySource } from "../src/core/sky.ts";
+import { arrange } from "../src/core/sky-map.ts";
+import { daysUntil, dialAngle, dialPosition, lessonAt, levelAt, replayAt, skyCounts, skyEnd, slotDate } from "../src/core/sky-view.ts";
 import { cuedCheck } from "./helpers/session-query-fixtures.ts";
 
 // Clocks change on 29 March, inside the first weeks of these lessons.
@@ -112,14 +113,58 @@ test("every plan gets separate stars, the same ones every time", () => {
 	assert.deepEqual(constellation([], [], "seed"), []);
 });
 
+/** Lessons of many sizes, dealt to subjects of one to five. */
+const libraries = [[[30]], [[22], [22]], [[90, 22, 22], [22]], [[24, 40, 32, 24, 64]], [[140, 30], [60, 24, 24], [80], [24, 48]],
+	Array.from({ length: 20 }, (_, i) => Array.from({ length: 1 + i * 7 % 5 }, (_, k) => 24 + (i * 40 + k * 56) % 96))];
+
 test("lessons of any size share the disc without touching", () => {
-	for (const sizes of [[30], [22, 22], [90, 22, 22, 22], [140, 30, 60, 25, 25, 80, 22, 45], Array.from({ length: 40 }, (_, i) => 22 + i * 7 % 60)]) {
-		const items = sizes.map((r, i) => ({ r, group: "g" + i % 3 })), { radius, spots } = arrange(items);
-		assert.equal(spots.length, sizes.length);
+	for (const library of libraries) {
+		const rooms = library.flatMap((sizes, i) => sizes.map(r => ({ r, group: "g" + i }))), map = arrange(rooms), { radius, spots } = map;
+		assert.equal(spots.length, rooms.length);
+		assert.deepEqual(arrange(rooms), map, "the same map every time");
 		spots.forEach((p, i) => {
-			assert.ok(Math.hypot(p.x, p.y) + sizes[i]! <= radius + 1, "inside the rim");
-			spots.slice(i + 1).forEach((q, k) => assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= sizes[i]! + sizes[i + 1 + k]! - 1, "side by side"));
+			assert.ok(Math.hypot(p.x, p.y) + rooms[i]!.r <= radius + 1, "inside the rim");
+			spots.slice(i + 1).forEach((q, k) => assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= rooms[i]!.r + rooms[i + 1 + k]!.r - 1, "side by side"));
 		});
+	}
+});
+
+test("each subject gets one connected area, and borders run exactly between them", () => {
+	const side = 140;
+	for (const library of libraries) {
+		// Lessons of a subject arrive between those of the others.
+		const rooms = library.flatMap((sizes, i) => sizes.map((r, k) => ({ r, group: "g" + i, k }))).sort((a, b) => a.k - b.k);
+		const { radius, spots, borders } = arrange(rooms), lessons = spots.map((p, i) => ({ ...p, r: rooms[i]!.r }) as SkyLesson);
+		const subject = (x: number, y: number) => rooms[lessonAt({ lessons }, x, y)]!.group;
+		const step = 2 * radius / side, inside = (x: number, y: number) => Math.hypot(x, y) < radius - step;
+		const cells = new Map<string, string>(), at = (n: number) => (n - side / 2) * step;
+		for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) if (inside(at(i), at(j))) cells.set(i + "/" + j, subject(at(i), at(j)));
+		const parts: string[] = [], seen = new Set<string>();
+		for (const [cell, group] of cells) {
+			if (seen.has(cell)) continue;
+			parts.push(group);
+			for (const open = [cell]; open.length;) {
+				const next = open.pop()!, [i, j] = next.split("/").map(Number) as [number, number];
+				if (seen.has(next) || cells.get(next) !== group) continue;
+				seen.add(next);
+				open.push(`${i + 1}/${j}`, `${i - 1}/${j}`, `${i}/${j + 1}`, `${i}/${j - 1}`);
+			}
+		}
+		assert.deepEqual(parts.toSorted(), [...new Set(rooms.map(r => r.group))].toSorted());
+
+		for (const [x1, y1, x2, y2] of borders) {
+			const length = Math.hypot(x2 - x1, y2 - y1), x = (x1 + x2) / 2, y = (y1 + y2) / 2, dx = -(y2 - y1) / length * 1e-6, dy = (x2 - x1) / length * 1e-6;
+			assert.ok(Math.max(Math.hypot(x1, y1), Math.hypot(x2, y2)) <= radius + 1e-6);
+			assert.notEqual(subject(x + dx, y + dy), subject(x - dx, y - dy));
+		}
+		const crossed = (x: number, y: number) => borders.some(([x1, y1, x2, y2]) => {
+			const at = x1 + (y - y1) / (y2 - y1) * (x2 - x1);
+			return (y1 - y) * (y2 - y) <= 0 && at >= x - 1e-6 && at <= x + step + 1e-6;
+		});
+		for (const [cell, group] of cells) {
+			const [i, j] = cell.split("/").map(Number) as [number, number], beside = cells.get(`${i + 1}/${j}`);
+			if (beside && beside !== group) assert.ok(crossed(at(i), at(j)), "no step from one subject to another without a border");
+		}
 	}
 });
 
@@ -128,8 +173,9 @@ const everything = () => {
 	const nodes = [...ideas, idea("n_two", "two", "m", at(30)), idea("n_note", "src_1", "", at(12)), idea("n_gone", "deleted", "m", at(13)), idea("n_old", "", "", at(14))];
 	const chains = [chain("arg_1", ["n_feedback", "n_before"], "n_bridge"), chain("arg_2", ["n_feedback"], "n_bridge"), chain("arg_3", ["n_bridge"], "n_feedback"),
 		chain("arg_4", ["n_two", "n_missing"], "n_two")];
-	const sources = [plain("two", 30, { group: "folder" }), plain("src_1", 12, { kind: "notes" }), plain("empty", 5), plain("drill", 21, { kind: "practice" }),
-		{ ...skySource(one, [first, apply], ideas, now), group: "folder" }];
+	const subject = { id: "folder", name: "Motion" };
+	const sources = [plain("two", 30, { subject }), plain("src_1", 12, { kind: "notes" }), plain("empty", 5), plain("drill", 21, { kind: "practice" }),
+		{ ...skySource(one, [first, apply], ideas, now), subject }];
 	const answers = [{ chatId: "one", at: at(3, 10), concepts: [] }, { chatId: "drill", at: at(21), concepts: ["n_unknown", "n_two"] },
 		{ chatId: "drill", at: at(21), concepts: [] }];
 	return { nodes, chains, sources, answers };
@@ -140,6 +186,7 @@ test("the sky shows every saved idea and answer once, in the lesson it came from
 	const sky = build();
 	assert.deepEqual(sky.lessons.map(l => [l.id, l.kind]), [["one", "lesson"], ["src_1", "notes"], ["other", "other"], ["two", "lesson"]]);
 	assert.equal(sky.lessons[2]!.title, "Other ideas");
+	assert.deepEqual(sky.subjects.map(({ id, name, lessons }) => [id, name, lessons]), [["folder", "Motion", [0, 3]], ["src_1", "Lesson src_1", [1]], ["other", "Other ideas", [2]]]);
 	assert.equal(new Set(sky.ideas.map(i => i.id)).size, 11);
 	assert.equal(sky.ideas.length, 11);
 	const home = (id: string) => sky.lessons[sky.ideas.find(i => i.id === id)!.lesson]!.id;
@@ -165,6 +212,7 @@ test("ideas gather around the star of their topic, inside their own lesson", () 
 		assert.ok(i.at >= l.at && i.at < skyEnd(sky));
 	}
 	for (const l of sky.lessons) assert.ok(Math.hypot(l.x, l.y) + l.r <= sky.radius + 1);
+	for (const s of sky.subjects) for (const l of s.lessons.map(i => sky.lessons[i]!)) assert.ok(Math.hypot(l.x - s.x, l.y - s.y) + l.r <= s.r + 1);
 	assert.ok(nearest(sky.ideas) > 1);
 	const slots = sky.ideas.map(i => i.at);
 	assert.deepEqual(slots, slots.toSorted((a, b) => a - b), "in the order they were learned");
@@ -248,10 +296,10 @@ test("a replay runs from the first day to today and lingers on days with work", 
 });
 
 test("counts follow the dial and leave mock exams out, as the plan does", () => {
-	const sky = build(), own = sky.lessons[0]!;
+	const sky = build();
 	assert.deepEqual(skyCounts(sky, 0), { ideas: 0, started: 0, topics: 3 });
 	assert.deepEqual(skyCounts(sky, skyEnd(sky)), { ideas: 11, started: 3, topics: 3 });
 	assert.deepEqual(skyCounts(sky, 6.99), { ideas: 3, started: 2, topics: 3 });
-	assert.deepEqual(skyCounts(sky, skyEnd(sky), own), { ideas: 7, started: 3, topics: 3 });
-	assert.deepEqual(skyCounts(sky, skyEnd(sky), sky.lessons[2]), { ideas: 2, started: 0, topics: 0 });
+	assert.deepEqual(skyCounts(sky, skyEnd(sky), [0]), { ideas: 7, started: 3, topics: 3 });
+	assert.deepEqual(skyCounts(sky, skyEnd(sky), [2]), { ideas: 2, started: 0, topics: 0 });
 });

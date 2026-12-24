@@ -205,6 +205,7 @@ private struct CardGenerator: View {
         struct Node: Decodable, Identifiable { let id, name, statement: String }
         struct Session: Decodable, Identifiable {
             let id, title: String
+            let folder: String?
             let conceptIds: [String]
         }
         let nodes: [Node]
@@ -300,7 +301,7 @@ private struct CardGenerator: View {
                     TextField(sessions.isEmpty ? "Search concepts" : "Search sessions or concepts", text: $search)
                 }
             }
-            let groups = sessions.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+            let groups = sessions.filter { search.isEmpty || ($0.title + " " + ($0.folder ?? "")).localizedCaseInsensitiveContains(search) }
             let matches = sources.nodes.filter { search.isEmpty || ($0.name + " " + $0.statement).localizedCaseInsensitiveContains(search) }
             if !groups.isEmpty {
                 Section("Sessions") {
@@ -341,12 +342,15 @@ private struct CardGenerator: View {
         } label: {
             HStack {
                 Image(systemName: icon)
-                Text(session.title).foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.title).foregroundStyle(.primary)
+                    if let folder = session.folder { Text(folder).font(.subheadline).foregroundStyle(.secondary) }
+                }
                 Spacer()
                 Text("\(count)/\(session.conceptIds.count)").monospacedDigit().foregroundStyle(.secondary)
             }
         }
-        .accessibilityLabel(session.title)
+        .accessibilityLabel([session.title, session.folder].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue("\(count) of \(session.conceptIds.count) concepts selected")
         .accessibilityAddTraits(all ? .isSelected : [])
     }

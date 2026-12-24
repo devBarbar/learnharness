@@ -418,12 +418,21 @@ export function Chat({
 	const [renaming, setRenaming] = useState(false);
 	const [titleDraft, setTitleDraft] = useState("");
 	const titleInputRef = useRef<HTMLInputElement | null>(null);
+	// The tutor may name the session while the field is open. Leaving the
+	// field as it was must not bring the old title back.
+	const openedTitle = useRef("");
+	const startRename = useCallback(() => {
+		openedTitle.current = titleText;
+		setTitleDraft(titleText);
+		setRenaming(true);
+	}, [titleText]);
+	const [sources, setSources] = useState(lessonSources);
 
 	const commitRename = useCallback(
 		async (next: string) => {
 			setRenaming(false);
 			const t = next.trim();
-			if (t === "" || t === titleText) return; // empty commit = discard
+			if (t === "" || t === openedTitle.current) return; // empty or unchanged = discard
 			try {
 				const res = await fetch(`/api/chats/${chatId}`, {
 					method: "PUT",
@@ -439,7 +448,7 @@ export function Chat({
 				console.error("rename failed:", err); // keep the old title
 			}
 		},
-		[chatId, titleText],
+		[chatId],
 	);
 
 	// Select-all when edit mode opens: the click means "replace", so the
@@ -459,12 +468,11 @@ export function Chat({
 	useEffect(() => {
 		const onRename = () => {
 			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
-			setTitleDraft(titleText);
-			setRenaming(true);
+			startRename();
 		};
 		window.addEventListener("lh:kbd-rename-session", onRename);
 		return () => window.removeEventListener("lh:kbd-rename-session", onRename);
-	}, [titleText, controller]);
+	}, [startRename, controller]);
 
 	// The OTHER rename surface (wave 6: the sidebar's inline rename): its
 	// commit dispatches the same lh:chat-renamed event this header's rename
@@ -1895,18 +1903,15 @@ export function Chat({
 						>
 <button
 							type="button"
-														onClick={() => {
-								setTitleDraft(titleText);
-								setRenaming(true);
-							}}
+														onClick={startRename}
 							data-plugin-chrome-title
 							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
 						>
 							{titleText}
 							</button>
 						</Hint>
-							<SessionLocation key={chatId} id={chatId} onTitle={setTitleText} />
-							{!!lessonSources?.length && <AttachedSources items={lessonSources} />}
+							<SessionLocation key={chatId} id={chatId} onTitle={setTitleText} onSources={setSources} />
+							{!!sources?.length && <AttachedSources items={sources} />}
 							{/* flex-1 spacer: keeps the chips at the right edge AND stays a
 							    drag surface (no carve-out) — the freed bar is grippable. */}
 							<div className="min-w-4 flex-1" aria-hidden="true" />

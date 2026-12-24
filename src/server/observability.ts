@@ -26,7 +26,9 @@ import { catalogContextLimits } from "./model-catalog.ts";
 import { recoverStaleJobs } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
+import { sessionFolders, sessionName } from "./source-organization.ts";
 import { stores } from "./stores.ts";
+import { sessionLabel } from "../core/session-folders.ts";
 import type { JobRecord } from "../core/contracts.ts";
 
 export {
@@ -103,7 +105,7 @@ export function activityFeed(): {
 				jobs.push({
 					...job,
 					costUsd: jobCost(job),
-					title: chat.title ?? chat.id,
+					title: sessionLabel(chat.title ?? chat.id, sessionFolders().get(chat.id)),
 					contextLimit: job.usage ? (limits.get(job.usage.model) ?? null) : null,
 				});
 			}
@@ -115,10 +117,10 @@ export function activityFeed(): {
 		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
 		part: run.part,
 		// The run's own label never reaches this feed (unlike the graph
-		// status route) — the chat store's title, or the bare id for notes
+		// status route) — the session's name, or the bare id for notes
 		// sources, plus the chunk suffix when the source fanned out.
 		title:
-			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
+			(run.label ?? sessionName(run.chatId) ?? run.chatId) +
 			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,

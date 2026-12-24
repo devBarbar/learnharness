@@ -58,7 +58,7 @@ describe("buildSessionTree", () => {
 		assert.deepEqual(shape(buildSessionTree(sessions, organization, { query: "forces" })), [{ "f-phys": ["s1"] }]);
 	});
 
-	it("search keeps the tree, title-only matching, ranked by best match at every level", () => {
+	it("search keeps the tree, ranked by best match at every level", () => {
 		const list = [s("a", "xenon notes", 9), s("b", "Lens basics", 1), s("c", "lens", 3)];
 		const o = org([folder("f", "Optics")], { b: "f", c: "f" });
 		const tree = buildSessionTree(list, o, { query: "lens" });
@@ -67,8 +67,14 @@ describe("buildSessionTree", () => {
 		const o2 = org([folder("f", "Optics"), folder("g", "Geometry")], { b: "f", c: "g" });
 		const tree3 = buildSessionTree([...list, s("d", "lens", 2)], o2, { query: "lens" });
 		assert.deepEqual(shape(tree3), [{ g: ["c"] }, { f: ["b"] }, "d"], "folders lead even when an unfiled session matches better; folders rank by best match");
-		const tree2 = buildSessionTree(list, o, { query: "Optics" });
-		assert.deepEqual(shape(tree2), [], "folder names are not searched — titles only, as before");
+	});
+
+	it("search finds a folder's sessions by its name, or by a folder around it", () => {
+		const list = [s("a", "xenon notes", 9), s("b", "Lens basics", 1), s("c", "Prisms", 3)];
+		const o = org([folder("f", "Physics"), folder("g", "Optics", "f"), folder("e", "Optics, empty")], { b: "g", c: "g" });
+		assert.deepEqual(shape(buildSessionTree(list, o, { query: "Optics" })), [{ f: [{ g: ["c", "b"] }] }]);
+		assert.deepEqual(shape(buildSessionTree(list, o, { query: "physics" })), [{ f: [{ g: ["c", "b"] }] }]);
+		assert.deepEqual(shape(buildSessionTree(list, undefined, { query: "Optics" })), []);
 	});
 
 	it("without an organization the list is the flat activity order", () => {

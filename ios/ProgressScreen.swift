@@ -2,13 +2,14 @@ import SwiftUI
 
 /// Pages behind Progress. Home keeps its navigation path as strings.
 enum ProgressRoute {
-    case ideas(lesson: String?), idea(String), answers(misses: Bool), memory
+    /// Ideas of one session or subject, or all of them.
+    case ideas(of: String?), idea(String), answers(misses: Bool), memory
 
     init?(_ path: String) {
         let parts = path.split(separator: "/", maxSplits: 2).map(String.init), id = parts.count > 2 ? parts[2] : nil
         guard parts.count > 1, parts[0] == "progress" else { return nil }
         switch (parts[1], id) {
-        case ("ideas", _): self = .ideas(lesson: id)
+        case ("ideas", _): self = .ideas(of: id)
         case ("idea", let id?): self = .idea(id)
         case ("answers", _): self = .answers(misses: id == "misses")
         case ("memory", _): self = .memory
@@ -17,7 +18,7 @@ enum ProgressRoute {
     }
     var path: String {
         switch self {
-        case .ideas(let lesson): "progress/ideas" + (lesson.map { "/" + $0 } ?? "")
+        case .ideas(let home): "progress/ideas" + (home.map { "/" + $0 } ?? "")
         case .idea(let id): "progress/idea/" + id
         case .answers(let misses): "progress/answers" + (misses ? "/misses" : "")
         case .memory: "progress/memory"
@@ -44,7 +45,8 @@ struct ProgressScreen: View {
     let practice: ([String]) -> Void
     let start: () -> Void
     let reload: () async -> Void
-    @State private var lesson: String?
+    /// The open subject and session, newest last.
+    @State private var places: [SkyFocus] = []
     /// Open topics and ideas, newest last. The sky follows the last one.
     @State private var trail: [SkyPick] = []
     /// Keeps a page on its sheet while the sheet slides away.
@@ -56,14 +58,24 @@ struct ProgressScreen: View {
     @State private var raised = false
     private static let low = PresentationDetent.fraction(0.39)
 
-    private var focus: String? {
+    private var focus: SkyFocus? {
         switch trail.last {
-        case .topic(let lesson, _)?: return lesson
+        case .topic(let lesson, _)?: return .lesson(lesson)
         case .idea(let id)?:
-            guard let sky = report?.sky, let idea = sky.ideas.first(where: { $0.id == id }) else { return lesson }
-            return sky.lessons[idea.lesson].id
-        case nil: return lesson
+            guard let sky = report?.sky, let idea = sky.ideas.first(where: { $0.id == id }) else { return places.last }
+            return .lesson(sky.lessons[idea.lesson].id)
+        case nil: return places.last
         }
+    }
+    /// The way back to where the sky showed more.
+    private var out: (to: String, go: () -> Void) {
+        let rest = focus == places.last ? Array(places.dropLast()) : places
+        return (report?.sky?.name(rest.last) ?? "All sessions", { go(rest) })
+    }
+    /// The places on the way to a session. A subject with only one is skipped.
+    private func way(_ session: String) -> [SkyFocus] {
+        guard let report, let subject = report.folders?[session]?.subject, report.members(subject).count > 1 else { return [.lesson(session)] }
+        return [.subject(subject), .lesson(session)]
     }
 
     var body: some View {
@@ -84,11 +96,18 @@ struct ProgressScreen: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func close() {
+    private func go(_ next: [SkyFocus]) {
         closing = trail.last
-        lesson = focus
+        places = next
         trail = []
         raised = false
+    }
+    private func close() {
+        if case .lesson(let id)? = focus, focus != places.last { go(way(id)) } else { go(places) }
+    }
+    /// A session without a star yet opens itself.
+    private func visit(_ session: String) {
+        if report?.sky?.lesson(.lesson(session)) == nil { path.append(session) } else { places.append(.lesson(session)) }
     }
     private func leave(_ next: @escaping () -> Void) {
         if trail.isEmpty { next() } else { after = next; close() }
@@ -152,7 +171,7 @@ struct ProgressScreen: View {
                 Group {
                     if let pick = trail.last { detail(report, pick) } else { story(report, rail - 64) }
                 }.padding(.horizontal, 16).padding(.vertical, 24)
-            }.frame(width: rail).refreshable { await reload() }.id([focus ?? "", String(trail.count)])
+            }.frame(width: rail).refreshable { await reload() }.id([focus?.id ?? "", String(trail.count)])
         }
     }
 
@@ -166,9 +185,10 @@ struct ProgressScreen: View {
 
     @ViewBuilder private func sky(_ report: StudyHistory, _ disc: Double = .infinity, picked: @escaping () -> Void = {}) -> some View {
         if let sky = report.sky {
-            SkyView(sky: sky, disc: disc, lesson: Binding(get: { focus }, set: { trail = []; lesson = $0 }),
+            SkyView(sky: sky, disc: disc, focus: focus, folder: report.folder,
+                    enter: { go(places.isEmpty ? Array(way($0).prefix(1)) : places + [.lesson($0)]) }, out: out,
                     pick: Binding(get: { trail.last }, set: { if let pick = $0 { trail = [pick]; picked() } else { close() } }), held: $held)
-            SkyLegend(sky: sky, lesson: sky.lessons.first { $0.id == focus }).padding(.horizontal, 20)
+            SkyLegend(sky: sky, shown: sky.shown(focus)).padding(.horizontal, 20)
         } else {
             VStack(spacing: 10) {
                 Text(report.concepts.isEmpty ? "Your sky is still empty" : "Your sky needs a newer desktop app").font(.system(.title2, design: .serif, weight: .semibold))
@@ -180,12 +200,12 @@ struct ProgressScreen: View {
     }
 
     @ViewBuilder private func story(_ report: StudyHistory, _ width: Double) -> some View {
-        if let lesson = report.sky?.lessons.first(where: { $0.id == focus }) {
-            LessonStory(report: report, lesson: lesson, session: report.sessions?.first { $0.id == focus }, links: links { $0() })
+        if let sky = report.sky, let index = sky.lesson(focus) {
+            LessonStory(report: report, lesson: sky.lessons[index], session: report.sessions?.first { $0.id == sky.lessons[index].id }, links: links { $0() })
+        } else if let area = report.sky?.area(focus) {
+            SubjectStory(report: report, id: area.id, links: links { $0() }, visit: visit)
         } else {
-            Overview(report: report, width: width, links: links { $0() }) { id in
-                if report.sky?.lessons.contains(where: { $0.id == id }) == true { lesson = id } else { path.append(id) }
-            }
+            Overview(report: report, width: width, links: links { $0() }, visit: visit) { places = [.subject($0)] }
         }
     }
 
@@ -206,7 +226,7 @@ struct ProgressPage: View {
         Group {
             if let report {
                 switch route {
-                case .ideas(let lesson): IdeasList(report: report, lesson: lesson, open: open)
+                case .ideas(let home): IdeasList(report: report, home: home, open: open)
                 case .answers(let misses): AnswersList(report: report, open: open, misses: misses)
                 case .memory: MemoryPage(report: report, open: open)
                 case .idea(let id):
@@ -248,6 +268,17 @@ private extension Sky.Topic {
 }
 private extension SessionProgress {
     var daysLeft: Int? { targetReached == true ? nil : targetDate.flatMap { Sky.days(until: $0) } }
+}
+private extension [SessionProgress] {
+    /// Soonest target first, then the order the report gives.
+    var soonest: Self {
+        enumerated().sorted { a, b in
+            let x = a.element.daysLeft ?? .max, y = b.element.daysLeft ?? .max
+            return x == y ? a.offset < b.offset : x < y
+        }.map(\.element)
+    }
+    /// A follow-up that is ready comes first.
+    var check: SessionProgress? { first { $0.next?.ready == true && $0.next?.followUp == true } ?? soonest.first { $0.next != nil } }
 }
 
 /// The page's main button, in the ink of the stars.
@@ -323,9 +354,11 @@ private struct Rows<Item: Identifiable, Content: View>: View {
 
 struct SkyLegend: View {
     let sky: Sky
-    let lesson: Sky.Lesson?
+    /// The lessons in focus, none for the whole sky.
+    let shown: [Int]
+    private var lesson: Sky.Lesson? { shown.count == 1 ? sky.lessons[shown[0]] : nil }
     /// Notes and loose ideas have no topics to explain.
-    private var planned: Bool { (lesson.map { [$0] } ?? sky.lessons).contains { !$0.topics.isEmpty } }
+    private var planned: Bool { (shown.isEmpty ? sky.lessons : shown.map { sky.lessons[$0] }).contains { !$0.topics.isEmpty } }
     @ScaledMetric(relativeTo: .footnote) private var column = 98.0
     private func entry(_ level: String?, _ name: String, next: Bool = false) -> some View {
         HStack(spacing: 7) { SkyMark(level: level, next: next); Text(name).lineLimit(1) }
@@ -350,7 +383,7 @@ struct SkyLegend: View {
 private struct NextCheck: View {
     let session: SessionProgress
     let next: SessionProgress.Next
-    var titled = false
+    var title: String?
     let open: (String) -> Void
     @Environment(\.dynamicTypeSize) private var type
     var body: some View {
@@ -362,7 +395,7 @@ private struct NextCheck: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(next.label + (next.ready ? " ready" : "")).font(.headline)
                         Text(next.title + (next.ready ? "" : ". Opens " + when(next.due))).font(.subheadline).foregroundStyle(.secondary)
-                        if titled { Text(session.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                        if let title { Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Button(next.ready ? "Continue" : "Open") { open(session.id) }.buttonStyle(InkButton(filled: next.ready)).fixedSize()
@@ -373,36 +406,120 @@ private struct NextCheck: View {
 
 // MARK: Below the sky
 
+/// A session within its subject, with one bead for each topic.
+private struct SessionRow: View {
+    let report: StudyHistory
+    let id: String
+    let run: () -> Void
+    var body: some View {
+        let session = report.sessions?.first { $0.id == id }, lesson = report.sky?.lessons.first { $0.id == id }, topics = lesson?.study ?? []
+        let title = [session?.title ?? lesson?.title ?? "Session", report.folders?[id]?.path.dropFirst().joined(separator: " › ") ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let note = !topics.isEmpty ? "\(topics.filter { !$0.steps.isEmpty }.count) of \(counted(topics.count, "topic")) started"
+            : session.map { lesson == nil && !$0.topics.isEmpty ? counted($0.topics.count, "topic") + " with answers" : "No plan yet" }
+            ?? ["practice": "Practice", "notes": "Notes"][lesson?.kind ?? ""]
+        Button(action: run) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 10) {
+                    Text(title).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    if let days = session?.daysLeft { Text(away(days)).font(.subheadline).foregroundStyle(.secondary) }
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                if let lesson, !topics.isEmpty { Beads(lesson: lesson) }
+                if let note { Text(note).font(.subheadline).foregroundStyle(.secondary) }
+            }.padding(.vertical, 11).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityElement(children: .combine)
+    }
+}
+
+/// Sessions by subject. Neighbours outside the folders share a panel.
+private struct SessionList: View {
+    let report: StudyHistory
+    let visit: (String) -> Void
+    let enter: (String) -> Void
+    @State private var all = false
+    private struct Subject: Identifiable { let id: String; let folder: String?; var sessions: [String] }
+
+    private var subjects: [Subject] {
+        var subjects: [Subject] = []
+        for session in (report.sessions ?? []).soonest {
+            let filed = report.folders?[session.id]
+            let home = filed.map { filed in subjects.firstIndex { $0.id == filed.subject } } ?? (subjects.last?.folder == nil ? subjects.indices.last : nil)
+            if let home { subjects[home].sessions.append(session.id) }
+            else { subjects.append(Subject(id: filed?.subject ?? session.id, folder: filed?.path.first, sessions: [session.id])) }
+        }
+        var left = all ? .max : 6
+        for i in subjects.indices {
+            subjects[i].sessions = Array(subjects[i].sessions.prefix(left))
+            left -= subjects[i].sessions.count
+        }
+        return subjects.filter { !$0.sessions.isEmpty }
+    }
+
+    var body: some View {
+        let subjects = subjects, count = report.sessions?.count ?? 0
+        VStack(spacing: 0) {
+            Heading(title: "Sessions").padding(.bottom, subjects.first?.folder == nil ? 11 : 0)
+            if count == 0 { Panel { Text("Start a session with a goal to see your work here.").foregroundStyle(.secondary) } }
+            ForEach(subjects) { subject in
+                if let folder = subject.folder { heading(folder, subject.id) }
+                else if subject.id != subjects.first?.id { Spacer().frame(height: 18) }
+                Panel(inset: 6) {
+                    ForEach(subject.sessions, id: \.self) { id in
+                        if id != subject.sessions.first { Divider() }
+                        SessionRow(report: report, id: id) { visit(id) }
+                    }
+                }
+            }
+            if !all && count > 6 { Button("Show all \(count)") { withAnimation { all = true } }.frame(maxWidth: .infinity, minHeight: 48) }
+        }
+    }
+    @ViewBuilder private func heading(_ name: String, _ subject: String) -> some View {
+        let label = Text(name).font(.subheadline.weight(.medium)).lineLimit(1)
+        Group {
+            if report.members(subject).count > 1, report.sky?.area(.subject(subject)) != nil {
+                Button { enter(subject) } label: {
+                    HStack(spacing: 5) { label; Image(systemName: "chevron.right").font(.caption.weight(.semibold)) }
+                        .padding(.bottom, 8).frame(minHeight: 44, alignment: .bottom).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } else { label.padding(.bottom, 8).frame(minHeight: 44, alignment: .bottom) }
+        }.foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+    }
+}
+
+/// The sessions on one subject.
+private struct SubjectStory: View {
+    let report: StudyHistory
+    let id: String
+    let links: ProgressLinks
+    let visit: (String) -> Void
+    var body: some View {
+        let members = report.members(id), sessions = (report.sessions ?? []).filter { members.contains($0.id) }.soonest, planned = sessions.map(\.id)
+        let ideas = report.sky.map { sky in sky.ideas.filter { members.contains(sky.lessons[$0.lesson].id) }.count } ?? 0
+        VStack(spacing: 32) {
+            if let session = sessions.check, let next = session.next { NextCheck(session: session, next: next, title: session.title, open: links.open) }
+            Block(title: "Sessions", inset: 6) {
+                ForEach(planned + members.filter { !planned.contains($0) }, id: \.self) { member in
+                    if member != planned.first ?? members.first { Divider() }
+                    SessionRow(report: report, id: member) { visit(member) }
+                }
+            }
+            if ideas > 0 { Block(title: "Saved here", inset: 4) { Row(title: Text("Ideas"), value: "\(ideas)") { links.open(ProgressRoute.ideas(of: id).path) } } }
+        }
+    }
+}
+
 private struct Overview: View {
     let report: StudyHistory
     let width: Double
     let links: ProgressLinks
-    let focus: (String) -> Void
-    @State private var all = false
-
-    /// Soonest target first, then the order the report gives.
-    private var sessions: [SessionProgress] {
-        (report.sessions ?? []).enumerated().sorted { a, b in
-            let x = a.element.daysLeft ?? .max, y = b.element.daysLeft ?? .max
-            return x == y ? a.offset < b.offset : x < y
-        }.map(\.element)
-    }
-    private var next: SessionProgress? {
-        report.sessions?.first { $0.next?.ready == true && $0.next?.followUp == true } ?? sessions.first { $0.next != nil }
-    }
+    let visit: (String) -> Void
+    let enter: (String) -> Void
     private var featured: StudyHistory.Concept? { report.concepts.first { $0.priority > 1 } }
 
     var body: some View {
         VStack(spacing: 32) {
-            if let next, let check = next.next { NextCheck(session: next, next: check, titled: true, open: links.open) }
-            Block(title: "Sessions", inset: 6) {
-                if sessions.isEmpty { Text("Start a session with a goal to see your work here.").foregroundStyle(.secondary).padding(.vertical, 10) }
-                Rows(items: Array(sessions.prefix(all ? .max : 6)), row: row)
-                if !all && sessions.count > 6 {
-                    Divider()
-                    Button("Show all \(sessions.count)") { withAnimation { all = true } }.frame(maxWidth: .infinity, minHeight: 48)
-                }
-            }
+            if let session = report.sessions?.check, let next = session.next { NextCheck(session: session, next: next, title: report.label(session.id, session.title), open: links.open) }
+            SessionList(report: report, visit: visit, enter: enter)
             certainty
             if let history = report.retention { memory(history) }
             cards
@@ -416,27 +533,11 @@ private struct Overview: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             Block(title: "Everything saved", inset: 4) {
-                Row(title: Text("Ideas"), value: "\(report.concepts.count)") { links.open(ProgressRoute.ideas(lesson: nil).path) }
+                Row(title: Text("Ideas"), value: "\(report.concepts.count)") { links.open(ProgressRoute.ideas(of: nil).path) }
                 Divider()
                 Row(title: Text("Answers"), value: "\(report.timeline.count)") { links.open(ProgressRoute.answers(misses: false).path) }
             }
         }
-    }
-
-    private func row(_ session: SessionProgress) -> some View {
-        let lesson = report.sky?.lessons.first { $0.id == session.id }, topics = lesson?.study ?? [], days = session.daysLeft.map(away)
-        return Button { focus(session.id) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 10) {
-                    Text(session.title).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    if let days { Text(days).font(.subheadline).foregroundStyle(.secondary) }
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                if let lesson, !topics.isEmpty { Beads(lesson: lesson) }
-                Text(!topics.isEmpty ? "\(topics.filter { !$0.steps.isEmpty }.count) of \(counted(topics.count, "topic")) started"
-                    : lesson == nil && !session.topics.isEmpty ? counted(session.topics.count, "topic") + " with answers" : "No plan yet").font(.subheadline).foregroundStyle(.secondary)
-            }.padding(.vertical, 11).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityElement(children: .combine)
     }
 
     private var certainty: some View {
@@ -513,7 +614,7 @@ private struct LessonStory: View {
                     + (session.delayed > 0 ? "\(session.independent) of \(counted(session.delayed, "delayed check")) solved without help." : "No scored checks after a gap of 24 hours yet."))
             }
             Block(title: "Saved here", inset: 4) {
-                if ideas > 0 { Row(title: Text("Ideas"), value: "\(ideas)") { links.open(ProgressRoute.ideas(lesson: lesson.id).path) } }
+                if ideas > 0 { Row(title: Text("Ideas"), value: "\(ideas)") { links.open(ProgressRoute.ideas(of: lesson.id).path) } }
                 if ["lesson", "practice"].contains(lesson.kind) {
                     if ideas > 0 { Divider() }
                     Row(title: Text("Open session")) { links.open(lesson.id) }
@@ -630,7 +731,7 @@ struct ProgressDetail: View {
             Block(title: "Learned in", inset: 4) {
                 ForEach(Array(idea.sources.enumerated()), id: \.element) { index, id in
                     if index > 0 { Divider() }
-                    Row(title: Text(report.titles?[id] ?? "Lesson \(index + 1)")) { links.open(id) }
+                    Row(title: Text(report.titles?[id] ?? "Lesson \(index + 1)"), note: report.folder(id)) { links.open(id) }
                 }
             }
         }
@@ -663,14 +764,16 @@ private struct AnswerRow: View {
 
 private struct IdeasList: View {
     let report: StudyHistory
-    let lesson: String?
+    /// A session or a subject. Nil lists everything.
+    let home: String?
     let open: (String) -> Void
     @State private var search = ""
 
     var body: some View {
-        let sky = report.sky, homes = Dictionary(sky?.ideas.map { ($0.id, sky!.lessons[$0.lesson]) } ?? [], uniquingKeysWith: { a, _ in a })
+        let sky = report.sky, lessons = Dictionary(sky?.ideas.map { ($0.id, sky!.lessons[$0.lesson]) } ?? [], uniquingKeysWith: { a, _ in a })
+        let session = home.flatMap { sky?.name(.lesson($0)) }, members = home.map { session == nil ? report.members($0) : [$0] }
         let found = report.concepts.filter { idea in
-            (lesson == nil || homes[idea.id]?.id == lesson) && (search.isEmpty || (idea.name + " " + idea.statement).localizedCaseInsensitiveContains(search))
+            (members == nil || lessons[idea.id].map { members!.contains($0.id) } == true) && (search.isEmpty || (idea.name + " " + idea.statement).localizedCaseInsensitiveContains(search))
         }
         List {
             Section {
@@ -678,7 +781,9 @@ private struct IdeasList: View {
                     Button { open(ProgressRoute.idea(idea.id).path) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             formula(idea.name)
-                            if lesson == nil, let home = homes[idea.id] { Text(home.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                            if session == nil, let lesson = lessons[idea.id] {
+                                Text(home == nil ? report.label(lesson.id, lesson.title) : lesson.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
@@ -692,7 +797,7 @@ private struct IdeasList: View {
                 else { ContentUnavailableView.search(text: search) }
             }
         }
-        .navigationTitle(lesson.flatMap { id in sky?.lessons.first { $0.id == id }?.title } ?? "Ideas")
+        .navigationTitle(session ?? home.flatMap { sky?.name(.subject($0)) } ?? "Ideas")
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find an idea")
     }
 }
@@ -782,7 +887,7 @@ private struct MemoryPage: View {
                         ForEach(Array(topic.attempts.reversed().enumerated()), id: \.offset) { _, a in
                             Text(joined([when(a.at), "after " + span(a.gap), a.task == "why" ? "explanation" : "new problem", a.grade, a.confidence.map { "\($0)% sure" }]))
                         }
-                        if let title = report.titles?[topic.chatId] { Text("From " + title) }
+                        if let title = report.titles?[topic.chatId] { Text("From " + report.label(topic.chatId, title)) }
                         Button("Open session") { open(topic.chatId) }.buttonStyle(InkButton(filled: false)).padding(.top, 2)
                     }.font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
                 } label: {

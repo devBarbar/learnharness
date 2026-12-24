@@ -21,19 +21,49 @@ export function folderAccent(id: string) {
 	return (["teal", "indigo", "orange", "pink", "blue", "purple"] as const)[hash % 6]!;
 }
 
+/** A folder with the ones around it, outermost first. */
+function folderTrail(byId: ReadonlyMap<string, SourceFolder>, folder: SourceFolder) {
+	const trail = [folder];
+	for (let parent = folder.parentId; parent !== null;) {
+		const next = byId.get(parent);
+		if (!next || trail.length > byId.size) break;
+		trail.unshift(next);
+		parent = next.parentId;
+	}
+	return trail;
+}
+export const folderPath = (names: string[]) => names.join(" › ");
+
 export function folderLabels(organization: SourceOrganization) {
 	const byId = new Map(organization.folders.map(f => [f.id, f]));
-	return organization.folders.map(({ id, name, parentId }) => {
-		const path = [name];
-		for (let parent = parentId; parent !== null;) {
-			const folder = byId.get(parent);
-			if (!folder || path.length > byId.size) break;
-			path.unshift(folder.name);
-			parent = folder.parentId;
-		}
-		return { id, name, parentId, path: path.join(" › "), accent: folderAccent(id) };
+	return organization.folders.map(folder => {
+		const { id, name, parentId } = folder;
+		return { id, name, parentId, path: folderPath(folderTrail(byId, folder).map(f => f.name)), accent: folderAccent(id) };
 	});
 }
+
+/** Where a session or imported file sits. The outermost folder is its subject. */
+export interface Filed {
+	subject: string;
+	/** Folder names from the subject inwards. */
+	path: string[];
+}
+
+/** Sources outside every folder are absent. */
+export function filedSources(organization: SourceOrganization): Map<string, Filed> {
+	const byId = new Map(organization.folders.map(f => [f.id, f]));
+	const homes = new Map(organization.folders.map(folder => {
+		const trail = folderTrail(byId, folder);
+		return [folder.id, { subject: trail[0]!.id, path: trail.map(f => f.name) }];
+	}));
+	return new Map(Object.entries(organization.placements).flatMap(([id, { folderId }]) => {
+		const home = folderId === null ? undefined : homes.get(folderId);
+		return home ? [[id, home] as const] : [];
+	}));
+}
+
+/** A session's name wherever it appears away from its folder. */
+export const sessionLabel = (title: string, folder?: string) => folder ? `${title} · ${folder}` : title;
 
 export type SessionTreeNode<T extends SidebarSession> =
 	| { type: "session"; session: T; score: number }
@@ -55,7 +85,7 @@ const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: tr
  *   filter (owner, 2026-11-18); a folder whose sessions the type filter
  *   (`include`) hides is hidden, unless it still leads to a shown folder.
  * `sessions` is every session; `include` is the existing type filter;
- * `query` scores titles exactly like the flat list did.
+ * `query` finds a session by its title or by the folders it sits in.
  */
 export function buildSessionTree<T extends SidebarSession>(
 	sessions: readonly T[],
@@ -65,6 +95,7 @@ export function buildSessionTree<T extends SidebarSession>(
 	const query = options.query.trim();
 	const folders = organization?.folders ?? [];
 	const folderIds = new Set(folders.map((f) => f.id));
+	const filed = query && organization ? filedSources(organization) : undefined;
 	const sessionsByFolder = new Map<string | null, SessionTreeNode<T>[]>();
 	const occupied = new Set<string>(); // folders directly holding any session
 	for (const session of sessions) {
@@ -72,7 +103,7 @@ export function buildSessionTree<T extends SidebarSession>(
 		const parent = placed !== null && folderIds.has(placed) ? placed : null;
 		if (parent !== null) occupied.add(parent);
 		if (options.include && !options.include(session)) continue;
-		const score = query ? fuzzyScore(query, session.title) : 0;
+		const score = query ? fuzzyScore(query, session.title, folderPath(filed?.get(session.id)?.path ?? [])) : 0;
 		if (score === null) continue;
 		const list = sessionsByFolder.get(parent) ?? [];
 		list.push({ type: "session", session, score });

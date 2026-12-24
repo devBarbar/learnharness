@@ -1,4 +1,4 @@
-import { dialAngle, levelAt, slotDate, type ReadinessLevel, type Sky, type SkyLesson, type SkyTopic } from "@/src/core";
+import { dialAngle, lessonAt, levelAt, slotDate, type ReadinessLevel, type Sky, type SkySubject, type SkyTopic } from "@/src/core";
 import { dateText } from "./dates";
 
 /**
@@ -22,8 +22,9 @@ export interface Tones {
 	next: string;
 }
 export interface Stage { width: number; height: number; x: number; y: number; r: number; band: number; tall: number }
-/** `lesson` is the constellation in focus, or -1 for the whole sky. */
-export interface Camera { x: number; y: number; zoom: number; lesson: number }
+/** `lessons` are in focus: one in a close-up, all of a subject, or none for the
+ * whole sky. */
+export interface Camera { x: number; y: number; zoom: number; lessons: readonly number[] }
 export interface Frame {
 	at: number;
 	from: Camera;
@@ -40,14 +41,28 @@ export interface Frame {
 	held?: boolean;
 }
 export type Hit = { lesson: number; topic?: number; idea?: number };
-interface Label { lesson: number; lines: string[]; x: number; y: number }
+/** The name of a subject or of one lesson, placed on the sky. */
+interface Label { lessons: readonly number[]; lines: string[]; x: number; y: number }
 /** Offsets from the star. */
 interface Name { topic: number; lines: string[]; dx: number; dy: number; align: CanvasTextAlign }
+
+/** Left, top, right, bottom. */
+type Box = readonly [number, number, number, number];
 
 const turn = Math.PI * 2;
 const hex = (value: string): RGB => [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16)) as RGB;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
+/** Whether a line, given by its ends, passes through a box. */
+function crosses([x1, y1, x2, y2]: Box, [left, top, right, bottom]: Box) {
+	let from = 0, to = 1;
+	for (const [step, room] of [[x1 - x2, x1 - left], [x2 - x1, right - x1], [y1 - y2, y1 - top], [y2 - y1, bottom - y1]] as const) {
+		if (!step) { if (room < 0) return false; }
+		else if (step < 0) from = Math.max(from, room / step);
+		else to = Math.min(to, room / step);
+	}
+	return from < to;
+}
 const css = (c: RGB, alpha = 1) => `rgba(${c.map(Math.round).join()},${alpha})`;
 function blend(stops: RGB[], t: number): RGB {
 	const s = clamp(t, 0, 1) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(s));
@@ -84,17 +99,23 @@ export function stageFor(width: number, height: number): Stage & { corner: boole
 	return { width, height, x: width / 2 + (corner ? shift : 0), y: top + room / 2, r: half - band - tall - 3, band, tall, corner };
 }
 
-export const wide: Camera = { x: 0, y: 0, zoom: 1, lesson: -1 };
+export const wide: Camera = { x: 0, y: 0, zoom: 1, lessons: [] };
 export function closeUp(sky: Sky, index: number): Camera {
 	const l = sky.lessons[index]!, far = (p: { x: number; y: number }) => Math.hypot(p.x - l.x, p.y - l.y);
 	const reach = Math.max(30, ...l.topics.map(far), ...sky.ideas.filter(i => i.lesson === index).map(far)) + 11;
-	return { x: l.x, y: l.y, zoom: Math.max(1, sky.radius / reach), lesson: index };
+	return { x: l.x, y: l.y, zoom: Math.max(1, sky.radius / reach), lessons: [index] };
 }
+export function subjectView(sky: Sky, { x, y, r, lessons }: SkySubject): Camera {
+	return lessons.length > 1 ? { x, y, zoom: Math.max(1, sky.radius / r), lessons } : closeUp(sky, lessons[0]!);
+}
+const within = (camera: Camera, lesson: number) => !camera.lessons.length || camera.lessons.includes(lesson);
 
 const ease = (t: number) => t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
 
 export class SkyPainter {
 	private readonly labels: Label[];
+	/** Session names for the subjects opened so far. */
+	private readonly titles = new Map<Camera["lessons"], Label[]>();
 	private readonly bulk: number[];
 	/** 0 is the first day, 1 is today. */
 	private readonly age: number[];
@@ -112,7 +133,7 @@ export class SkyPainter {
 		this.bulk = sky.ideas.map(i => 0.58 + 0.25 * Math.sqrt(i.size));
 		this.work = sky.lessons.map(l => { const days: number[] = []; for (const [slot, n] of l.work) days[slot] = n; return days; });
 		this.tallest = Math.max(1, ...sky.slots.map(([ideas, answers]) => ideas + answers));
-		this.labels = this.placeLabels();
+		this.labels = this.placeLabels(wide, sky.subjects);
 	}
 
 	/** Lens for a frame. Star sizes grow slower than the distances between them. */
@@ -124,14 +145,16 @@ export class SkyPainter {
 		const unit = (stage.r / 160) ** 0.85 * clamp((260 / sky.radius) ** 0.6, 0.45, 1.6);
 		return { t, x, y, zoom, k, size: unit * zoom ** 0.52, line: unit * zoom ** 0.4,
 			X: (v: number) => stage.x + (v - x) * k, Y: (v: number) => stage.y + (v - y) * k,
-			near: lerp(Number(from.lesson >= 0), Number(to.lesson >= 0), t),
-			clear: (lesson: number) => lerp(from.lesson < 0 || from.lesson === lesson ? 1 : 0.14, to.lesson < 0 || to.lesson === lesson ? 1 : 0.14, t) };
+			/** How far this is into a subject or lesson, and into a lesson alone. */
+			deep: lerp(Number(from.lessons.length > 0), Number(to.lessons.length > 0), t),
+			near: lerp(Number(from.lessons.length === 1), Number(to.lessons.length === 1), t),
+			clear: (lesson: number) => lerp(within(from, lesson) ? 1 : 0.14, within(to, lesson) ? 1 : 0.14, t) };
 	}
 
 	/** Where an interrupted flight has got to. */
 	camera(frame: Frame): Camera {
 		const { x, y, zoom } = this.lens(frame);
-		return { x, y, zoom, lesson: frame.to.lesson };
+		return { x, y, zoom, lessons: frame.to.lessons };
 	}
 
 	draw(frame: Frame) {
@@ -161,6 +184,18 @@ export class SkyPainter {
 		ctx.globalAlpha = 1;
 		ctx.fillStyle = edge;
 		ctx.fillRect(stage.x - stage.r, stage.y - stage.r, stage.r * 2, stage.r * 2);
+
+		// Borders between subjects, as on a star atlas
+		if (lens.deep < 1) {
+			ctx.setLineDash([3, 3.5]);
+			ctx.strokeStyle = tones.text;
+			ctx.lineWidth = 0.8;
+			ctx.globalAlpha = 0.34 * (1 - lens.deep) * rest;
+			ctx.beginPath();
+			for (const [x1, y1, x2, y2] of sky.borders) { ctx.moveTo(X(x1), Y(y1)); ctx.lineTo(X(x2), Y(y2)); }
+			ctx.stroke();
+			ctx.setLineDash([]);
+		}
 
 		// Reasoning chains
 		ctx.lineWidth = 0.42 * line;
@@ -207,8 +242,11 @@ export class SkyPainter {
 			for (const topic of l.topics) this.mark(X(topic.x), Y(topic.y), star, ring, levelAt(topic, at), line);
 		});
 
-		if (near < 1) this.paintLabels(lens, at, frame.hover?.topic === undefined && frame.hover?.idea === undefined ? frame.hover?.lesson : undefined);
-		if (frame.to.lesson >= 0 && near > 0.6) this.nameTopics(frame.to.lesson, lens, at, (near - 0.6) / 0.4, star, ring, frame.idea !== undefined);
+		const over = frame.hover?.topic === undefined && frame.hover?.idea === undefined ? frame.hover?.lesson : undefined;
+		this.paintLabels(this.labels, lens, at, 1 - lens.deep, over);
+		for (const camera of frame.from.lessons === frame.to.lessons ? [frame.to] : [frame.from, frame.to])
+			if (camera.lessons.length > 1) this.paintLabels(this.titlesFor(camera), lens, at, frame.from.lessons === frame.to.lessons ? 1 : camera === frame.to ? lens.t : 1 - lens.t, over);
+		if (frame.to.lessons.length === 1 && near > 0.6) this.nameTopics(frame.to.lessons[0]!, lens, at, (near - 0.6) / 0.4, star, ring, frame.idea !== undefined);
 		this.point(frame, lens, star);
 		ctx.restore();
 		this.dial(frame, lens.t);
@@ -243,7 +281,7 @@ export class SkyPainter {
 			ctx.arc(X(p.x), Y(p.y), r, 0, turn);
 			ctx.stroke();
 		};
-		const { idea, hover } = frame, topic = sky.lessons[frame.to.lesson]?.topics[frame.topic ?? -1];
+		const { idea, hover } = frame, topic = sky.lessons[frame.to.lessons[0] ?? -1]?.topics[frame.topic ?? -1];
 		ctx.globalAlpha = lens.near;
 		if (idea !== undefined && sky.ideas[idea]!.at <= frame.at) {
 			ctx.lineWidth = 0.6 * line;
@@ -379,49 +417,77 @@ export class SkyPainter {
 	private get labelSize() { return clamp(this.stage.r * 0.041, 11, 14.5); }
 	private labelFont() { return `italic 500 ${this.labelSize}px ${this.fonts.serif}`; }
 
-	/** Titles sit just above their constellation, clear of stars and of each
-	 * other. Crowded skies drop the titles that find no room. */
-	private placeLabels(): Label[] {
-		const { ctx, sky, stage } = this, { X, Y } = this.lens({ at: 0, from: wide, to: wide, flight: 1, flare: false }), size = this.labelSize;
+	private titlesFor(view: Camera) {
+		let titles = this.titles.get(view.lessons);
+		if (!titles) this.titles.set(view.lessons, titles = this.placeLabels(view, view.lessons.map(i => ({ name: this.sky.lessons[i]!.title, lessons: [i] }))));
+		return titles;
+	}
+
+	/** Names sit just above their constellations, clear of stars, of borders and
+	 * of each other. Without room there, they move within their own area, and
+	 * cross its border last. Crowded skies drop the names that are left. */
+	private placeLabels(view: Camera, named: Pick<SkySubject, "name" | "lessons">[]): Label[] {
+		const { ctx, sky, stage } = this, { X, Y, k } = this.lens({ at: 0, from: view, to: view, flight: 1, flare: false }), size = this.labelSize;
 		ctx.save();
 		ctx.font = this.labelFont();
 		const stars = [...sky.ideas.map(i => [X(i.x), Y(i.y), 0.6] as const),
-			...sky.lessons.flatMap(l => l.topics.map(t => [X(t.x), Y(t.y), t.steps.length ? 12 : 0.6] as const))];
-		const taken: [number, number, number, number][] = [], labels: Label[] = [];
-		const weight = (l: SkyLesson) => l.topics.filter(t => t.steps.length).length + (l.topics.length ? 0 : -1);
-		for (const lesson of sky.lessons.map((_, i) => i).sort((a, b) => weight(sky.lessons[b]!) - weight(sky.lessons[a]!))) {
-			const l = sky.lessons[lesson]!, own = l.topics.length ? l.topics : sky.ideas.filter(i => i.lesson === lesson);
+			...sky.lessons.flatMap(l => l.topics.map(t => [X(t.x), Y(t.y), t.steps.length ? 12 : 1.2] as const))];
+		const borders = view.lessons.length ? [] : sky.borders.map(([x1, y1, x2, y2]) => [X(x1), Y(y1), X(x2), Y(y2)] as const);
+		const weight = ({ lessons }: { lessons: readonly number[] }) => lessons.reduce((sum, i) => {
+			const { topics } = sky.lessons[i]!;
+			return sum + topics.filter(t => t.steps.length).length + (topics.length ? 0 : -1);
+		}, 0);
+		const place = ({ name, lessons }: typeof named[number], taken: Box[]) => {
+			const own = lessons.flatMap((i): { x: number; y: number }[] => sky.lessons[i]!.topics.length ? sky.lessons[i]!.topics : sky.ideas.filter(idea => idea.lesson === i));
 			const xs = own.map(p => X(p.x)), ys = own.map(p => Y(p.y)), left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
-			let best: { cost: number; label: Label; box: [number, number, number, number] } | undefined;
-			for (const [width, most, extra] of [[size * 11, 2, 0], [size * 8, 2, 1.5], [size * 6.5, 1, 4]] as const) {
-				const lines = this.wrap(l.title, width, most), w = Math.max(...lines.map(s => ctx.measureText(s).width)), h = lines.length * size * 1.14;
-				// A cut title says less, so it has to save more stars.
-				const cut = lines.at(-1)!.endsWith("…") ? 24 * (1 - lines.join(" ").length / l.title.length) : 0;
+			const rooms = lessons.map(i => { const { x, y, r } = sky.lessons[i]!; return { x: X(x), y: Y(y), r: r * k + size }; });
+			const close = stars.filter(([x, y]) => rooms.some(room => Math.hypot(x - room.x, y - room.y) < room.r + size * 6));
+			const outside = (x: number, y: number) => !lessons.includes(lessonAt(sky, view.x + (x - stage.x) / k, view.y + (y - stage.y) / k));
+			const texts = ([[size * 11, 0], [size * 8, 1.5], [size * 6, 2]] as const).map(([width, extra]) => {
+				const lines = this.wrap(name, width, 2);
+				// A cut name says less, so it has to save more stars.
+				return { lines, w: Math.max(...lines.map(s => ctx.measureText(s).width)), h: lines.length * size * 1.14,
+					extra: extra + (lines.at(-1)!.endsWith("…") ? 60 * (1 - lines.join(" ").length / name.length) : 0) };
+			});
+			let best: { cost: number; label: Label; box: Box } | undefined;
+			for (const beside of [true, false]) for (const { lines, w, h, extra } of !beside && best && best.cost < 9 ? [] : texts) {
 				const spots: [number, number, number][] = [];
-				for (const lift of [size * 0.6, size * 1.1]) for (const shift of [0, -0.22, 0.22, -0.45, 0.45]) {
-					spots.push([(left + right) / 2 + shift * (right - left), top - lift - h / 2, Math.abs(shift) * 2]);
-					spots.push([(left + right) / 2 + shift * (right - left), bottom + lift + h / 2, 2.5 + Math.abs(shift) * 2]);
-				}
-				for (const p of own) spots.push([X(p.x), Y(p.y) - h / 2 - size * 0.75, 3.5], [X(p.x), Y(p.y) + h / 2 + size * 0.75, 4.5]);
+				if (beside) {
+					for (const lift of [size * 0.6, size * 1.1]) for (const shift of [0, -0.22, 0.22, -0.45, 0.45]) {
+						spots.push([(left + right) / 2 + shift * (right - left), top - lift - h / 2, Math.abs(shift) * 2]);
+						spots.push([(left + right) / 2 + shift * (right - left), bottom + lift + h / 2, 2.5 + Math.abs(shift) * 2]);
+					}
+					for (const p of own) spots.push([X(p.x), Y(p.y) - h / 2 - size * 0.75, 3.5], [X(p.x), Y(p.y) + h / 2 + size * 0.75, 4.5]);
+				} else for (const { x, y, r } of rooms) for (let dx = -r; dx <= r; dx += size * 1.2) for (let dy = -r; dy <= r; dy += size * 0.8) spots.push([x + dx, y + dy, 6]);
 				for (const [cx, cy, cost] of spots) {
 					const reach = Math.max(Math.abs(cy - h / 2 - stage.y), Math.abs(cy + h / 2 - stage.y)), room = Math.sqrt(Math.max(0, (stage.r * 0.965) ** 2 - reach ** 2)) - w / 2;
 					if (room < 0) continue;
-					const x = clamp(cx, stage.x - room, stage.x + room), box: [number, number, number, number] = [x - w / 2 - 3, cy - h / 2 - 1, x + w / 2 + 3, cy + h / 2 + 1];
-					const overlap = (b: readonly number[], gap = 0) => box[0] < b[2]! && box[2] > b[0]! && box[1] - gap < b[3]! && box[3] + gap > b[1]!;
-					let total = cost + extra + cut + Math.abs(x - cx) / 10;
-					for (const [sx, sy, w2] of stars) if (sx > box[0] - 2 && sx < box[2] + 2 && sy > box[1] - 2 && sy < box[3] + 2) total += w2;
-					// Two titles on top of each other would read as one.
+					const x = clamp(cx, stage.x - room, stage.x + room), box: Box = [x - w / 2 - 3, cy - h / 2 - 1, x + w / 2 + 3, cy + h / 2 + 1];
+					const overlap = (b: Box, gap = 0) => box[0] < b[2] && box[2] > b[0] && box[1] - gap < b[3] && box[3] + gap > b[1];
+					let total = cost + extra + Math.abs(x - cx) / 10;
+					for (const [sx, sy, cost] of close) if (sx > box[0] - 2 && sx < box[2] + 2 && sy > box[1] - 2 && sy < box[3] + 2) total += cost;
+					// Two names on top of each other would read as one.
 					for (const other of taken) if (overlap(other, size)) total += overlap(other) ? 80 : 12;
-					// A title beside a neighbour would name the wrong lesson.
-					sky.lessons.forEach((other, i) => {
-						if (i !== lesson && Math.hypot(X(other.x) - x, Y(other.y) - cy) < Math.hypot(X(l.x) - x, Y(l.y) - cy) * 0.9) total += 9;
-					});
-					if (!best || total < best.cost) best = { cost: total, label: { lesson, lines, x, y: cy }, box };
+					if (best && total >= best.cost) continue;
+					if (borders.some(line => crosses(line, box))) total += 6;
+					for (const end of [x - w / 2, x + w / 2]) if (outside(end, cy)) total += 6;
+					// In a neighbour's area it would name the wrong one.
+					if ((!best || total < best.cost) && !outside(x, cy)) best = { cost: total, label: { lessons, lines, x: view.x + (x - stage.x) / k, y: view.y + (cy - stage.y) / k }, box };
 				}
 			}
-			if (!best || best.cost > 60) continue;
-			taken.push(best.box);
-			labels.push(best.label);
+			return best;
+		};
+		// A name without room goes first in the next try.
+		let order = [...named].sort((a, b) => weight(b) - weight(a)), labels: Label[] = [];
+		for (let tries = 0; tries < 4; tries++) {
+			const taken: Box[] = [], found: Label[] = [], missed: typeof order = [];
+			for (const next of order) {
+				const best = place(next, taken);
+				if (best && best.cost < 80) { found.push(best.label); taken.push(best.box); } else missed.push(next);
+			}
+			if (found.length > labels.length) labels = found;
+			if (!missed.length) break;
+			order = [...missed, ...order.filter(next => !missed.includes(next))];
 		}
 		ctx.restore();
 		return labels;
@@ -443,18 +509,18 @@ export class SkyPainter {
 		});
 	}
 
-	private paintLabels(lens: ReturnType<SkyPainter["lens"]>, at: number, hover?: number) {
-		const { ctx, sky, stage, tones } = this, size = this.labelSize, base = stage.r / sky.radius * 0.97;
+	private paintLabels(labels: Label[], lens: ReturnType<SkyPainter["lens"]>, at: number, alpha: number, hover?: number) {
+		if (alpha < 0.1) return;
+		const { ctx, sky, tones } = this, size = this.labelSize;
 		ctx.font = this.labelFont();
 		ctx.textAlign = "center";
 		ctx.textBaseline = "middle";
 		ctx.lineJoin = "round";
 		ctx.fillStyle = tones.text;
-		for (const label of this.labels) {
-			const l = sky.lessons[label.lesson]!, age = clamp((at - l.at) / Math.max(0.5, sky.today * 0.02), 0, 1);
-			ctx.globalAlpha = (1 - lens.near) ** 2 * age * (hover === undefined || hover === label.lesson ? hover === undefined ? 0.86 : 1 : 0.5);
-			if (ctx.globalAlpha < 0.01) continue;
-			this.write(label.lines, lens.X((label.x - stage.x) / base), lens.Y((label.y - stage.y) / base), size, size * 0.42);
+		for (const { lessons, lines, x, y } of labels) {
+			const from = Math.min(...lessons.map(i => sky.lessons[i]!.at)), age = clamp((at - from) / Math.max(0.5, sky.today * 0.02), 0, 1);
+			ctx.globalAlpha = alpha ** 2 * age * (hover === undefined ? 0.86 : lessons.includes(hover) ? 1 : 0.5);
+			if (ctx.globalAlpha >= 0.01) this.write(lines, lens.X(x), lens.Y(y), size, size * 0.42);
 		}
 	}
 
@@ -465,7 +531,6 @@ export class SkyPainter {
 		const view = closeUp(sky, index), lens = this.lens({ at, from: view, to: view, flight: 1, flare: false }), star = 2.25 * lens.size, size = this.nameSize;
 		const stars = topics.map(t => [lens.X(t.x), lens.Y(t.y)] as const);
 		const rank = (i: number) => topics[i]!.id === next ? 0 : topics[i]!.level !== "unscored" ? 1 : 2;
-		type Box = readonly [number, number, number, number];
 		const place = (i: number, taken: Box[]) => {
 			const topic = topics[i]!, [sx, sy] = stars[i]!, gap = star * (topic.id === next ? 2.6 : topic.level === "confirmed" ? 2.8 : 1.9) + 6;
 			let best: { cost: number; name: Name; box: Box } | undefined;
@@ -540,7 +605,7 @@ export class SkyPainter {
 	}
 
 	/** The rim is the calendar: one mark per slot, as long as the work saved in
-	 * it. In a close-up only that lesson's share stays lit. */
+	 * it. Only the share of the lessons in focus stays lit. */
 	private dial(frame: Frame, t: number) {
 		const { ctx, sky, stage, tones, fonts } = this, { x, y, r, band, tall } = stage, outer = r + band, foot = outer + 3;
 		const angle = (slot: number) => dialAngle(sky, slot), on = (a: number, radius: number) => [x + Math.cos(a) * radius, y + Math.sin(a) * radius] as const;
@@ -587,7 +652,7 @@ export class SkyPainter {
 			begin = slot;
 		}
 
-		const width = clamp(turn / sky.size * foot * 0.42, 1, 3.6), share = (lesson: number, slot: number, all: number) => lesson < 0 ? all : this.work[lesson]![slot] ?? 0;
+		const width = clamp(turn / sky.size * foot * 0.42, 1, 3.6), share = ({ lessons }: Camera, slot: number, all: number) => lessons.length ? lessons.reduce((sum, i) => sum + (this.work[i]![slot] ?? 0), 0) : all;
 		for (let slot = 0; slot < sky.size; slot++) {
 			const a = angle(slot + 0.5), [ideas, answers] = sky.slots[slot] ?? [0, 0], all = ideas + answers;
 			if (!all) {
@@ -597,7 +662,7 @@ export class SkyPainter {
 				spoke(a, foot, foot + 2.4);
 				continue;
 			}
-			const length = (n: number) => n && Math.max(3, n / this.tallest * tall), own = lerp(length(share(frame.from.lesson, slot, all)), length(share(frame.to.lesson, slot, all)), t);
+			const length = (n: number) => n && Math.max(3, n / this.tallest * tall), own = lerp(length(share(frame.from, slot, all)), length(share(frame.to, slot, all)), t);
 			const past = slot < frame.at;
 			ctx.strokeStyle = css(blend(tones.age, slot / Math.max(1, sky.today)));
 			ctx.lineWidth = width;
@@ -608,10 +673,11 @@ export class SkyPainter {
 		}
 
 		// Target dates
-		ctx.font = `600 ${clamp(band * 0.72, 10.5, 12)}px ${fonts.sans}`;
+		const small = clamp(band * 0.72, 10.5, 12);
+		ctx.font = `600 ${small}px ${fonts.sans}`;
 		let last = -Infinity;
 		for (const mark of sky.marks) {
-			const focus = sky.lessons[frame.to.lesson]?.id, mine = !focus || mark.lessons.includes(focus), a = angle(mark.slot + 0.5), tip = on(a, foot + 9), side = Math.cos(a);
+			const { lessons } = frame.to, mine = !lessons.length || lessons.some(i => mark.lessons.includes(sky.lessons[i]!.id)), a = angle(mark.slot + 0.5), tip = on(a, foot + 9), side = Math.cos(a);
 			ctx.globalAlpha = mine ? 1 : lerp(1, 0.25, t);
 			ctx.strokeStyle = ctx.fillStyle = tones.text;
 			ctx.lineWidth = 1.1;
@@ -622,9 +688,11 @@ export class SkyPainter {
 			if ((a - last) * foot < 38) continue;
 			last = a;
 			const text = dateText(new Date(mark.date + "T12:00:00"), { day: "numeric", month: "short" });
-			const [tx, ty] = on(a, foot + 16), w = ctx.measureText(text).width;
+			const [tx, ty] = on(a, foot + 16), w = ctx.measureText(text).width, beside = side < 0 ? tx - w : tx, x = clamp(beside, 2, stage.width - w - 2);
+			// Without room beside its pin, the date steps aside.
+			const y = Math.abs(x - beside) < 4 ? ty : tip[1] + (Math.sin(a) < 0 ? -small : small);
 			ctx.textAlign = "left";
-			ctx.fillText(text, clamp(side < 0 ? tx - w : tx, 2, stage.width - w - 2), clamp(ty, 8, stage.height - 8));
+			ctx.fillText(text, x, clamp(y, 8, stage.height - 8));
 		}
 
 		const knob = Math.min(11, band * 0.78) * (frame.held ? 1.2 : 1), [kx, ky] = on(angle(Math.min(sky.size, frame.at)), r + band / 2);
@@ -644,22 +712,24 @@ export class SkyPainter {
 		ctx.fill();
 	}
 
-	/** What a pointer touches. Stars win over the constellation around them. */
+	/** What a pointer touches. Stars win over the area around them. */
 	hit(px: number, py: number, camera: Camera, at: number): Hit | "dial" | undefined {
 		const { sky, stage } = this, away = Math.hypot(px - stage.x, py - stage.y);
 		if (away > stage.r + stage.band + stage.tall + 6) return;
 		if (away > stage.r - 5) return "dial";
-		const { X, Y, size } = this.lens({ at, from: camera, to: camera, flight: 1, flare: false });
+		const { X, Y, size, k } = this.lens({ at, from: camera, to: camera, flight: 1, flare: false });
 		let found: Hit | undefined, nearest = Infinity;
 		const offer = (hit: Hit, x: number, y: number, reach: number) => {
 			const d = Math.hypot(X(x) - px, Y(y) - py);
 			if (d < reach && d - reach * 0.3 < nearest) { nearest = d - reach * 0.3; found = hit; }
 		};
-		sky.ideas.forEach((i, idea) => { if (i.at <= at && (camera.lesson < 0 || camera.lesson === i.lesson)) offer({ lesson: i.lesson, idea }, i.x, i.y, 7); });
-		sky.lessons.forEach((l, lesson) => { if (l.at <= at && (camera.lesson < 0 || camera.lesson === lesson)) l.topics.forEach((t, topic) => offer({ lesson, topic }, t.x, t.y, Math.max(8, 4 * size))); });
-		if (found || camera.lesson >= 0) return found;
-		const lesson = sky.lessons.findIndex(l => l.at <= at && Math.hypot(X(l.x) - px, Y(l.y) - py) < l.r * stage.r / sky.radius);
-		return lesson < 0 ? undefined : { lesson };
+		sky.ideas.forEach((i, idea) => { if (i.at <= at && within(camera, i.lesson)) offer({ lesson: i.lesson, idea }, i.x, i.y, 7); });
+		sky.lessons.forEach((l, lesson) => { if (l.at <= at && within(camera, lesson)) l.topics.forEach((t, topic) => offer({ lesson, topic }, t.x, t.y, Math.max(8, 4 * size))); });
+		if (found || camera.lessons.length === 1) return found;
+		const lesson = lessonAt(sky, camera.x + (px - stage.x) / k, camera.y + (py - stage.y) / k);
+		// From afar the whole area answers, as soon as one of its lessons is there.
+		const area = camera.lessons.length ? [lesson] : sky.subjects.find(s => s.lessons.includes(lesson))!.lessons;
+		return within(camera, lesson) && area.some(i => sky.lessons[i]!.at <= at) ? { lesson } : undefined;
 	}
 
 	place(hit: Hit, camera: Camera): [number, number] {

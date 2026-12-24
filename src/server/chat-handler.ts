@@ -65,11 +65,14 @@ import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
+import { activeProblemOf, hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { targetInstructions } from "../core/session-target.ts";
 import { recallTurn } from "./retention.ts";
-import { composeInstructions, lessonSourcePrompt } from "../agent/teacher-agent.ts";
+import { composeInstructions } from "../agent/teacher-agent.ts";
+import { lessonSourcePrompt } from "../agent/lesson-source-prompt.ts";
+import { sessionFiling } from "./session-filing.ts";
+import { sessionFolders } from "./source-organization.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
@@ -853,6 +856,9 @@ export async function handleChatInput(
 		recall: teaching && record.kind !== "practice" && input.type !== "steers"
 			? recallTurn({ ...record, messages: agentMessages }) : undefined,
 		lessonSources: record.lessonSources,
+		// A new session is named and filed before the lesson or the first
+		// problem, and never while one is being worked on.
+		filing: course || teaching || activeProblemOf(agentMessages) ? undefined : sessionFiling(chatId),
 		pluginContributions,
 		engine,
 		callPurpose,
@@ -968,7 +974,7 @@ export async function handleChatInput(
 							spawn: (job, input) => void jobRunner.runJob(job.id, input),
 							searchAvailable,
 						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, folders: sessionFolders } } : {}),
 					},
 					agentOpts,
 				)
@@ -999,7 +1005,7 @@ export async function handleChatInput(
 						// The map reader (wave 7): the prober reads the learner's
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, folders: sessionFolders } : {}),
 					},
 					agentOpts,
 				);

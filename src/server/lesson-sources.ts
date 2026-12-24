@@ -145,8 +145,10 @@ export async function folderSources(body: Input) {
 }
 
 /** Both transports take the same snapshot. No await between checking a
- * folder, creating the session and placing it in the current organization. */
-export async function createWithSources(title: string, kind: "practice" | undefined, body: Input) {
+ * folder, creating the session and placing it in the current organization.
+ * The tutor settles whatever the learner left open (core/session-filing.ts):
+ * the name unless they typed one, the folder unless they chose one. */
+export async function createWithSources(title: string, kind: "practice" | undefined, body: Input, named = false) {
 	try {
 		const state = body.folderId == null ? undefined : stores.sourceOrganizationStore.read();
 		const folder = state?.folders.find(f => f.id === body.folderId);
@@ -163,7 +165,8 @@ export async function createWithSources(title: string, kind: "practice" | undefi
 		const date = body.targetDate;
 		if (date !== undefined && (kind || !validTarget(date) || date <= studyDate(Date.now())))
 			return error("Choose a target date after today or leave it blank.");
-		const chat = stores.chatStore.createChat(title, kind, undefined, sources, date);
+		const chat = stores.chatStore.createChat(title, kind, undefined, sources, date,
+			[...(named ? [] : ["name" as const]), ...(folder ? [] : ["folder" as const])]);
 		if (latest && target) {
 			latest.placements[chat.id] = { folderId: target.id };
 			try { stores.sourceOrganizationStore.write(latest); }

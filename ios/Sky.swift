@@ -76,11 +76,21 @@ extension Sky {
         }
         return end
     }
-    /// Mock exams are not study topics, as in the session plan.
-    func counts(_ at: Double, lesson: Int? = nil) -> (ideas: Int, started: Int, topics: Int) {
-        let topics = (lesson.map { [lessons[$0]] } ?? lessons).flatMap(\.study)
-        return (ideas.lazy.filter { $0.at <= at && (lesson == nil || $0.lesson == lesson) }.count,
+    /// Counts for some lessons, or for all of them without any. Mock exams
+    /// are not study topics, as in the session plan.
+    func counts(_ at: Double, _ only: [Int] = []) -> (ideas: Int, started: Int, topics: Int) {
+        let topics = (only.isEmpty ? lessons : only.map { lessons[$0] }).flatMap(\.study)
+        return (ideas.lazy.filter { $0.at <= at && (only.isEmpty || only.contains($0.lesson)) }.count,
                 topics.lazy.filter { $0.level(at) != nil }.count, topics.count)
+    }
+    /// The lesson in whose room a point of the disc lies.
+    func lesson(_ x: Double, _ y: Double) -> Int {
+        func away(_ l: Lesson) -> Double { (l.x - x) * (l.x - x) + (l.y - y) * (l.y - y) - l.r * l.r }
+        return lessons.indices.min { away(lessons[$0]) < away(lessons[$1]) } ?? 0
+    }
+    /// Without folders every lesson is a subject of its own.
+    var areas: [Subject] {
+        subjects ?? lessons.enumerated().map { Subject(id: $1.id, name: $1.title, x: $1.x, y: $1.y, r: $1.r, lessons: [$0]) }
     }
     /// Calendar days from today to a target date.
     static func days(until target: String) -> Int? {
@@ -96,8 +106,10 @@ extension Sky.Topic {
 
 struct SkyCamera: Equatable {
     var x = 0.0, y = 0.0, zoom = 1.0
-    /// The constellation in focus, or -1 for the whole sky.
-    var lesson = -1
+    /// In focus: one lesson in a close-up, all of a subject, or none for the
+    /// whole sky.
+    var lessons: [Int] = []
+    func shows(_ lesson: Int) -> Bool { lessons.isEmpty || lessons.contains(lesson) }
 }
 struct SkyFrame {
     var at: Double
@@ -107,6 +119,8 @@ struct SkyFrame {
     /// New ideas flare while time moves.
     var flare = false, held = false
     var topic: Int?, idea: Int?
+    /// The one lesson of a close-up.
+    var lesson: Int? { to.lessons.count == 1 ? to.lessons[0] : nil }
 }
 enum SkyHit: Equatable { case dial(Double), lesson(Int), topic(Int, Int), idea(Int), empty }
 
@@ -118,7 +132,8 @@ final class SkyScene {
     let side: Double, dark: Bool
     let r, band, tall: Double
     private var c: Double { side / 2 }
-    private struct Label { let lesson: Int; let lines: [String]; let x, y: Double }
+    /// The name of a subject or of one lesson, placed on the sky.
+    private struct Label { let lessons: [Int]; let lines: [String]; let x, y: Double }
     private typealias Box = (left: Double, top: Double, right: Double, bottom: Double)
     private let ages, glows, disc: [RGB]
     private let bulk, age: [Double]
@@ -129,7 +144,10 @@ final class SkyScene {
     private let parts: [(name: String, begin: Int, end: Int)]
     /// Target dates as the rim writes them
     private let targets: [String]
+    let areas: [Sky.Subject]
     private var labels: [Label] = []
+    /// Session names for the subjects opened so far.
+    private var titles: [[Int]: [Label]] = [:]
     private let text, sub: Color
 
     init(sky: Sky, side: Double, dark: Bool) {
@@ -155,22 +173,31 @@ final class SkyScene {
         let turns = [0] + dates.indices.dropFirst().filter { names[$0] != names[$0 - 1] } + [sky.size]
         parts = zip(turns, turns.dropFirst()).map { (dates[$0].formatted(years ? .dateTime.year() : .dateTime.month(.abbreviated)).uppercased(), $0, $1) }
         targets = sky.marks.map { SessionTargetPicker.formatter.date(from: $0.date)?.formatted(.dateTime.day().month(.abbreviated)) ?? $0.date }
-        labels = placeLabels()
+        areas = sky.areas
+        labels = placeLabels(SkyCamera(), areas.map { ($0.name, $0.lessons) })
     }
 
     func closeUp(_ index: Int) -> SkyCamera {
         guard sky.lessons.indices.contains(index) else { return SkyCamera() }
         let l = sky.lessons[index]
         let reach = (l.topics.map { hypot($0.x - l.x, $0.y - l.y) } + sky.ideas.filter { $0.lesson == index }.map { hypot($0.x - l.x, $0.y - l.y) }).max() ?? 0
-        return SkyCamera(x: l.x, y: l.y, zoom: max(1, sky.radius / (max(30, reach) + 11)), lesson: index)
+        return SkyCamera(x: l.x, y: l.y, zoom: max(1, sky.radius / (max(30, reach) + 11)), lessons: [index])
+    }
+    func view(_ area: Sky.Subject) -> SkyCamera {
+        area.lessons.count == 1 ? closeUp(area.lessons[0]) : SkyCamera(x: area.x, y: area.y, zoom: max(1, sky.radius / area.r), lessons: area.lessons)
     }
 
     /// Lens for a frame. Star sizes grow slower than the distances between them.
     private struct Lens {
-        let t, x, y, zoom, k, size, line, near, c: Double
-        let from, to: Int
+        let t, x, y, zoom, k, size, line, c: Double
+        let from, to: SkyCamera
+        /// How far this is into a subject or lesson, and into a lesson alone.
+        var deep: Double { mix(from.lessons.isEmpty ? 0 : 1, to.lessons.isEmpty ? 0 : 1, t) }
+        var near: Double { mix(from.lessons.count == 1 ? 1 : 0, to.lessons.count == 1 ? 1 : 0, t) }
         func point(_ px: Double, _ py: Double) -> CGPoint { CGPoint(x: c + (px - x) * k, y: c + (py - y) * k) }
-        func clear(_ lesson: Int) -> Double { mix(from < 0 || from == lesson ? 1 : 0.14, to < 0 || to == lesson ? 1 : 0.14, t) }
+        /// The place in the sky under a point of the screen.
+        func place(_ px: Double, _ py: Double) -> (x: Double, y: Double) { (x + (px - c) / k, y + (py - c) / k) }
+        func clear(_ lesson: Int) -> Double { mix(from.shows(lesson) ? 1 : 0.14, to.shows(lesson) ? 1 : 0.14, t) }
     }
     private func lens(_ f: SkyFrame) -> Lens {
         let t = f.flight < 0.5 ? 4 * pow(f.flight, 3) : 1 - pow(-2 * f.flight + 2, 3) / 2
@@ -179,13 +206,12 @@ final class SkyScene {
         let s = f.to.zoom >= f.from.zoom ? 1 - (1 - t) * f.from.zoom / zoom : t * f.to.zoom / zoom
         let unit = pow(r / 160, 0.85) * min(1.6, max(0.45, pow(260 / sky.radius, 0.6)))
         return Lens(t: t, x: mix(f.from.x, f.to.x, s), y: mix(f.from.y, f.to.y, s), zoom: zoom, k: r / sky.radius * 0.97 * zoom,
-                    size: unit * pow(zoom, 0.52), line: unit * pow(zoom, 0.4),
-                    near: mix(f.from.lesson < 0 ? 0 : 1, f.to.lesson < 0 ? 0 : 1, t), c: c, from: f.from.lesson, to: f.to.lesson)
+                    size: unit * pow(zoom, 0.52), line: unit * pow(zoom, 0.4), c: c, from: f.from, to: f.to)
     }
     /// Where an interrupted flight has got to.
     func camera(_ f: SkyFrame) -> SkyCamera {
         let l = lens(f)
-        return SkyCamera(x: l.x, y: l.y, zoom: l.zoom, lesson: f.to.lesson)
+        return SkyCamera(x: l.x, y: l.y, zoom: l.zoom, lessons: f.to.lessons)
     }
 
     func draw(_ context: inout GraphicsContext, _ frame: SkyFrame) {
@@ -206,6 +232,16 @@ final class SkyScene {
         inner.fill(round, with: .radialGradient(Gradient(stops: [.init(color: Color(air, 0), location: 0), .init(color: Color(air, 0.22 * strength), location: 0.55),
             .init(color: Color(air, strength), location: 1)]), center: centre, startRadius: r * 0.8, endRadius: r))
 
+        // Borders between subjects, as on a star atlas
+        if lens.deep < 1, let borders = sky.borders {
+            inner.opacity = 0.34 * (1 - lens.deep)
+            inner.stroke(Path { path in
+                for line in borders {
+                    path.move(to: lens.point(line[0], line[1]))
+                    path.addLine(to: lens.point(line[2], line[3]))
+                }
+            }, with: .color(text), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3.5]))
+        }
         // Reasoning chains
         for across in [false, true] {
             for link in links where link.across == across && link.at <= at {
@@ -238,8 +274,14 @@ final class SkyScene {
             inner.opacity = lens.clear(index)
             for topic in lesson.topics { mark(inner, lens.point(topic.x, topic.y), star, ring, topic.level(at), lens.line) }
         }
-        if lens.near < 1 { paintLabels(inner, lens, at) }
-        if frame.to.lesson >= 0 && lens.near > 0.6 { nameTopics(inner, lens, frame, (lens.near - 0.6) / 0.4, star, ring) }
+        inner.opacity = 1
+        paintLabels(inner, labels, lens, at, 1 - lens.deep)
+        if frame.from.lessons == frame.to.lessons { paintLabels(inner, titles(frame.to), lens, at, 1) }
+        else {
+            paintLabels(inner, titles(frame.from), lens, at, 1 - lens.t)
+            paintLabels(inner, titles(frame.to), lens, at, lens.t)
+        }
+        if let lesson = frame.lesson, lens.near > 0.6 { nameTopics(inner, lesson, lens, frame, (lens.near - 0.6) / 0.4, star, ring) }
         point(inner, frame, lens, star)
         dial(context, frame, lens.t)
     }
@@ -286,8 +328,8 @@ final class SkyScene {
             }
             top.stroke(circle(lens.point(sky.ideas[i].x, sky.ideas[i].y), bulk[i] * lens.size * 1.3 + 4), with: .color(text), lineWidth: 1.4)
         }
-        if let i = frame.topic, frame.to.lesson >= 0 {
-            let topic = sky.lessons[frame.to.lesson].topics[i]
+        if let i = frame.topic, let lesson = frame.lesson {
+            let topic = sky.lessons[lesson].topics[i]
             top.stroke(circle(lens.point(topic.x, topic.y), star * 2.5), with: .color(text), lineWidth: 1.4)
         }
     }
@@ -360,51 +402,117 @@ final class SkyScene {
         return lines
     }
 
-    /// Titles sit just above their constellation, clear of stars and of each
-    /// other. Crowded skies drop the titles that find no room.
-    private func placeLabels() -> [Label] {
-        let lens = lens(SkyFrame(at: 0)), font = labelFont, size = font.pointSize
-        let stars = sky.ideas.map { (lens.point($0.x, $0.y), 0.6) } + sky.lessons.flatMap { $0.topics.map { (lens.point($0.x, $0.y), $0.steps.isEmpty ? 0.6 : 12) } }
-        let homes = sky.lessons.map { lens.point($0.x, $0.y) }
-        func weight(_ l: Sky.Lesson) -> Int { l.topics.isEmpty ? -1 : l.topics.filter { !$0.steps.isEmpty }.count }
-        var taken: [Box] = [], placed: [Label] = []
-        for (index, lesson) in sky.lessons.enumerated().sorted(by: { (weight($1.element), $0.offset) < (weight($0.element), $1.offset) }) {
-            let own = lesson.topics.isEmpty ? sky.ideas.filter { $0.lesson == index }.map { lens.point($0.x, $0.y) } : lesson.topics.map { lens.point($0.x, $0.y) }
-            guard let left = own.map(\.x).min(), let right = own.map(\.x).max(), let top = own.map(\.y).min(), let bottom = own.map(\.y).max() else { continue }
-            var best: (cost: Double, label: Label, box: Box)?
-            for (most, rows, extra) in [(size * 11, 2, 0.0), (size * 8, 2, 1.5), (size * 6.5, 1, 4)] {
-                let lines = wrap(lesson.title, most, rows, font), w = lines.map { width($0, font) }.max()!, h = Double(lines.count) * size * 1.14
-                // A cut title says less, so it has to save more stars.
-                let cut = lines.last!.hasSuffix("…") ? 24 * (1 - Double(lines.joined(separator: " ").count) / Double(lesson.title.count)) : 0
-                var spots: [(Double, Double, Double)] = []
-                for lift in [size * 0.6, size * 1.1] {
-                    for shift in [0, -0.22, 0.22, -0.45, 0.45] {
-                        spots.append(((left + right) / 2 + shift * (right - left), top - lift - h / 2, abs(shift) * 2))
-                        spots.append(((left + right) / 2 + shift * (right - left), bottom + lift + h / 2, 2.5 + abs(shift) * 2))
+    private func titles(_ view: SkyCamera) -> [Label] {
+        guard view.lessons.count > 1 else { return [] }
+        if let known = titles[view.lessons] { return known }
+        // An interrupted flight names its lessons where they will come to rest.
+        let rest = areas.first { $0.lessons == view.lessons }.map(self.view) ?? view
+        let placed = placeLabels(rest, view.lessons.map { (sky.lessons[$0].title, [$0]) })
+        titles[view.lessons] = placed
+        return placed
+    }
+
+    /// Whether a line passes through a box.
+    private static func crosses(_ a: CGPoint, _ b: CGPoint, _ box: Box) -> Bool {
+        var from = 0.0, to = 1.0
+        let sides: [(Double, Double)] = [(a.x - b.x, a.x - box.left), (b.x - a.x, box.right - a.x), (a.y - b.y, a.y - box.top), (b.y - a.y, box.bottom - a.y)]
+        for (step, room) in sides {
+            if step == 0 { if room < 0 { return false } }
+            else if step < 0 { from = max(from, room / step) } else { to = min(to, room / step) }
+        }
+        return from < to
+    }
+
+    private typealias Placed = (cost: Double, label: Label, box: Box)
+    /// Names sit just above their constellations, clear of stars, of borders
+    /// and of each other. Without room there, they move within their own area,
+    /// and cross its border last. Crowded skies drop the names that are left.
+    private func placeLabels(_ view: SkyCamera, _ named: [(name: String, lessons: [Int])]) -> [Label] {
+        let lens = lens(SkyFrame(at: 0, from: view, to: view)), font = labelFont, size = font.pointSize
+        var stars: [(p: CGPoint, load: Double)] = sky.ideas.map { (lens.point($0.x, $0.y), 0.6) }
+        for lesson in sky.lessons { stars += lesson.topics.map { (lens.point($0.x, $0.y), $0.steps.isEmpty ? 1.2 : 12) } }
+        let borders = view.lessons.isEmpty ? (sky.borders ?? []).map { (lens.point($0[0], $0[1]), lens.point($0[2], $0[3])) } : []
+
+        func place(_ name: String, _ lessons: [Int], _ taken: [Box]) -> Placed? {
+            var own: [CGPoint] = []
+            for i in lessons {
+                let topics = sky.lessons[i].topics
+                own += topics.isEmpty ? sky.ideas.filter { $0.lesson == i }.map { lens.point($0.x, $0.y) } : topics.map { lens.point($0.x, $0.y) }
+            }
+            guard let left = own.map(\.x).min(), let right = own.map(\.x).max(), let top = own.map(\.y).min(), let bottom = own.map(\.y).max() else { return nil }
+            let rooms = lessons.map { (at: lens.point(sky.lessons[$0].x, sky.lessons[$0].y), r: sky.lessons[$0].r * lens.k + size) }
+            let close = stars.filter { star in rooms.contains { hypot(star.p.x - $0.at.x, star.p.y - $0.at.y) < $0.r + size * 6 } }
+            func outside(_ x: Double, _ y: Double) -> Bool {
+                let p = lens.place(x, y)
+                return !lessons.contains(sky.lesson(p.x, p.y))
+            }
+            let texts = [(11.0, 0.0), (8, 1.5), (6, 2)].map { most, extra in
+                let lines = wrap(name, size * most, 2, font)
+                // A cut name says less, so it has to save more stars.
+                let cut = lines.last!.hasSuffix("…") ? 60 * (1 - Double(lines.joined(separator: " ").count) / Double(name.count)) : 0
+                return (lines: lines, w: lines.map { width($0, font) }.max()!, h: Double(lines.count) * size * 1.14, extra: extra + cut)
+            }
+            var best: Placed?
+            for beside in [true, false] {
+                if !beside, let best, best.cost < 9 { break }
+                for (lines, w, h, extra) in texts {
+                    var spots: [(x: Double, y: Double, cost: Double)] = []
+                    if beside {
+                        for lift in [size * 0.6, size * 1.1] {
+                            for shift in [0, -0.22, 0.22, -0.45, 0.45] {
+                                let x = (left + right) / 2 + shift * (right - left)
+                                spots.append((x, top - lift - h / 2, abs(shift) * 2))
+                                spots.append((x, bottom + lift + h / 2, 2.5 + abs(shift) * 2))
+                            }
+                        }
+                        for p in own { spots += [(p.x, p.y - h / 2 - size * 0.75, 3.5), (p.x, p.y + h / 2 + size * 0.75, 4.5)] }
+                    } else {
+                        for room in rooms {
+                            for dx in stride(from: -room.r, through: room.r, by: size * 1.2) {
+                                for dy in stride(from: -room.r, through: room.r, by: size * 0.8) { spots.append((room.at.x + dx, room.at.y + dy, 6)) }
+                            }
+                        }
                     }
-                }
-                for p in own { spots += [(p.x, p.y - h / 2 - size * 0.75, 3.5), (p.x, p.y + h / 2 + size * 0.75, 4.5)] }
-                for (cx, cy, cost) in spots {
-                    let reach = max(abs(cy - h / 2 - c), abs(cy + h / 2 - c)), room = max(0, pow(r * 0.965, 2) - reach * reach).squareRoot() - w / 2
-                    if room < 0 { continue }
-                    let x = min(c + room, max(c - room, cx)), box: Box = (x - w / 2 - 3, cy - h / 2 - 1, x + w / 2 + 3, cy + h / 2 + 1)
-                    var total = cost + extra + cut + abs(x - cx) / 10
-                    for (p, load) in stars where p.x > box.left - 2 && p.x < box.right + 2 && p.y > box.top - 2 && p.y < box.bottom + 2 { total += load }
-                    // Two titles on top of each other would read as one.
-                    for other in taken where box.left < other.right && box.right > other.left && box.top - size < other.bottom && box.bottom + size > other.top {
-                        total += box.top < other.bottom && box.bottom > other.top ? 80 : 12
+                    for (cx, cy, cost) in spots {
+                        let reach = max(abs(cy - h / 2 - c), abs(cy + h / 2 - c)), room = max(0, pow(r * 0.965, 2) - reach * reach).squareRoot() - w / 2
+                        if room < 0 { continue }
+                        let x = min(c + room, max(c - room, cx)), box: Box = (x - w / 2 - 3, cy - h / 2 - 1, x + w / 2 + 3, cy + h / 2 + 1)
+                        var total = cost + extra + abs(x - cx) / 10
+                        for star in close where star.p.x > box.left - 2 && star.p.x < box.right + 2 && star.p.y > box.top - 2 && star.p.y < box.bottom + 2 { total += star.load }
+                        // Two names on top of each other would read as one.
+                        for other in taken where box.left < other.right && box.right > other.left && box.top - size < other.bottom && box.bottom + size > other.top {
+                            total += box.top < other.bottom && box.bottom > other.top ? 80 : 12
+                        }
+                        if let best, total >= best.cost { continue }
+                        if borders.contains(where: { Self.crosses($0.0, $0.1, box) }) { total += 6 }
+                        for end in [x - w / 2, x + w / 2] where outside(end, cy) { total += 6 }
+                        // In a neighbour's area it would name the wrong one.
+                        if total < best?.cost ?? .infinity, !outside(x, cy) {
+                            let p = lens.place(x, cy)
+                            best = (total, Label(lessons: lessons, lines: lines, x: p.x, y: p.y), box)
+                        }
                     }
-                    // A title beside a neighbour would name the wrong lesson.
-                    let near = hypot(homes[index].x - x, homes[index].y - cy) * 0.9
-                    for (i, home) in homes.enumerated() where i != index && hypot(home.x - x, home.y - cy) < near { total += 9 }
-                    if total < best?.cost ?? .infinity { best = (total, Label(lesson: index, lines: lines, x: x, y: cy), box) }
                 }
             }
-            guard let best, best.cost <= 60 else { continue }
-            taken.append(best.box)
-            placed.append(best.label)
+            return best
         }
-        return placed
+
+        func weight(_ lessons: [Int]) -> Int {
+            lessons.reduce(0) { sum, i in sum + (sky.lessons[i].topics.isEmpty ? -1 : sky.lessons[i].topics.filter { !$0.steps.isEmpty }.count) }
+        }
+        // A name without room goes first in the next try.
+        let weights = named.map { weight($0.lessons) }
+        var order = named.indices.sorted { (weights[$1], $0) < (weights[$0], $1) }, labels: [Label] = []
+        for _ in 0..<4 {
+            var taken: [Box] = [], found: [Label] = [], missed: [Int] = []
+            for i in order {
+                if let best = place(named[i].name, named[i].lessons, taken), best.cost < 80 { found.append(best.label); taken.append(best.box) } else { missed.append(i) }
+            }
+            if found.count > labels.count { labels = found }
+            if missed.isEmpty { break }
+            order = missed + order.filter { !missed.contains($0) }
+        }
+        return labels
     }
 
     /// Writes with a soft edge, so words stay legible above the glow.
@@ -414,14 +522,15 @@ final class SkyScene {
         soft.addFilter(.shadow(color: Color(disc[1], 0.9), radius: 3))
         soft.drawLayer(content: paint)
     }
-    private func paintLabels(_ context: GraphicsContext, _ lens: Lens, _ at: Double) {
-        let font = labelFont, base = r / sky.radius * 0.97
+    private func paintLabels(_ context: GraphicsContext, _ labels: [Label], _ lens: Lens, _ at: Double, _ alpha: Double) {
+        guard alpha > 0.1, !labels.isEmpty else { return }
+        let font = labelFont
         write(context) { layer in
-            for label in self.labels {
-                let shown = min(1, max(0, (at - self.sky.lessons[label.lesson].at) / max(0.5, Double(self.sky.today) * 0.02)))
-                layer.opacity = pow(1 - lens.near, 2) * shown * 0.9
+            for label in labels {
+                let from = label.lessons.map { self.sky.lessons[$0].at }.min() ?? 0, shown = min(1, max(0, (at - from) / max(0.5, Double(self.sky.today) * 0.02)))
+                layer.opacity = alpha * alpha * shown * 0.9
                 if layer.opacity < 0.01 { continue }
-                let p = lens.point((label.x - self.c) / base, (label.y - self.c) / base)
+                let p = lens.point(label.x, label.y)
                 for (i, line) in label.lines.enumerated() {
                     layer.draw(Text(line).font(Font(font as CTFont)).foregroundColor(self.text),
                                at: CGPoint(x: p.x, y: p.y + (Double(i) - Double(label.lines.count - 1) / 2) * font.pointSize * 1.14))
@@ -476,8 +585,8 @@ final class SkyScene {
     }
     /// Started topics carry their name. The rest carry their plan number,
     /// where the ring has room for it.
-    private func nameTopics(_ context: GraphicsContext, _ lens: Lens, _ frame: SkyFrame, _ alpha: Double, _ star: Double, _ ring: Double) {
-        let lesson = sky.lessons[frame.to.lesson], font = topicFont, size = font.pointSize
+    private func nameTopics(_ context: GraphicsContext, _ index: Int, _ lens: Lens, _ frame: SkyFrame, _ alpha: Double, _ star: Double, _ ring: Double) {
+        let lesson = sky.lessons[index], font = topicFont, size = font.pointSize
         var plain = context
         plain.opacity = alpha
         if let next = lesson.topics.first(where: { $0.id == lesson.next }) {
@@ -488,7 +597,7 @@ final class SkyScene {
                 plain.draw(Text("\(i + 1)").font(.system(size: min(size * 0.86, ring * 1.12), weight: .semibold)).foregroundColor(sub), at: lens.point(topic.x, topic.y))
             }
         }
-        let names = placeNames(frame.to.lesson, frame.at)
+        let names = placeNames(index, frame.at)
         write(plain) { layer in
             for name in names {
                 let topic = lesson.topics[name.topic], p = lens.point(topic.x, topic.y)
@@ -506,7 +615,7 @@ final class SkyScene {
     func knob(_ at: Double) -> CGPoint { on(sky.angle(min(Double(sky.size), at)), r + band / 2) }
 
     /// The rim is the calendar: one mark per slot, as long as the work saved
-    /// in it. In a close-up only that lesson's share stays lit.
+    /// in it. Only the share of the lessons in focus stays lit.
     private func dial(_ context: GraphicsContext, _ frame: SkyFrame, _ t: Double) {
         let outer = r + band, foot = outer + 3, centre = CGPoint(x: c, y: c)
         var top = context
@@ -537,7 +646,7 @@ final class SkyScene {
         }
 
         let line = min(3.6, max(1, turn / Double(sky.size) * foot * 0.42))
-        func own(_ lesson: Int, _ slot: Int, _ all: Int) -> Double { length(lesson < 0 ? all : work[lesson][slot] ?? 0) }
+        func own(_ view: SkyCamera, _ slot: Int, _ all: Int) -> Double { length(view.lessons.isEmpty ? all : view.lessons.reduce(0) { $0 + (work[$1][slot] ?? 0) }) }
         for slot in 0..<sky.size {
             let a = sky.angle(Double(slot) + 0.5), all = slot < sky.slots.count ? sky.slots[slot].reduce(0, +) : 0
             if all == 0 {
@@ -545,7 +654,7 @@ final class SkyScene {
                 top.stroke(spoke(a, foot, foot + 2.4), with: .color(sub), lineWidth: 0.8)
                 continue
             }
-            let colour = Color(blend(ages, Double(slot) / Double(max(1, sky.today)))), mine = mix(own(frame.from.lesson, slot, all), own(frame.to.lesson, slot, all), t)
+            let colour = Color(blend(ages, Double(slot) / Double(max(1, sky.today)))), mine = mix(own(frame.from, slot, all), own(frame.to, slot, all), t)
             top.opacity = 0.2
             top.stroke(spoke(a, foot, foot + length(all)), with: .color(colour), lineWidth: line)
             top.opacity = 1
@@ -553,18 +662,19 @@ final class SkyScene {
         }
 
         // Target dates
-        let small = UIFont.systemFont(ofSize: min(12, max(11, band * 0.72)), weight: .semibold), focus = frame.to.lesson < 0 ? nil : sky.lessons[frame.to.lesson].id
+        let small = UIFont.systemFont(ofSize: min(12, max(11, band * 0.72)), weight: .semibold), focus = Set(frame.to.lessons.map { sky.lessons[$0].id })
         var last = -Double.infinity
         for (mark, name) in zip(sky.marks, targets) {
             let a = sky.angle(Double(mark.slot) + 0.5), tip = on(a, foot + 9)
-            top.opacity = focus == nil || mark.lessons.contains(focus!) ? 1 : mix(1, 0.25, t)
+            top.opacity = focus.isEmpty || !focus.isDisjoint(with: mark.lessons) ? 1 : mix(1, 0.25, t)
             top.stroke(spoke(a, r, foot + 8), with: .color(text), lineWidth: 1.1)
             top.fill(circle(tip, 2.4), with: .color(text))
             if (a - last) * foot < 38 { continue }
             last = a
-            let w = width(name, small), p = on(a, foot + 16)
-            top.draw(Text(name).font(Font(small as CTFont)).foregroundColor(text),
-                     at: CGPoint(x: min(side - w - 2, max(2, cos(a) < 0 ? p.x - w : p.x)), y: min(side - 8, max(8, p.y))), anchor: .leading)
+            let w = width(name, small), p = on(a, foot + 16), beside = cos(a) < 0 ? p.x - w : p.x, x = min(side - w - 2, max(2, beside))
+            // Without room beside its pin, the date steps aside.
+            let y = abs(x - beside) < 4 ? p.y : tip.y + (sin(a) < 0 ? -1 : 1) * small.pointSize
+            top.draw(Text(name).font(Font(small as CTFont)).foregroundColor(text), at: CGPoint(x: x, y: min(side - 8, max(8, y))), anchor: .leading)
         }
 
         let size = min(13, band * 0.86) * (frame.held ? 1.25 : 1), p = knob(frame.at)
@@ -589,23 +699,24 @@ final class SkyScene {
 
     // MARK: Touch
 
-    /// What a finger touches. From afar that is a lesson, up close a star.
+    /// What a finger touches. From afar that is a lesson's area, up close a star.
     func hit(_ p: CGPoint, _ frame: SkyFrame) -> SkyHit {
         let away = hypot(p.x - c, p.y - c)
         if away > r - 4 { return away < r + band + tall + 6 ? .dial(sky.position(p.x - c, p.y - c)) : .empty }
         let lens = lens(frame), at = frame.at
-        if frame.to.lesson < 0 {
-            let reach = r / sky.radius
-            return sky.lessons.indices.filter { sky.lessons[$0].at <= at }.map { ($0, hypot(lens.point(sky.lessons[$0].x, sky.lessons[$0].y).x - p.x, lens.point(sky.lessons[$0].x, sky.lessons[$0].y).y - p.y) / (sky.lessons[$0].r * reach)) }
-                .min { $0.1 < $1.1 }.flatMap { $0.1 < 1.25 ? .lesson($0.0) : nil } ?? .empty
+        guard let index = frame.lesson else {
+            let place = lens.place(p.x, p.y), lesson = sky.lesson(place.x, place.y)
+            // A subject answers as soon as one of its lessons is there.
+            let area = frame.to.lessons.isEmpty ? areas.first { $0.lessons.contains(lesson) }?.lessons ?? [] : [lesson]
+            return frame.to.shows(lesson) && area.contains { sky.lessons[$0].at <= at } ? .lesson(lesson) : .empty
         }
         var found = SkyHit.empty, nearest = Double.infinity
         func offer(_ hit: SkyHit, _ x: Double, _ y: Double, _ reach: Double) {
             let q = lens.point(x, y), d = hypot(q.x - p.x, q.y - p.y)
             if d < reach && d - reach * 0.3 < nearest { nearest = d - reach * 0.3; found = hit }
         }
-        for (i, idea) in sky.ideas.enumerated() where idea.at <= at && idea.lesson == frame.to.lesson { offer(.idea(i), idea.x, idea.y, 16) }
-        for (i, topic) in sky.lessons[frame.to.lesson].topics.enumerated() { offer(.topic(frame.to.lesson, i), topic.x, topic.y, max(24, 4 * lens.size)) }
+        for (i, idea) in sky.ideas.enumerated() where idea.at <= at && idea.lesson == index { offer(.idea(i), idea.x, idea.y, 16) }
+        for (i, topic) in sky.lessons[index].topics.enumerated() { offer(.topic(index, i), topic.x, topic.y, max(24, 4 * lens.size)) }
         return found
     }
 }
@@ -669,13 +780,33 @@ private struct SkyMotion {
     }
 }
 
+/// What the sky shows up close.
+enum SkyFocus: Equatable {
+    case subject(String), lesson(String)
+    var id: String { switch self { case .subject(let id), .lesson(let id): id } }
+}
 enum SkyPick: Equatable { case topic(lesson: String, id: String), idea(String) }
+
+extension Sky {
+    /// Nil once it is no longer part of the sky.
+    func area(_ focus: SkyFocus?) -> Subject? { if case .subject(let id)? = focus { areas.first { $0.id == id } } else { nil } }
+    func lesson(_ focus: SkyFocus?) -> Int? { if case .lesson(let id)? = focus { lessons.firstIndex { $0.id == id } } else { nil } }
+    /// The lessons in focus, none for the whole sky.
+    func shown(_ focus: SkyFocus?) -> [Int] { lesson(focus).map { [$0] } ?? area(focus)?.lessons ?? [] }
+    func name(_ focus: SkyFocus?) -> String? { lesson(focus).map { lessons[$0].title } ?? area(focus)?.name }
+}
 
 struct SkyView: View {
     let sky: Sky
     /// The widest the chart may get.
     let disc: Double
-    @Binding var lesson: String?
+    let focus: SkyFocus?
+    /// The folders around a lesson.
+    let folder: (String) -> String?
+    /// Goes closer to a lesson.
+    let enter: (String) -> Void
+    /// The way back to where the sky showed more.
+    let out: (to: String, go: () -> Void)
     @Binding var pick: SkyPick?
     /// The page must not scroll while the dial is held.
     @Binding var held: Bool
@@ -687,7 +818,7 @@ struct SkyView: View {
     /// The time-lapse opens the view once per launch.
     @MainActor private static var played = false
 
-    private var index: Int? { sky.lessons.firstIndex { $0.id == lesson } }
+    private var shown: [Int] { sky.shown(focus) }
     private func scene(_ side: Double) -> SkyScene {
         if let scene = cache.scene, scene.side == side, scene.dark == (scheme == .dark), scene.sky == sky { return scene }
         let scene = SkyScene(sky: sky, side: side, dark: scheme == .dark)
@@ -702,7 +833,6 @@ struct SkyView: View {
                 heading(frame.at)
                 GeometryReader { space in chart(frame, max(120, min(space.size.width, space.size.height))) }
                     .aspectRatio(1, contentMode: .fit).frame(maxWidth: disc).id("disc").frame(maxWidth: .infinity)
-                    .overlay(alignment: .topLeading) { if index != nil { back } }
                     .overlay(alignment: .bottomTrailing) { play(frame.at) }
             }.onChange(of: clock.date) { _, now in motion.settle(now) }
         }
@@ -712,33 +842,35 @@ struct SkyView: View {
             Self.played = true
             if !still { replay(2.6) }
         }
-        .onChange(of: lesson) { fly() }
+        .onChange(of: focus) { fly() }
         .onChange(of: sky) { if motion.flight == nil { motion.to = camera() } }
         .onDisappear { motion.lapse = nil; motion.flight = nil }
     }
 
     private func frame(_ now: Date) -> SkyFrame {
         var frame = motion.frame(sky, now)
-        // A refreshed report can drop the lesson a flight was heading for.
-        if frame.from.lesson >= sky.lessons.count { frame.from = SkyCamera() }
-        if frame.to.lesson >= sky.lessons.count { frame.to = SkyCamera() }
-        guard frame.to.lesson >= 0 else { return frame }
+        // A refreshed report can drop the lessons a flight was heading for.
+        if frame.from.lessons.contains(where: { $0 >= sky.lessons.count }) { frame.from = SkyCamera() }
+        if frame.to.lessons.contains(where: { $0 >= sky.lessons.count }) { frame.to = SkyCamera() }
+        guard let lesson = frame.lesson else { return frame }
         switch pick {
-        case .topic(_, let id)?: frame.topic = sky.lessons[frame.to.lesson].topics.firstIndex { $0.id == id }
+        case .topic(_, let id)?: frame.topic = sky.lessons[lesson].topics.firstIndex { $0.id == id }
         case .idea(let id)?: frame.idea = sky.ideas.firstIndex { $0.id == id }
         case nil: break
         }
         return frame
     }
     private func camera() -> SkyCamera {
-        guard let index else { return SkyCamera() }
-        return (cache.scene ?? SkyScene(sky: sky, side: 320, dark: true)).closeUp(index)
+        let shown = shown
+        guard !shown.isEmpty else { return SkyCamera() }
+        let scene = cache.scene ?? SkyScene(sky: sky, side: 320, dark: true)
+        return shown.count == 1 ? scene.closeUp(shown[0]) : scene.areas.first { $0.lessons == shown }.map(scene.view) ?? SkyCamera()
     }
     private func fly() {
         let now = Date.now, frame = frame(now)
         motion.from = cache.scene?.camera(frame) ?? motion.to
         motion.to = camera()
-        motion.flight = still ? nil : .init(length: index == nil ? 0.62 : 0.78)
+        motion.flight = still ? nil : .init(length: motion.to.zoom < motion.from.zoom ? 0.62 : 0.78)
     }
     private func replay(_ length: TimeInterval = 3.4) {
         motion.at = nil
@@ -757,30 +889,43 @@ struct SkyView: View {
     }
 
     private func heading(_ at: Double) -> some View {
-        let counts = sky.counts(at, lesson: index), focus = index.map { sky.lessons[$0] }, date = date(at)
-        let topics = counts.topics == 0 ? nil : "\(counts.started) of \(counts.topics) \(focus == nil ? "planned topics" : counts.topics == 1 ? "topic" : "topics") started"
-        let line = [topics, focus == nil || (counts.ideas == 0 && topics != nil) ? nil : counted(counts.ideas, "idea")].compactMap { $0 }.joined(separator: ", ") + (date.map { " " + $0 } ?? "")
+        let title = sky.name(focus), counts = sky.counts(at, shown), date = date(at)
+        // The way back often names the folder already.
+        let place = sky.lesson(focus).flatMap { folder(sky.lessons[$0].id) }.flatMap { $0 == out.to ? nil : $0 + " · " }
+        let topics = counts.topics == 0 ? nil : "\(counts.started) of \(counts.topics) \(title == nil ? "planned topics" : counts.topics == 1 ? "topic" : "topics") started"
+        let line = (place ?? "") + [topics, title == nil || (counts.ideas == 0 && topics != nil) ? nil : counted(counts.ideas, "idea")].compactMap { $0 }.joined(separator: ", ") + (date.map { " " + $0 } ?? "")
         return VStack(alignment: .leading, spacing: 2) {
-            Text(focus?.title ?? counted(counts.ideas, "idea"))
-                .font(.system(focus == nil ? .largeTitle : .title2, design: .serif, weight: .semibold)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(focus == nil ? 1 : 0.82).frame(minHeight: 42, alignment: .bottomLeading)
-                .accessibilityAddTraits(.isHeader)
-            Text(line.isEmpty ? " " : line).font(.subheadline).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            // As tall with the way back as without, so the disc stays in place.
+            VStack(alignment: .leading, spacing: 0) {
+                if title != nil { back }
+                Text(title ?? counted(counts.ideas, "idea"))
+                    .font(.system(title == nil ? .largeTitle : .title2, design: .serif, weight: .semibold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(title == nil ? 1 : 0.82).accessibilityAddTraits(.isHeader)
+            }.frame(minHeight: 50, alignment: .bottomLeading)
+            Text(line.isEmpty ? " " : line).font(.subheadline).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.76)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
+    }
+    private var back: some View {
+        Button(action: out.go) {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left").font(.footnote.weight(.semibold))
+                Text(out.to).lineLimit(1)
+            }.font(.subheadline.weight(.medium)).foregroundStyle(.secondary).padding(12).contentShape(Rectangle())
+        }.buttonStyle(.plain).padding(-12).accessibilityLabel("Back to " + out.to)
     }
 
     private func chart(_ frame: SkyFrame, _ side: Double) -> some View {
         let scene = scene(side)
-        let counts = sky.counts(frame.at, lesson: index)
+        let counts = sky.counts(frame.at, shown)
         return Canvas { context, _ in scene.draw(&context, frame) }
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture(coordinateSpace: .named("sky")).onEnded { tap($0.location, scene) })
             .simultaneousGesture(MagnifyGesture().onEnded { value in
-                if value.magnification < 0.9 { pick = nil; lesson = nil }
-                else if value.magnification > 1.1, lesson == nil, case .lesson(let i) = scene.hit(value.startLocation, frame) { lesson = sky.lessons[i].id }
+                if value.magnification < 0.9 { if !shown.isEmpty { out.go() } }
+                else if value.magnification > 1.1, case .lesson(let i) = scene.hit(value.startLocation, frame) { enter(sky.lessons[i].id) }
             })
             .accessibilityElement()
-            .accessibilityLabel(index.map { "Sky of " + sky.lessons[$0].title } ?? "Sky of everything you have learned")
+            .accessibilityLabel(sky.name(focus).map { "Sky of " + $0 } ?? "Sky of everything you have learned")
             .accessibilityValue(counted(counts.ideas, "idea") + (counts.topics == 0 ? "" : ", \(counts.started) of \(counted(counts.topics, "topic")) started") + " " + (date(frame.at) ?? "so far"))
             .accessibilityHint("Adjust to see an earlier date")
             .accessibilityAdjustableAction { seek(min(sky.end, max(0, frame.at.rounded(.down) + ($0 == .increment ? 1 : -1)))) }
@@ -794,12 +939,6 @@ struct SkyView: View {
             .sensoryFeedback(trigger: Int(frame.at)) { _, _ in motion.held ? .selection : nil }
     }
 
-    private var back: some View {
-        Button { pick = nil; lesson = nil } label: {
-            Label("All sessions", systemImage: "chevron.left").font(.subheadline.weight(.medium)).padding(.horizontal, 13).frame(height: 38)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-        }.buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.xxLarge).padding(.leading, 16).padding(.top, 2)
-    }
     private func play(_ at: Double) -> some View {
         let moving = motion.lapse != nil, past = !moving && at < sky.end - 0.001
         return Button { if past || moving { motion.lapse = nil; motion.at = nil } else { replay() } } label: {
@@ -813,10 +952,10 @@ struct SkyView: View {
         guard motion.flight == nil else { return }
         switch scene.hit(point, frame(.now)) {
         case .dial(let at): seek(at)
-        case .lesson(let i): lesson = sky.lessons[i].id
+        case .lesson(let i): enter(sky.lessons[i].id)
         case .topic(let l, let i): pick = .topic(lesson: sky.lessons[l].id, id: sky.lessons[l].topics[i].id)
         case .idea(let i): pick = .idea(sky.ideas[i].id)
-        case .empty: if pick != nil { pick = nil } else { lesson = nil }
+        case .empty: if pick != nil { pick = nil } else if !shown.isEmpty { out.go() }
         }
     }
     private func turnDial(_ point: CGPoint, _ side: Double) {

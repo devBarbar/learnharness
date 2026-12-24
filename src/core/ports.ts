@@ -58,7 +58,7 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"], targetDate?: string): ChatRecord;
+	createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"], targetDate?: string, unsettled?: ChatRecord["unsettled"]): ChatRecord;
 	saveTargetDate(id: string, date: string | null): void;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): StoredChatRecord | null;
@@ -87,6 +87,9 @@ export interface ChatStore {
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. */
 	renameChat(id: string, title: string): ChatRecord;
+	/** Save the tutor's one filing of a new session. Like a rename, this isn't
+	 * conversation activity. Nothing is unsettled afterwards. */
+	fileChat(id: string, changes: Pick<Partial<ChatRecord>, "title" | "lessonSources">): void;
 	/** Delete the session record entirely (session-deletion wave 6, owner
 	 *  2026-09-22). False when the id is unknown. The graph-ledger purge and
 	 *  job cleanup are the caller's choreography (core/graph-deletion.ts +

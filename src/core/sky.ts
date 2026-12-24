@@ -7,14 +7,16 @@ import type { Check } from "./retention.ts";
 import { birthSessionOf } from "./session-clusters.ts";
 import { byTopic, nextCheckpoint } from "./session-progress.ts";
 import { sessionTarget } from "./session-target.ts";
+import { arrange, enclose, type Point, type Room, type SkyBorder, type SkyMap } from "./sky-map.ts";
 import { reviewDate, reviewDay } from "./spaced-reasoning.ts";
 
 /**
  * The Progress planisphere, shared by desktop and iOS. Each lesson is a
  * constellation: plan topics are its main stars, plan edges its lines, and
- * recorded ideas gather around the topic being taught at the time. The rim is
- * a calendar. Every mark is one saved topic, idea, chain or answer. Nothing
- * here estimates mastery, and positions carry no meaning beyond grouping.
+ * recorded ideas gather around the topic being taught at the time. Lessons on
+ * one subject share an area with borders, as on a star atlas. The rim is a
+ * calendar. Every mark is one saved topic, idea, chain or answer. Nothing here
+ * estimates mastery, and positions carry no meaning beyond grouping.
  */
 export interface SkyTopic extends TopicReadiness {
 	x: number;
@@ -29,6 +31,7 @@ export interface SkyLesson {
 	title: string;
 	x: number;
 	y: number;
+	/** Its room. A point belongs to the lesson with the least distance² − r². */
 	r: number;
 	/** Dial position where the plan appears. */
 	at: number;
@@ -52,6 +55,17 @@ export interface SkyIdea {
 	/** Reasoning chains it takes part in. */
 	size: number;
 }
+/** An outermost folder, or a lesson outside the folders. */
+export interface SkySubject {
+	/** The folder's id or the lesson's. */
+	id: string;
+	name: string;
+	/** The circle around its lessons. */
+	x: number;
+	y: number;
+	r: number;
+	lessons: number[];
+}
 export interface Sky {
 	radius: number;
 	/** Host calendar date of slot 0. A slot covers `unit` days. */
@@ -64,6 +78,8 @@ export interface Sky {
 	slots: [number, number][];
 	marks: { slot: number; date: string; lessons: string[] }[];
 	lessons: SkyLesson[];
+	subjects: SkySubject[];
+	borders: SkyBorder[];
 	ideas: SkyIdea[];
 	links: [number, number][];
 }
@@ -73,8 +89,7 @@ export interface SkySource {
 	kind: SkyLesson["kind"];
 	title: string;
 	created: number;
-	/** Sessions in the same folder settle next to each other. */
-	group?: string;
+	subject?: { id: string; name: string };
 	target?: string;
 	next?: string;
 	weakest?: string;
@@ -83,9 +98,6 @@ export interface SkySource {
 	/** Idea id → topic id. */
 	about: Map<string, string>;
 }
-
-type Point = { x: number; y: number };
-type Circle = Point & { r: number };
 
 const day = 86_400_000;
 const spacing = 20;
@@ -136,19 +148,6 @@ function hash(text: string) {
 	return (h >>> 0) / 4294967296;
 }
 
-const reach = (circles: Circle[], { x, y }: Point) => Math.max(...circles.map(c => Math.hypot(c.x - x, c.y - y) + c.r));
-
-/** Close to the smallest circle around the given ones. */
-function enclose(circles: Circle[]): Circle {
-	const centre = { x: 0, y: 0 };
-	for (let k = 0; k < 400; k++) {
-		const far = circles.reduce((a, b) => reach([a], centre) >= reach([b], centre) ? a : b);
-		centre.x += (far.x - centre.x) / (k + 2);
-		centre.y += (far.y - centre.y) / (k + 2);
-	}
-	return { ...centre, r: reach(circles, centre) };
-}
-
 /** Prerequisites run along one seeded axis, then a short force pass spaces
  * the stars. It reads only the plan, so new evidence never moves a star. */
 export function constellation(ids: string[], edges: { from: string; to: string }[], seed: string): Point[] {
@@ -186,69 +185,21 @@ export function constellation(ids: string[], edges: { from: string; to: string }
 	return points.map(p => ({ x: p.x - centre.x, y: p.y - centre.y }));
 }
 
-/** Place circles one by one, near their folder and the middle. */
-function pack(items: { r: number; group: string }[]): Circle[] {
-	const placed: (Circle & { group: string })[] = [];
-	for (const item of items) {
-		if (!placed.length) { placed.push({ x: 0, y: 0, ...item }); continue; }
-		const kin = placed.filter(p => p.group === item.group);
-		const middle = kin.length && { x: kin.reduce((s, p) => s + p.x, 0) / kin.length, y: kin.reduce((s, p) => s + p.y, 0) / kin.length };
-		let best: Point = { x: 0, y: 0 }, least = Infinity;
-		for (const p of placed) for (let turn = 0.3; turn < Math.PI * 2 + 0.3; turn += Math.PI / 36) {
-			const spot = { x: p.x + Math.cos(turn) * (p.r + item.r), y: p.y + Math.sin(turn) * (p.r + item.r) };
-			if (placed.some(q => Math.hypot(q.x - spot.x, q.y - spot.y) < q.r + item.r - 0.01)) continue;
-			const cost = Math.hypot(spot.x, spot.y) + reach([...placed, { ...spot, r: item.r }], { x: 0, y: 0 }) * 0.8 +
-				(middle ? Math.hypot(spot.x - middle.x, spot.y - middle.y) * 0.55 : 0);
-			if (cost < least) { least = cost; best = spot; }
-		}
-		placed.push({ ...best, ...item });
+/** Plans and maps take a moment to settle, and only their key decides how. */
+function remember<T>(known: Map<string, T>, key: string, make: () => T): T {
+	let value = known.get(key);
+	if (!value) {
+		if (known.size > 300) known.clear();
+		known.set(key, value = make());
 	}
-	return placed;
+	return value;
 }
-
-/** Grow the packed circles until they jam against the rim, then shrink the
- * sky by the same factor. This spreads lessons over the whole disc. */
-export function arrange(items: { r: number; group: string }[]): { radius: number; spots: Point[] } {
-	const packed = pack(items), rim = enclose(packed);
-	let spots: Point[] = packed.map(c => ({ x: c.x - rim.x, y: c.y - rim.y })), scale = 1;
-	for (let next = 1.02; next < 2; next += 0.02) {
-		const trial = spots.map(p => ({ ...p }));
-		let worst = 0;
-		for (let round = 0; round < 160; round++) {
-			worst = 0;
-			for (let a = 0; a < trial.length; a++) {
-				const p = trial[a]!, r = items[a]!.r * next;
-				for (let b = a + 1; b < trial.length; b++) {
-					const q = trial[b]!, dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1, over = r + items[b]!.r * next - d;
-					if (over <= 0) continue;
-					worst = Math.max(worst, over);
-					p.x -= dx / d * over / 2; p.y -= dy / d * over / 2;
-					q.x += dx / d * over / 2; q.y += dy / d * over / 2;
-				}
-				const d = Math.hypot(p.x, p.y), over = d + r - rim.r;
-				if (over <= 0 || !d) { if (over > 0) worst = Math.max(worst, over); continue; }
-				worst = Math.max(worst, over);
-				p.x -= p.x / d * Math.min(over, d); p.y -= p.y / d * Math.min(over, d);
-			}
-			if (worst < 0.4) break;
-		}
-		if (worst >= 0.4) break;
-		spots = trial;
-		scale = next;
-	}
-	return { radius: rim.r / scale, spots: spots.map(p => ({ x: p.x / scale, y: p.y / scale })) };
-}
-
-const layouts = new Map<string, Point[]>();
+const plans = new Map<string, Point[]>(), maps = new Map<string, SkyMap>();
 function layout(source: SkySource) {
-	const ids = source.topics.map(t => t.id), key = JSON.stringify([source.id, ids, source.edges.map(e => [e.from, e.to])]);
-	let points = layouts.get(key);
-	if (!points) {
-		if (layouts.size > 300) layouts.clear();
-		layouts.set(key, points = constellation(ids, source.edges, source.id));
-	}
-	return points;
+	const ids = source.topics.map(t => t.id), edges = source.edges.map(({ from, to }) => ({ from, to }));
+	return remember(plans, JSON.stringify([source.id, ids, edges]), () => constellation(ids, edges, source.id));
 }
+const settle = (rooms: Room[]) => remember(maps, JSON.stringify(rooms), () => arrange(rooms));
 
 /** Ideas without a topic float in the emptiest part of their constellation. */
 function clearing(stars: Point[]): Point {
@@ -328,9 +279,15 @@ export function buildSky(graph: { nodes: GraphNode[]; chains: GraphChain[] }, so
 			return nodes.map((node, i) => ({ node, topic, x: centre.x + offsets[i]!.x * Math.cos(turn) - offsets[i]!.y * Math.sin(turn),
 				y: centre.y + offsets[i]!.x * Math.sin(turn) + offsets[i]!.y * Math.cos(turn) }));
 		});
-		return { stars, ideas, r: Math.max(22, ...stars.map(p => Math.hypot(p.x, p.y) + 13), ...ideas.map(p => Math.hypot(p.x, p.y) + 5)) };
+		// In steps, so a few more ideas don't redraw the map.
+		return { stars, ideas, r: Math.ceil(Math.max(22, ...stars.map(p => Math.hypot(p.x, p.y) + 13), ...ideas.map(p => Math.hypot(p.x, p.y) + 5)) / 8) * 8 };
 	});
-	const { radius, spots } = arrange(shown.map((s, i) => ({ r: local[i]!.r, group: s.group ?? s.id })));
+	const homes = shown.map(s => s.subject ?? { id: s.id, name: s.title });
+	const { radius, spots, borders } = settle(homes.map(({ id }, i) => ({ r: local[i]!.r, group: id })));
+	const subjects = [...groupBy(homes.map((_, i) => i), i => homes[i]!.id).values()].map((lessons): SkySubject => {
+		const { x, y, r } = enclose(lessons.map(i => ({ ...spots[i]!, r: local[i]!.r })));
+		return { ...homes[lessons[0]!]!, x: round(x), y: round(y), r: round(r), lessons };
+	});
 
 	const placed = local.flatMap((l, lesson) => l.ideas.map(idea => ({ ...idea, lesson })))
 		.sort((a, b) => made(a.node) - made(b.node) || (a.node.id < b.node.id ? -1 : 1));
@@ -362,7 +319,7 @@ export function buildSky(graph: { nodes: GraphNode[]; chains: GraphChain[] }, so
 				steps: steps.filter((s, k) => s.level !== steps[k - 1]?.level) };
 		});
 		const index = new Map(topics.map((t, i) => [t.id, i]));
-		return { id: source.id, kind: source.kind, title: source.title, x: round(spots[lesson]!.x), y: round(spots[lesson]!.y), r: round(local[lesson]!.r),
+		return { id: source.id, kind: source.kind, title: source.title, x: round(spots[lesson]!.x), y: round(spots[lesson]!.y), r: local[lesson]!.r,
 			at: Math.min(round(time.at(source.created), 3), ...topics.flatMap(t => t.steps[0]?.at ?? []), ...ideas.filter(i => i.lesson === lesson).slice(0, 1).map(i => i.at)),
 			target: source.target, next: source.next, weakest: source.weakest, topics,
 			edges: source.edges.flatMap(e => {
@@ -380,5 +337,6 @@ export function buildSky(graph: { nodes: GraphNode[]; chains: GraphChain[] }, so
 	const dates = groupBy(shown.filter(s => s.target), s => s.target!);
 	const marks = [...dates].map(([date, list]) => ({ slot: time.slot(new Date(date + "T12:00:00").getTime()), date, lessons: list.map(s => s.id) }))
 		.filter(m => m.slot >= 0 && m.slot < time.size).sort((a, b) => a.slot - b.slot);
-	return { radius: round(radius), start: time.start, unit: time.unit, today: time.today, size: time.size, slots, marks, lessons, ideas, links: [...links.values()] };
+	return { radius: round(radius), start: time.start, unit: time.unit, today: time.today, size: time.size, slots, marks, lessons, subjects,
+		borders: borders.map(line => line.map(n => round(n)) as SkyBorder), ideas, links: [...links.values()] };
 }

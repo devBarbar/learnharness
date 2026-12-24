@@ -1080,6 +1080,7 @@ describe("tool + renderer registry wiring", () => {
 		for (const t of ["list_sessions", "list_propositions"]) {
 			assert.equal(artifactRenderers[t], ToolCallCard, `${t} renders the tool-call card`);
 		}
+		assert.equal(artifactRenderers.file_session, ToolCallCard, "naming and filing a session is just as quiet");
 	});
 
 	it("the tool-call card: the prober's graph tools — collapsed headline + their compact row output", () => {
@@ -1111,6 +1112,17 @@ describe("tool + renderer registry wiring", () => {
 		assert.match(html2, /Orbital mechanics/);
 		const headline = html2.split("<summary")[1]?.split("</summary>")[0] ?? "";
 		assert.doesNotMatch(headline, /Orbital/, "the collapsed line shows the tool name only — no noise");
+	});
+
+	it("the tool-call card: file_session shows the name and the folder it got, not a folder id", () => {
+		const headline = (output?: unknown) => renderToStaticMarkup(<ToolCallCard part={{
+			type: "tool-file_session", state: output ? "output-available" : "input-available", toolCallId: "f1",
+			input: { title: "Paging from scratch", folderId: "folder_1" }, output,
+		} as never} />).split("</summary>")[0]!;
+		assert.match(headline({ ok: true, title: "Paging from scratch", folder: "Operating systems", created: false, files: 1 }), /Paging from scratch · Operating systems/);
+		assert.match(headline({ ok: true, title: "Tides", created: false, files: 0 }), />Tides</);
+		assert.match(headline(), />Paging from scratch</);
+		assert.doesNotMatch(headline(), /folder_1/);
 	});
 
 	it("the tool-call card: collapsed one-liner with the tool name + headline arg; expand shows input and output", () => {

@@ -9,8 +9,10 @@ import { stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
 import { buildSky, skySource, type SkySource } from "../core/sky.ts";
+import { filedSources } from "../core/session-folders.ts";
 import { placementOf } from "../core/source-organization.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
+import { libraryFolders } from "./source-organization.ts";
 
 import { getPluginHost } from "./plugins.ts";
 import { reviewDay, type ReviewFocus } from "../core/spaced-reasoning.ts";
@@ -27,15 +29,16 @@ export async function todayHistory() {
 	} catch { /* Optional, disabled or unavailable. Study history is independent of cards. */ }
 	const sources: SkySource[] = [];
 	const { report, graph, events } = studyWork(recent, sources);
-	return { ...report, cards, sky: buildSky(graph, foldered(sources), events, Date.now()) };
-}
-
-/** Imported notes have no session, and folders decide which lessons sit together. */
-function foldered(sources: SkySource[]) {
-	const organization = stores.sourceOrganizationStore.read();
-	const notes = stores.graphStore.readSources().map((s): SkySource => ({ id: s.id, kind: "notes", created: Date.parse(s.importedAt),
-		title: placementOf(organization, s.id)?.name ?? sourceFileLabel(s.filePath), topics: [], edges: [], about: new Map() }));
-	return [...sources, ...notes].map(s => ({ ...s, group: placementOf(organization, s.id)?.folderId ?? undefined }));
+	const organization = libraryFolders(), filed = filedSources(organization);
+	// Imported notes have no session.
+	for (const s of stores.graphStore.readSources()) sources.push({ id: s.id, kind: "notes", created: Date.parse(s.importedAt),
+		title: placementOf(organization, s.id)?.name ?? sourceFileLabel(s.filePath), topics: [], edges: [], about: new Map() });
+	for (const source of sources) {
+		const { subject, path } = filed.get(source.id) ?? {};
+		if (subject && path) source.subject = { id: subject, name: path[0]! };
+	}
+	return { ...report, cards, sky: buildSky(graph, sources, events, Date.now()),
+		folders: Object.fromEntries(sources.flatMap(s => filed.has(s.id) ? [[s.id, filed.get(s.id)!]] : [])) };
 }
 
 export function studyHistory(recent = new Set<string>()) {

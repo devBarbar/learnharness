@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Play } from "lucide-react";
-import { dialPosition, levelAt, replayAt, skyCounts, skyEnd, slotDate, type Sky } from "@/src/core";
+import { dialPosition, levelAt, replayAt, sessionLabel, skyCounts, skyEnd, slotDate, type Sky, type SkySubject } from "@/src/core";
 import { gradeLabel } from "@/components/plan-readiness";
 import { dateText } from "./dates";
 import { Mark } from "./progress-charts";
-import { closeUp, readTones, SkyPainter, stageFor, wide, type Frame, type Hit } from "./sky-paint";
+import { closeUp, readTones, SkyPainter, stageFor, subjectView, wide, type Frame, type Hit } from "./sky-paint";
 
-export type SkyFocus = { lesson: string; topic?: string; idea?: string };
+/** What the sky shows up close: a subject, or a lesson and something in it. */
+export type SkyFocus = { subject: string } | { lesson: string; topic?: string; idea?: string };
 type Tween = { start: number; length: number };
 type Tip = { x: number; y: number; title: string; note?: string };
 
@@ -18,8 +19,11 @@ const long = (date: Date) => dateText(date, { day: "numeric", month: "long" });
 /** The time-lapse opens the view once per visit to the app. */
 let played = false;
 
-export function SkyChart({ sky, names, focus, found, pick }: {
-	sky: Sky; names: ReadonlyMap<string, string>; focus?: SkyFocus; found?: ReadonlySet<string>; pick: (next?: SkyFocus) => void;
+export function SkyChart({ sky, names, folder, focus, found, pick, out }: {
+	sky: Sky; names: ReadonlyMap<string, string>; folder: (id: string) => string | undefined; focus?: SkyFocus; found?: ReadonlySet<string>;
+	pick: (next: SkyFocus) => void;
+	/** The way back to where the sky showed more. */
+	out: { to: string; go: () => void };
 }) {
 	const end = skyEnd(sky);
 	const root = useRef<HTMLElement>(null), canvas = useRef<HTMLCanvasElement>(null), painter = useRef<SkyPainter>(undefined);
@@ -32,9 +36,12 @@ export function SkyChart({ sky, names, focus, found, pick }: {
 	const [tip, setTip] = useState<Tip>();
 	const [cursor, setCursor] = useState("default");
 
-	const idea = focus?.idea === undefined ? -1 : sky.ideas.findIndex(i => i.id === focus.idea);
-	const index = sky.lessons.findIndex(l => l.id === focus?.lesson), lesson = sky.lessons[index];
-	const topic = lesson?.topics.findIndex(t => t.id === focus?.topic) ?? -1;
+	const close = focus && "lesson" in focus ? focus : undefined;
+	const idea = close?.idea === undefined ? -1 : sky.ideas.findIndex(i => i.id === close.idea);
+	const index = sky.lessons.findIndex(l => l.id === close?.lesson), lesson = sky.lessons[index];
+	const topic = lesson?.topics.findIndex(t => t.id === close?.topic) ?? -1;
+	const subject = focus && "subject" in focus ? sky.subjects.find(s => s.id === focus.subject) : undefined;
+	const camera = useMemo(() => index >= 0 ? closeUp(sky, index) : subject ? subjectView(sky, subject) : wide, [sky, index, subject]);
 	const stage = useMemo(() => size && stageFor(size.width, size.height), [size]), corner = !!stage?.corner;
 
 	const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -106,20 +113,19 @@ export function SkyChart({ sky, names, focus, found, pick }: {
 
 	const first = useRef(true);
 	useEffect(() => {
-		const f = frame.current, to = index < 0 ? wide : closeUp(sky, index);
-		if (first.current || f.to.lesson === index) { f.from = f.to = to; f.flight = 1; }
+		const f = frame.current;
+		if (first.current || String(f.to.lessons) === String(camera.lessons)) { f.from = f.to = camera; f.flight = 1; }
 		else {
 			f.from = painter.current?.camera(f) ?? f.to;
-			f.from.lesson = f.to.lesson;
-			f.to = to;
+			f.to = camera;
 			f.hover = undefined;
 			setTip(undefined);
 			if (still()) f.flight = 1;
-			else { f.flight = 0; motion.current.flight = { start: performance.now(), length: index < 0 ? 620 : 780 }; }
+			else { f.flight = 0; motion.current.flight = { start: performance.now(), length: f.to.zoom < f.from.zoom ? 620 : 780 }; }
 		}
 		first.current = false;
 		wake();
-	}, [sky, index, wake]);
+	}, [camera, wake]);
 	useEffect(() => {
 		frame.current.topic = topic < 0 ? undefined : topic;
 		frame.current.idea = idea < 0 ? undefined : idea;
@@ -132,8 +138,7 @@ export function SkyChart({ sky, names, focus, found, pick }: {
 		if (!still()) replay(2600);
 	}, [size, replay]);
 
-	const whole = useMemo(() => sky.lessons.map(l => skyCounts(sky, end, l)), [sky, end]);
-	const counts = skyCounts(sky, at, lesson), slot = Math.max(0, Math.ceil(at - 0.001) - 1);
+	const counts = skyCounts(sky, at, camera.lessons.length ? camera.lessons : undefined), slot = Math.max(0, Math.ceil(at - 0.001) - 1);
 	const day = slotDate(sky, slot + 1);
 	day.setDate(day.getDate() - 1);
 	const past = at < end - 0.001 && !playing, date = past || playing ? "by " + long(slot >= sky.today ? new Date() : day) : "";
@@ -142,28 +147,32 @@ export function SkyChart({ sky, names, focus, found, pick }: {
 		const box = canvas.current!.getBoundingClientRect(), zoom = box.width / (size?.width || box.width);
 		return [(e.clientX - box.left) / zoom, (e.clientY - box.top) / zoom];
 	}
+	const area = (lesson: number): SkySubject => sky.subjects.find(s => s.lessons.includes(lesson))!;
+	/** A session's name, with its folder while the sky shows other subjects. */
+	const named = (l: Sky["lessons"][number]) => sessionLabel(l.title, camera.lessons.length ? undefined : folder(l.id));
 	function describe(hit: Hit): Omit<Tip, "x" | "y"> {
 		const l = sky.lessons[hit.lesson]!;
-		if (hit.idea !== undefined) return { title: names.get(sky.ideas[hit.idea]!.id) ?? "Idea", note: lesson ? undefined : l.title };
+		if (hit.idea !== undefined) return { title: names.get(sky.ideas[hit.idea]!.id) ?? "Idea", note: camera.lessons.length === 1 ? undefined : named(l) };
 		if (hit.topic !== undefined) {
 			const t = l.topics[hit.topic]!;
 			return { title: t.title, note: !levelAt(t, at) ? "Not started" : t.level === "unscored" ? "Started, not scored yet" : gradeLabel(t) };
 		}
-		const { started, topics, ideas } = whole[hit.lesson]!;
-		return { title: l.title, note: [topics && `${started} of ${count(topics, "topic")} started`, (ideas || !topics) && count(ideas, "idea")].filter(Boolean).join(", ") };
+		const { name, lessons } = camera.lessons.length ? { name: l.title, lessons: [hit.lesson] } : area(hit.lesson), { started, topics, ideas } = skyCounts(sky, end, lessons);
+		return { title: name, note: [lessons.length > 1 ? count(lessons.length, "session") : l.title !== name && l.title,
+			topics && `${started} of ${count(topics, "topic")} started`, (ideas || !topics) && count(ideas, "idea")].filter(Boolean).join(", ") };
 	}
 	function hover(e: React.PointerEvent) {
 		const p = painter.current, f = frame.current;
 		if (!p || motion.current.flight) return;
 		const [x, y] = point(e), hit = p.hit(x, y, f.to, f.at), star = hit === "dial" ? undefined : hit;
 		if (JSON.stringify(star) !== JSON.stringify(f.hover)) { f.hover = star; wake(); }
-		setCursor(hit === "dial" ? "grab" : hit ? "pointer" : lesson ? "zoom-out" : "default");
+		setCursor(hit === "dial" ? "grab" : hit ? "pointer" : focus ? "zoom-out" : "default");
 		if (star) {
 			const [px, py] = star.idea === undefined && star.topic === undefined ? [x, y] : p.place(star, f.to);
 			setTip({ x: px, y: py, ...describe(star) });
 		} else if (hit) {
 			const over = Math.floor(dialPosition({ ...sky, today: sky.size }, x - p.stage.x, y - p.stage.y)), [ideas, answers] = sky.slots[over] ?? [0, 0];
-			const goals = sky.marks.filter(m => m.slot === over).flatMap(m => m.lessons.map(id => sky.lessons.find(l => l.id === id)?.title));
+			const goals = sky.marks.filter(m => m.slot === over).flatMap(m => m.lessons.map(id => named(sky.lessons.find(l => l.id === id)!)));
 			if (over >= sky.size) return setTip(undefined);
 			setTip({ x, y, title: (sky.unit > 1 ? "From " : "") + long(slotDate(sky, over)),
 				note: goals.length ? "Target for " + goals.join(", ") : over > sky.today ? undefined : ideas + answers ? [ideas && count(ideas, "idea"), answers && count(answers, "answer")].filter(Boolean).join(", ") : "No saved work" });
@@ -181,10 +190,12 @@ export function SkyChart({ sky, names, focus, found, pick }: {
 			return seek(dialPosition(sky, x - p.stage.x, y - p.stage.y), true);
 		}
 		if (motion.current.flight) return;
-		// From afar a tap opens the lesson. Up close it opens what it touches.
-		if (hit && !lesson) pick({ lesson: sky.lessons[hit.lesson]!.id });
-		else if (hit && lesson) pick({ lesson: lesson.id, topic: hit.topic === undefined ? undefined : lesson.topics[hit.topic]!.id, idea: hit.idea === undefined ? undefined : sky.ideas[hit.idea]!.id });
-		else if (lesson && Math.hypot(x - p.stage.x, y - p.stage.y) < p.stage.r) pick();
+		// From afar a tap opens the subject, in there the lesson, and up close
+		// what it touches.
+		if (hit) {
+			const l = sky.lessons[hit.lesson]!, topic = l.topics[hit.topic ?? -1]?.id, idea = sky.ideas[hit.idea ?? -1]?.id;
+			pick(!camera.lessons.length ? { subject: area(hit.lesson).id } : { lesson: l.id, ...(camera.lessons.length === 1 && { topic, idea }) });
+		} else if (focus && Math.hypot(x - p.stage.x, y - p.stage.y) < p.stage.r) out.go();
 	}
 	function drag(e: React.PointerEvent) {
 		const p = painter.current;
@@ -208,7 +219,8 @@ export function SkyChart({ sky, names, focus, found, pick }: {
 		seek(Math.min(end, Math.max(0, next)));
 	}
 
-	const planned = (lesson ? [lesson] : sky.lessons).some(l => l.topics.length);
+	const planned = (camera.lessons.length ? camera.lessons.map(i => sky.lessons[i]!) : sky.lessons).some(l => l.topics.length);
+	const heading = lesson?.title ?? subject?.name, place = lesson && folder(lesson.id);
 	const about = lesson && { lesson: "", practice: "Practice session", notes: "Imported notes", other: "From notes and sessions you no longer keep" }[lesson.kind];
 	return <section ref={root} aria-label="Everything you have learned" className="relative h-full min-h-0 w-full overflow-hidden select-none" style={{ touchAction: "pan-y" }}>
 		<canvas ref={canvas} tabIndex={0} role="slider" aria-label="Show progress by date" aria-valuemin={0} aria-valuemax={end} aria-valuenow={Math.round(at)}
@@ -216,12 +228,13 @@ export function SkyChart({ sky, names, focus, found, pick }: {
 			className="absolute inset-0 h-full w-full" style={{ cursor }} onPointerDown={press} onPointerMove={drag} onPointerUp={release} onPointerCancel={release}
 			onPointerLeave={() => { if (frame.current.held) return; frame.current.hover = undefined; setTip(undefined); wake(); }} onKeyDown={keys} />
 		<div className={"pointer-events-none absolute left-7 top-5 " + (corner ? "w-52" : "right-7")}>
-			{lesson && <button type="button" onClick={() => pick()} className="pointer-events-auto -ml-2 mb-1.5 flex items-center gap-1 rounded-md py-1 pl-1 pr-2 font-ui text-sm text-muted-foreground hover:bg-accent hover:text-foreground min-[900px]:hidden">
-				<ChevronLeft className="size-4" aria-hidden /> All sessions</button>}
-			{lesson ? <h2 className="line-clamp-4 font-title text-xl leading-tight text-balance" title={lesson.title}>{lesson.title}</h2>
+			{heading && <button type="button" onClick={out.go} className="pointer-events-auto -ml-2 mb-1.5 flex items-center gap-1 rounded-md py-1 pl-1 pr-2 font-ui text-sm text-muted-foreground hover:bg-accent hover:text-foreground min-[900px]:hidden">
+				<ChevronLeft className="size-4 shrink-0" aria-hidden /> <span className="truncate">{out.to}</span></button>}
+			{heading ? <h2 className="line-clamp-4 font-title text-xl leading-tight text-balance" title={heading}>{heading}</h2>
 				: <h2 className="font-title text-3xl tabular-nums">{count(counts.ideas, "idea")}</h2>}
-			<p className="mt-1 text-base text-muted-foreground tabular-nums">
-				{[counts.topics ? `${counts.started} of ${count(counts.topics, lesson ? "topic" : "planned topic")} started` : about, lesson && (counts.ideas || !counts.topics) && count(counts.ideas, "idea")].filter(Boolean).join(", ")}
+			{place && <p className="mt-1 text-base text-muted-foreground">{place}</p>}
+			<p className={(place ? "" : "mt-1 ") + "text-base text-muted-foreground tabular-nums"}>
+				{[counts.topics ? `${counts.started} of ${count(counts.topics, heading ? "topic" : "planned topic")} started` : about, heading && (counts.ideas || !counts.topics) && count(counts.ideas, "idea")].filter(Boolean).join(", ")}
 			</p>
 			<p className="text-base text-muted-foreground tabular-nums">{date}</p>
 		</div>

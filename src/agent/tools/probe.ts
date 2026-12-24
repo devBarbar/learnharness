@@ -4,6 +4,8 @@ import { serverExecute } from "../tool-execute.ts";
 import { probeDoneInputSchema, PROBE_DONE_ACK_TEXT } from "../../core/contracts.ts";
 import { hasUnresolvedQuestion, hasProbeDone, type LhMessage } from "../../core/native-messages.ts";
 import type { ChatStore } from "../../core/ports.ts";
+import { FILE_SESSION_TOOL } from "../../core/pending.ts";
+import type { SessionFiling } from "../../core/session-filing.ts";
 import { buildProbeHandoffSteer, type SteerMessage } from "../../core/contracts.ts";
 
 /** What the probe_done tool closes over. */
@@ -14,6 +16,9 @@ export interface ProbeDoneContext {
 	/** Queue the handoff steer (the wake pipeline — src/server/jobs.ts).
 	 *  Injected so this module never imports the server seam. */
 	deliver: (steer: SteerMessage) => void;
+	/** Present while the session still needs a name or folder. The probe is the
+	 * last chance: by its end the subject is settled, and the teacher can't file. */
+	filing?: SessionFiling;
 }
 
 /** Does the transcript already carry a concluded probe (any state)?
@@ -78,6 +83,9 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 				}
 				if (probeConcluded(record.messages)) {
 					return { ok: false, error: "The probe is already concluded — probe_done fires exactly once." };
+				}
+				if (ctx.filing?.pending()) {
+					return { ok: false, error: `File this session with ${FILE_SESSION_TOOL} first, then conclude the probe.` };
 				}
 				const date = record.targetDate === undefined && !record.course ? input.targetDate : undefined;
 				if (date !== undefined && (!validTarget(date) || date <= studyDate(Date.now())))

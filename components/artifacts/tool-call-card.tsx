@@ -26,8 +26,13 @@ interface ToolCallPart {
 /** The collapsed headline argument per tool: path for read/ls/show_image, pattern for
  *  find/grep — shown as given, never resolved (the absolute path lands in
  *  the expanded view when present in the output). */
-function headlineArg(tool: string, input: unknown): string {
+function headlineArg(tool: string, input: unknown, output: unknown): string {
 	const inp = (input ?? {}) as Record<string, unknown>;
+	// file_session: the call only knows a folder's id, the result its name.
+	if (tool === "file_session") {
+		const { title = inp.title, folder } = (output ?? {}) as { title?: unknown; folder?: unknown };
+		return [title, folder].filter(Boolean).join(" · ");
+	}
 	if (tool === "read" || tool === "ls" || tool === "show_image") {
 		const p = typeof inp.path === "string" && inp.path.length > 0 ? inp.path : "~";
 		return p;
@@ -64,7 +69,7 @@ function outputText(output: unknown): string | null {
 export function ToolCallCard({ part }: ArtifactPartProps) {
 	const p = part as ToolCallPart;
 	const tool = p.type.replace(/^tool-/, "");
-	const arg = headlineArg(tool, p.input);
+	const arg = headlineArg(tool, p.input, p.output);
 	const out = outputText(p.output);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
 	return (

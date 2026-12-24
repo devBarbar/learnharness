@@ -170,7 +170,7 @@ export function useSessionSources(initialFolder = "", shortcut = "") {
 	const controls = <div className="pointer-events-auto mb-2 flex flex-wrap items-center justify-center gap-2 text-xs">
 		<select className="max-w-[50%] truncate rounded-lg border bg-card px-2 py-1.5" aria-label="Session folder"
 			value={folderId} onChange={e => { setError(""); setDraft(undefined); select(e.target.value); }}>
-			<option value="">Unfiled</option>
+			<option value="">Automatic folder</option>
 			{folderId && !folders.some(f => f.id === folderId) && <option value={folderId}>Selected folder</option>}
 			{folders.map(f => <option key={f.id} value={f.id}>{f.path}</option>)}
 		</select>

@@ -1,5 +1,6 @@
 import { projectSessionEvidence, type SessionGrepInput, type SessionMemory } from "../../core/session-evidence.ts";
 import { readSavedChatsForEvidence } from "../../store/chats.ts";
+import { sessionFolders } from "../source-organization.ts";
 import { runSessionGrep, runSessionSql, type SavedEvidence, type SessionSqlBatch, type SessionSqlSetup } from "./runtime.ts";
 
 const MAX_SAVED_FILE_BYTES = 32 * 1024 * 1024;
@@ -10,7 +11,7 @@ const inserts = (table: string, count: number) => `INSERT INTO ${table} VALUES (
 const setup: SessionSqlSetup = {
 	schema: `
 		CREATE TABLE sessions (
-			session_id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
+			session_id TEXT PRIMARY KEY, title TEXT NOT NULL, folder TEXT, kind TEXT NOT NULL,
 			created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 		) STRICT, WITHOUT ROWID;
 		CREATE TABLE events (
@@ -29,7 +30,7 @@ const setup: SessionSqlSetup = {
 			PRIMARY KEY (session_id, thread_id, message_index)
 		) STRICT, WITHOUT ROWID;
 	`,
-	inserts: { sessions: inserts("sessions", 5), events: inserts("events", 27), side_messages: inserts("side_messages", 10) },
+	inserts: { sessions: inserts("sessions", 6), events: inserts("events", 27), side_messages: inserts("side_messages", 10) },
 };
 
 const flag = (value: boolean | undefined) => value === undefined ? null : Number(value);
@@ -43,6 +44,7 @@ async function* savedEvidence(
 	signal: AbortSignal,
 	options?: Parameters<typeof readSavedChatsForEvidence>[2],
 ): AsyncGenerator<SavedEvidence | null> {
+	const folders = sessionFolders();
 	for await (const record of readSavedChatsForEvidence(MAX_SAVED_FILE_BYTES, signal, options)) {
 		if (!record) { yield null; continue; }
 		const kind = record.kind === undefined ? "teach" : record.kind;
@@ -50,16 +52,16 @@ async function* savedEvidence(
 		const updatedAt = asIso(record.updatedAt);
 		if ((kind !== "teach" && kind !== "practice") || !createdAt || !updatedAt) { yield null; continue; }
 		const evidence = projectSessionEvidence(record);
-		yield evidence && { id: record.id, title: record.title, kind, createdAt, updatedAt, ...evidence };
+		yield evidence && { id: record.id, title: record.title, folder: folders.get(record.id), kind, createdAt, updatedAt, ...evidence };
 	}
 }
 
 async function* sqlBatches(signal: AbortSignal): AsyncGenerator<SessionSqlBatch | null> {
 	for await (const evidence of savedEvidence(signal)) {
 		if (!evidence) { yield null; continue; }
-		const { id, title, kind, createdAt, updatedAt } = evidence;
+		const { id, title, folder, kind, createdAt, updatedAt } = evidence;
 		yield {
-			sessions: [[id, title, kind, createdAt, updatedAt]],
+			sessions: [[id, title, folder ?? null, kind, createdAt, updatedAt]],
 			events: evidence.events.map(row => [
 				id, row.messageIndex, row.partIndex, row.messageId, row.atMs, row.kind, row.text ?? null, row.context ?? null,
 				row.tool ?? null, row.callId ?? null, row.nodeId ?? null, row.questionType ?? null,

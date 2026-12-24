@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { goalAction, goalPrompt, goalView, type Goal, type GoalView, type GoalLibrary, type GoalsResponse } from "../core/performance.ts";
 import { newGraphContextMessage } from "../core/native-messages.ts";
 import { inspectSources, invalidSources } from "./lesson-sources.ts";
+import { goalHome, placeSession } from "./session-filing.ts";
 import { sideChats } from "./side-chat.ts";
 import { runningTurn } from "./turn-runs.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -68,6 +69,7 @@ export async function changeGoals(body: unknown) {
 		? "Choose up to 64 valid files or folders." : "Check required fields, text lengths and retry days (1–365)." }, 400);
 	const action = input.data;
 	let chatId: string | undefined;
+	let home: string | undefined;
 	try {
 		const state = stores.performanceStore.read();
 		if (action.revision !== state.revision) return json({ error: "Goals changed. Refresh before trying again." }, 409);
@@ -109,8 +111,11 @@ export async function changeGoals(body: unknown) {
 				if (kind === "drill" && !focus && !current.attempts.some(a => a.result === "missed" || a.result === "assisted"))
 					return json({ error: "Name the step to drill." }, 400);
 				const strong = stores.settingsStore.readSettings()?.models?.strong;
+				home = goalHome(goal);
+				// These keep their names. Any word from the tutor before an attempt
+				// is done counts as help, so only coaching can still be filed.
 				const chat = stores.chatStore.createChat((kind === "coach" ? "Coaching" : kind === "drill" ? "Drill" : "Whole task") + " · " + goal.task.slice(0, 100),
-					kind === "coach" ? undefined : "practice", undefined, sources);
+					kind === "coach" ? undefined : "practice", undefined, sources, undefined, kind === "coach" && !home ? ["folder"] : []);
 				chatId = chat.id;
 				const link = { chatId, at: Date.now(), kind, strategy, focus };
 				const prompt = goalPrompt(current, link);
@@ -128,6 +133,11 @@ export async function changeGoals(body: unknown) {
 		state.revision = randomUUID();
 		const result = { ...snapshot(state), selected, chatId };
 		stores.performanceStore.write(state);
+		if (chatId && home) {
+			// The session is saved. Its place in the library must not undo that.
+			try { placeSession(chatId, home); }
+			catch (error) { console.error(`[chat ${chatId}] could not file the session:`, error); }
+		}
 		return chatId ? json(result) : withAvailability(result);
 	} catch {
 		if (chatId) stores.chatStore.deleteChat(chatId);

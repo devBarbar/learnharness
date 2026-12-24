@@ -28,15 +28,15 @@ function chatFile(id: string): string {
 }
 
 /** THE SILENCE LAW (push S6, 2026-10-02): chats-changed announces ONLY
- *  list-SHAPE mutations — createChat, renameChat, deleteChat (below,
- *  each emits post-write). The content writers (saveMessages,
+ *  list-SHAPE mutations — createChat, renameChat, fileChat, deleteChat
+ *  (below, each emits post-write). The content writers (saveMessages,
  *  appendTurnUsage, appendExtractionUsage, saveSettings, saveTree) are
  *  DELIBERATELY SILENT: saveMessages fires per turn-persist and would
  *  spam the bus, and every list-visible change it causes (title, order,
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"], targetDate?: string): ChatRecord {
+function createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"], targetDate?: string, unsettled?: ChatRecord["unsettled"]): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
@@ -47,6 +47,7 @@ function createChat(title: string, kind?: "practice", course?: ChatRecord["cours
 		...(course ? { course } : {}),
 		...(targetDate ? { targetDate } : {}),
 		...(lessonSources?.length ? { lessonSources } : {}),
+		...(unsettled ? { unsettled } : {}),
 		// Practice sessions carry the marker; teach stays ABSENT (absence
 		// reads as teach — pre-practice records never migrate).
 		...(kind === "practice" ? { kind: "practice" as const } : {}),
@@ -202,7 +203,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is StoredChatRecord => r !== null)
 			.map((record) => {
-				const { messages, tree, turns, extractions, lessonSources: _lessonSources, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
+				const { messages, tree, turns, extractions, lessonSources: _lessonSources, unsettled: _unsettled, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
 				// Per-record isolation (Wave B): a record whose messages fail the
 				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
 				// zero-back-compat wipe makes these "corrupt") must not blank the
@@ -349,9 +350,23 @@ function renameChat(id: string, title: string): ChatRecord {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.title = title.trim() || "Untitled session";
+	// The learner's own name is final. The tutor may still find a folder.
+	if (record.unsettled) record.unsettled = record.unsettled.filter(part => part !== "name");
 	writeChat(record);
 	emit("chats-changed", {});
 	return publicChat(record);
+}
+
+/** The tutor names and files a new session once (core/session-filing.ts).
+ * Emptying the marker in the same write keeps a second attempt out. */
+function fileChat(id: string, changes: Pick<Partial<ChatRecord>, "title" | "lessonSources">): void {
+	const record = getStoredChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (changes.title) record.title = changes.title;
+	if (changes.lessonSources?.length) record.lessonSources = changes.lessonSources;
+	record.unsettled = [];
+	writeChat(record);
+	emit("chats-changed", {});
 }
 
 /** Delete the session record file entirely (session-deletion wave 6,
@@ -436,6 +451,7 @@ export const chatStore: ChatStore = {
 		emit("chats-changed", {});
 	},
 	renameChat,
+	fileChat,
 	deleteChat,
 	appendTurnUsage,
 	appendExtractionUsage,

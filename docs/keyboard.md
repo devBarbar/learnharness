@@ -170,7 +170,7 @@ and drag-and-drop keep their existing behavior.
 ## Search and menus
 
 - **Sessions search (Mod+Shift+F):** opens the sidebar if needed and focuses its
-  search field. **↑/↓** walk the filtered sessions with wrap; **Enter** opens the
+  search field, which matches titles and folders. **↑/↓** walk the filtered sessions with wrap; **Enter** opens the
   walked row, or the first match if none was walked, then leaves the field.
   **Esc** leaves the field without clearing the query.
 - **Model search menus:** focus stays in search. **↑/↓** walk filtered results

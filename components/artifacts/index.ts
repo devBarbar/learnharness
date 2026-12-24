@@ -53,4 +53,6 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// discipline (their results are pre-formatted strings too).
 	list_sessions: ToolCallCard,
 	list_propositions: ToolCallCard,
+	// The tutor names and files a new session: the name and folder it chose.
+	file_session: ToolCallCard,
 };

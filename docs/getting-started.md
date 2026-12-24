@@ -31,6 +31,14 @@ Sessions are saved locally, including earlier messages when context is compacted
 
 To save a readable transcript, right-click a teaching or practice session in the sidebar and choose **Export as Markdown**. The export includes recorded learner answers, thinking (including reading notes and practice working), offered and selected question options (and any written Other answer), self-reported confidence when available, and the correct options, explanations, or reference answers revealed after submission. Session and message times use the server's local time zone (your machine in the desktop app), with a numeric UTC offset and seconds precision. It does not include model reasoning, image attachments, or separate side-question conversations. Older sessions may not have all these fields. Review the transcript for private information before sharing it.
 
+## Names and folders
+
+A new session opens under your first message. In its first step, the tutor gives it a short name and puts it in the folder for its subject. [That folder’s files](session-sources.md) then join the session. If your message leaves the subject open, this happens after your answer. A session on a new subject stays outside the folders. The next one on that subject creates a folder for both.
+
+The tutor does this once per session. A name or folder you set yourself always stays, and sessions from before this feature keep theirs. Practice works the same way. **Whole task** sessions keep their name and join the goal’s earlier sessions or the folder their task mentions. Spaced reviews stay as they are.
+
+To change a name on the desktop, click the title or press **F2**. To move a session, click the folder beside the title or drag the session in the sidebar. Choose **Unfiled** to keep it outside every folder. The sidebar search finds titles and folders. See [mobile lessons](ios.md#study) for iPhone and iPad.
+
 ## Reading your plan
 
 Open **Plan** in a teaching session. Tap a topic for its scores, change since the first check, and next check. **All topics** gives the same information as a list. A blue outline marks where you are. On iPhone, a large plan opens on a few topics around your current one. Choose **Full map** for every connection, then pinch to zoom.
@@ -54,6 +62,8 @@ Older conversations keep their saved work. If practice came first, **Check after
 
 Open **Today & progress** on the desktop or **Progress** on [iPhone and iPad](ios.md). Each session is a constellation. Its stars are the topics in your plan, and the small lights around a star are the ideas saved from it. Faint lines between lights are reasoning chains.
 
+Sessions in the same [folder](#names-and-folders) share an area with a dashed border and one name, like on a star atlas. Subfolders belong to the outermost folder. A session outside the folders has an area of its own.
+
 - A hollow star is a topic you haven’t started. A plain star has begun.
 - A red star with a ring needs work. A yellow star with an open ring needs a later check. A green four-pointed star is confirmed. These follow the [same rules as the plan](#reading-your-plan).
 - In a close-up, a blue ring marks the topic of the next check.
@@ -62,9 +72,9 @@ The rim is a calendar. It starts with your first saved work. Each mark grows wit
 
 Drag the white handle around the rim to see an earlier date, or press **Replay** to watch everything appear in order. On the desktop, the arrow keys move the handle too.
 
-Select a constellation to move closer, then a star or a light to read about it. Escape goes back one step on the desktop. On iPhone and iPad, tap **All sessions** or pinch the sky. **Find an idea** searches names and statements.
+Select a subject to move closer, then a session, then a star or a light to read about it. A subject with only one session opens it directly. Escape goes back one step on the desktop. On iPhone and iPad, tap the name above the title or pinch the sky. **Find an idea** searches names and statements.
 
-The sky counts what you saved. It doesn’t estimate mastery. Your next check, sessions, confidence, forgetting curve and flashcards sit beside it, or below it on a phone.
+The sky counts what you saved. It doesn’t estimate mastery. Topic counts add up the plans of all sessions, so a topic planned in two sessions counts twice. Your next check, sessions by subject, confidence, forgetting curve and flashcards sit beside it, or below it on a phone.
 
 ## Dictation
 

@@ -16,7 +16,8 @@ const { sourceDirectory } = await import("../src/server/source-organization.ts")
 const { stores } = await import("../src/server/stores.ts");
 const { companionStore } = await import("../src/store/companion.ts");
 const { hashCompanionToken } = await import("../src/server/companion/access.ts");
-const { lessonSourcePrompt, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { lessonSourcePrompt } = await import("../src/agent/lesson-source-prompt.ts");
 const token = "n".repeat(43);
 companionStore.writeConfig({ enabled: true, ownerLogin: "owner", mobileHashes: [hashCompanionToken(token)] });
 const headers = { "tailscale-user-login": "owner", "x-learnharness-mobile": token };

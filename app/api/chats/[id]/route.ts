@@ -7,11 +7,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	if (new URL(req.url).searchParams.get("view") === "organization") {
 		const chat = getChat(id);
 		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
+		const { title, lessonSources } = chat;
 		try {
 			const state = stores.sourceOrganizationStore.read();
-			return Response.json({ title: chat.title, folders: folderLabels(state), folderId: placementOf(state, id)?.folderId ?? null });
+			return Response.json({ title, lessonSources, folders: folderLabels(state), folderId: placementOf(state, id)?.folderId ?? null });
 		} catch {
-			return Response.json({ title: chat.title, folders: null });
+			return Response.json({ title, lessonSources, folders: null });
 		}
 	}
 	if (new URL(req.url).searchParams.get("view") === "stats") {

@@ -84,6 +84,8 @@ struct Home: View {
     @State private var creating = false
     @State private var signingOut = false
     @State private var title = ""
+    /// The title the app filled in itself.
+    @State private var suggestion = ""
     @State private var kind = "teach"
     @State private var targetDate: String?
     @State private var saving = false
@@ -196,7 +198,7 @@ struct Home: View {
         .sheet(item: $defaultsFolder) { folder in
             FolderDefaults(client: client, folder: folder)
         }
-        .sheet(isPresented: $creating) {
+        .sheet(isPresented: $creating) { [kind] in // Read here, or the first sheet opens with the old kind.
             NavigationStack {
                 SourceForm(client: client, draft: $sourceDraft, folders: folders ?? [],
                            submissionError: $createError, enabled: supportsSources) {
@@ -239,7 +241,8 @@ struct Home: View {
         kind = mode
         targetDate = nil
         selection = ids
-        title = ids.isEmpty ? "" : ids.count > 1 ? "Mixed practice" : String((report?.concepts.first { $0.id == ids.first }?.name ?? "Independent practice").prefix(95))
+        suggestion = ids.isEmpty ? "" : ids.count > 1 ? "Mixed practice" : String((report?.concepts.first { $0.id == ids.first }?.name ?? "Independent practice").prefix(95))
+        title = suggestion
         createError = nil
         creating = true
     }
@@ -266,7 +269,7 @@ struct Home: View {
                 }
                 if section == .progress, report?.concepts.isEmpty == false {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { path.append(ProgressRoute.ideas(lesson: nil).path) } label: { Label("Find an idea", systemImage: "magnifyingglass") }
+                        Button { path.append(ProgressRoute.ideas(of: nil).path) } label: { Label("Find an idea", systemImage: "magnifyingglass") }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -301,7 +304,7 @@ struct Home: View {
                 }
                 if let session = report?.sessions?.first(where: { $0.next?.ready == true && $0.next?.followUp == true }), let next = session.next {
                     Button { path.append(session.id) } label: {
-                        Label(next.label + " ready · " + session.title, systemImage: "checkmark.circle")
+                        Label(next.label + " ready · " + (report?.label(session.id, session.title) ?? session.title), systemImage: "checkmark.circle")
                             .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                             .background(.background, in: RoundedRectangle(cornerRadius: 16))
                     }
@@ -517,6 +520,8 @@ struct Home: View {
             if let tutorModel { payload["tutorModel"] = tutorModel.payload }
             sourceDraft.apply(to: &payload)
             if kind == "practice" && !selection.isEmpty { payload["concepts"] = selection }
+            // A title the learner didn't write is one the tutor may improve.
+            if kind == "practice" && title == suggestion { payload["named"] = false }
             let created = try await client.send(Created.self, payload)
             if kind == "teach" { openingGoal = (created.id, goal) }
             creating = false

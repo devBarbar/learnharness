@@ -26,7 +26,7 @@ import { compactionInFlight } from "../compaction.ts";
 import { projectNativePoseMessages } from "../antigravity-pose.ts";
 import { buildSessionTree, flattenSessionTree, folderLabels } from "../../core/session-folders.ts";
 import { placementOf, type SourceOrganization } from "../../core/source-organization.ts";
-import { sourceDirectory, SourceOrganizationInputError } from "../source-organization.ts";
+import { sessionFolders, sourceDirectory, SourceOrganizationInputError } from "../source-organization.ts";
 import { deleteResearchCourse, researchGet, researchPost, researchPaper } from "../research-courses.ts";
 import { CourseError } from "../../store/research-courses.ts";
 import { deleteIdleSessions } from "../chats.ts";
@@ -159,10 +159,10 @@ async function cards(body: MobileRequest) {
 		if (body.action === "card-sources") {
 			const { nodes, chains } = getGraph(stores.graphStore);
 			const byId = new Map(nodes.map(node => [node.id, node]));
-			const members = chainMembersBySource(chainsForSelection(nodes, chains), byId);
+			const members = chainMembersBySource(chainsForSelection(nodes, chains), byId), folders = sessionFolders();
 			const sessions = stores.chatStore.listChats().flatMap(({ id, title, kind }) => {
 				const ids = members.get(id);
-				return kind !== "practice" && ids ? [{ id, title, conceptIds: [...ids] }] : [];
+				return kind !== "practice" && ids ? [{ id, title, folder: folders.get(id), conceptIds: [...ids] }] : [];
 			});
 			return mobileJson({ nodes: nodes.map(({ id, name, statement }) => ({ id, name, statement })), sessions });
 		}
@@ -338,7 +338,10 @@ export async function mobilePost(req: Request) {
 		if (choice instanceof Response) return choice;
 		const selection = body.concepts === undefined ? undefined : studySelection(body.concepts, body.kind === "practice");
 		if (body.concepts !== undefined && !selection) return mobileError("Refresh the knowledge graph.", 409);
-		const chat = await createWithSources(titleFromPrompt(body.title), body.kind === "practice" ? "practice" : undefined, body);
+		// Practice asks for a title, so a typed one stays. The app's own
+		// suggestion and a lesson's opening message are only stand-ins.
+		const practice = body.kind === "practice";
+		const chat = await createWithSources(titleFromPrompt(body.title), practice ? "practice" : undefined, body, practice && body.named !== false);
 		if (chat instanceof Response) return chat;
 		if (selection) stores.chatStore.saveMessages(chat.id, [selection]);
 		if (choice) stores.chatStore.saveSettings(chat.id, choice);

@@ -68,7 +68,7 @@ function createGrep(input) {
 		sessions: Number.MAX_SAFE_INTEGER, skipped: Number.MAX_SAFE_INTEGER, complete: false, scanFinished: false,
 	} }));
 
-	function scanRows(id, title, rows, side) {
+	function scanRows(id, title, folder, rows, side) {
 		for (const [index, row] of rows.entries()) {
 			let matchedField;
 			for (const { text, ...location } of fields(row, side)) {
@@ -79,7 +79,7 @@ function createGrep(input) {
 				if (hits.length >= limit) { truncated.hits = true; return false; }
 				const start = charBoundary(text, match.index);
 				const end = match.index + match[0].length;
-				const hit = { ...position(id, row, side), ...location, title: title.snippet, snippet: "" };
+				const hit = { ...position(id, row, side), ...location, title: title.snippet, ...(folder && { folder }), snippet: "" };
 				if (location.entry_index === undefined) {
 					let offset = 1;
 					for (let i = 0; i < start; i = afterChar(text, i)) offset++;
@@ -118,9 +118,10 @@ function createGrep(input) {
 	}
 
 	return {
-		load({ id, title, events, sideMessages }) {
+		load({ id, title, folder, events, sideMessages }) {
 			const label = excerpt(title, 0, 0);
-			return scanRows(id, label, events, false) && scanRows(id, label, sideMessages, true);
+			const place = folder && excerpt(folder, 0, 0).snippet;
+			return scanRows(id, label, place, events, false) && scanRows(id, label, place, sideMessages, true);
 		},
 		result(coverage, scanFinished) {
 			return { hits, truncated, coverage: { ...coverage, scanFinished } };
