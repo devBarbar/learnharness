@@ -832,6 +832,12 @@ describe("notebook chapters", () => {
 		assert.deepEqual(paperView({ x: 2000, y: 2000, k: 1 }, 800, 1100), { x: 800, y: 1100, k: 1 });
 	});
 
+	it("lets a book page move up only by what the keyboard covers", () => {
+		assert.deepEqual(paperView({ x: 0, y: 900, k: 0.5 }, 800, 1100, 300), { x: 0, y: 600, k: 0.5 });
+		assert.deepEqual(paperView({ x: 2000, y: 9000, k: 1 }, 800, 1100, 300), { x: 800, y: 1400, k: 1 });
+		assert.deepEqual(paperView({ x: 0, y: 600, k: 0.5 }, 800, 1100), { x: 0, y: 0, k: 0.5 }, "back in place without the keyboard");
+	});
+
 	it("keeps facing pages in place across chapters, reloads, edits and deletion", async () => {
 		const chat = chatStore.createChat("Test: book");
 		createdChats.push(chat.id);

@@ -93,14 +93,15 @@ export function homeView(width: number, base: number): SheetView {
 	return { k: base, x: (PAGE_WIDTH - width / base) / 2, y: 0 };
 }
 
-/** Book paper always fills its aspect-ratio matched viewport, even after a pinch. */
-export function paperView(view: SheetView, width: number, height: number): SheetView {
+/** Book paper always fills its aspect-ratio matched viewport, even after a pinch.
+ *  It moves up only to show what the keyboard covers (the lowest `covered` pixels). */
+export function paperView(view: SheetView, width: number, height: number, covered = 0): SheetView {
 	const base = Math.max(width / PAGE_WIDTH, height / PAGE_HEIGHT);
 	const k = clamp(view.k, base, base * MAX_ZOOM);
 	return {
 		k,
 		x: clamp(view.x, 0, Math.max(0, PAGE_WIDTH - width / k)),
-		y: clamp(view.y, 0, Math.max(0, PAGE_HEIGHT - height / k)),
+		y: clamp(view.y, 0, Math.max(0, PAGE_HEIGHT - (height - covered) / k)),
 	};
 }
 
@@ -160,6 +161,7 @@ export class Sheet {
 	private tiles = new Map<string, Tile>();
 	private strokes: Stroke[] = [];
 	private brush: SheetBrush = { tool: "pen", color: "#1a1a1a", width: 5, fingerDraws: false };
+	private keyboard = 0;
 	private pen: Pen | null = null;
 	private touches = new Map<number, Finger>();
 	private rect = { left: 0, top: 0 };
@@ -207,6 +209,12 @@ export class Sheet {
 		this.brush = brush;
 	}
 
+	/** The keyboard covers this many pixels at the bottom of the screen. */
+	setKeyboard(height: number): void {
+		this.keyboard = height;
+		if (this.width) this.setView(this.view);
+	}
+
 	/** Take a new stroke list and redraw only what differs. */
 	setStrokes(next: Stroke[]): void {
 		const { added, removed } = diffStrokes(this.strokes, next);
@@ -231,7 +239,8 @@ export class Sheet {
 	// ─── the view ──────────────────────────────────────────────────────────
 
 	private setView(view: SheetView): void {
-		this.view = this.host.fixed ? paperView(view, this.width, this.height) : view;
+		const covered = clamp(this.host.wrap.getBoundingClientRect().bottom - innerHeight + this.keyboard, 0, this.height);
+		this.view = this.host.fixed ? paperView(view, this.width, this.height, covered) : view;
 		this.host.onView(this.view);
 		if (!this.frame) this.frame = requestAnimationFrame(this.apply);
 	}

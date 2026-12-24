@@ -51,7 +51,9 @@ From **Contents**, name a chapter and choose a color, or tap a page number to re
 
 On iPad, write with Apple Pencil and move the sheet with your fingers. Enable **Finger drawing** in the **…** menu to draw by touch. This is on by default on iPhone. The speech bubble shows or hides the current question or practice problem.
 
-- **Transcribe** saves your work and uses the desktop vision model to read changed pages, or the open page if nothing changed. This can incur model usage costs. The text is added to your draft. Correct it and tap the send arrow when ready.
+The field above the page is the draft of your answer. Tap it, start your dictation keyboard, for example Wispr Flow, and write while it records. Writing, changing pens and turning pages leave the keyboard open. A keyboard you opened in the lesson moves along into the notebook and back, so a running recording goes on. The page keeps its size: a docked keyboard covers its lower end, and you push the page up with one finger, or with two while finger drawing is on. The button beside the field hides the keyboard.
+
+- **Transcribe** saves your work and uses the desktop vision model to read changed pages, or the open page if nothing changed. This can incur model usage costs. The text is added to your draft, below what you said or typed. Correct it and tap the send arrow when ready.
 - **Done** saves the pages and returns to the lesson without transcription. You can type or select a quiz answer. Changed pages go with the next quiz answer or practice submission as images when the tutor supports them. For multiple choice, choose an option even when you’ve written your reasoning.
 - Plain chat messages send text only. Notebook pages stay in the shared notebook.
 

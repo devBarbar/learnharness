@@ -30,6 +30,7 @@ struct Conversation: View {
     @State private var showingPlan = false
     @State private var showingSources = false
     @State private var writing = false
+    @State private var keepsKeyboard = false
     @State private var changedPages = 0
     @State private var planFailed = false
     @State private var planReport: Session.Plan.Readiness?
@@ -192,8 +193,12 @@ struct Conversation: View {
         }
         .navigationTitle(session?.course == nil ? (session?.title ?? "Session") : "").navigationBarTitleDisplayMode(.inline)
         .onChange(of: editVersion) { _, _ in Task { if !sending { await refresh() } } }
-        .fullScreenCover(isPresented: $writing, onDismiss: { Task { await refresh() } }) {
-            Notebook(client: client, id: id, prompt: session?.question?.question ?? session?.problem?.statement) { draft, count in
+        .fullScreenCover(isPresented: $writing, onDismiss: {
+            typing = keepsKeyboard
+            Task { await refresh() }
+        }) {
+            Notebook(client: client, id: id, prompt: session?.question?.question ?? session?.problem?.statement,
+                     label: session.map(draftLabel) ?? "", draft: $text, keepsKeyboard: $keepsKeyboard) { draft, count in
                 changedPages = count
                 if let draft { text += (text.isEmpty ? "" : "\n") + draft }
             }
@@ -236,7 +241,7 @@ struct Conversation: View {
                         Label(german ? "Kurs und Quellen" : "Course and papers", systemImage: "books.vertical")
                     }
                 } else {
-                    Button { typing = false; writing = true } label: { Label("Write", systemImage: "pencil.tip") }
+                    Button(action: openNotebook) { Label("Write", systemImage: "pencil.tip") }
                         .disabled(composing || sending || session == nil || offline != nil)
                 }
             }
@@ -363,13 +368,24 @@ struct Conversation: View {
         }
     }
 
+    // The keyboard moves along with the draft, so a running dictation goes on in the notebook.
+    private func openNotebook() {
+        keepsKeyboard = typing
+        typing = false
+        writing = true
+    }
+
+    private func draftLabel(_ s: Session) -> String {
+        if let question = s.question { return question.mode == "text" ? "Your answer" : "Reasoning (optional)" }
+        return s.problem != nil ? "Show your work" : german ? "Nachricht an deinen Tutor" : "Message your tutor"
+    }
+
     private func composer(_ s: Session) -> some View {
         let options = s.question.map { $0.mode != "text" } ?? false
-        let label = options ? "Reasoning (optional)" : s.question != nil ? "Your answer" : s.problem != nil ? "Show your work" : german ? "Nachricht an deinen Tutor" : "Message your tutor"
         return HStack(alignment: .bottom, spacing: 6) {
             DraftTools(draft: $text, working: $composing, preview: $voicePreview, issue: $issue,
-                       write: s.course == nil ? { typing = false; writing = true } : nil)
-            TextField(label, text: $text, axis: .vertical)
+                       write: s.course == nil ? openNotebook : nil)
+            TextField(draftLabel(s), text: $text, axis: .vertical)
                 .lineLimit(1...6).disabled(composing).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.background, in: RoundedRectangle(cornerRadius: 19))
                 .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))

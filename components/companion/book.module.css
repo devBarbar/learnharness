@@ -8,6 +8,7 @@
 .desk {
 	overflow-y: auto;
 	padding: clamp(12px, 3vw, 40px);
+	bottom: var(--keyboard);
 }
 .contents {
 	margin: 0 auto;

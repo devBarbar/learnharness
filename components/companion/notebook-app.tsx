@@ -14,7 +14,7 @@
  * floating pill. The question itself is read on the desktop.
  */
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties } from "react";
 import { BookOpen, BookOpenText, File, Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Layers, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
 import {
 	diffStrokes,
@@ -101,7 +101,15 @@ function readToken(): string | null {
 	return localStorage.getItem(TOKEN_KEY);
 }
 
+const onViewport = (changed: () => void) => {
+	visualViewport?.addEventListener("resize", changed);
+	return () => visualViewport?.removeEventListener("resize", changed);
+};
+/** How far the keyboard reaches over the page. The page keeps its size, so nothing jumps under the pen. */
+const keyboardHeight = () => visualViewport ? Math.max(0, Math.floor(innerHeight - visualViewport.height * visualViewport.scale)) : 0;
+
 export function NotebookApp() {
+	const keyboard = useSyncExternalStore(onViewport, keyboardHeight, () => 0);
 	const [embedded, setEmbedded] = useState(false);
 	const [token, setToken] = useState<string | null>(null);
 	const [connection, setConnection] = useState<Connection>("connecting");
@@ -616,6 +624,7 @@ export function NotebookApp() {
 			color={inkColor}
 			width={tool === "highlighter" ? 26 : width}
 			fingerDraws={fingerDraws}
+			keyboard={keyboard}
 			onChange={(strokes, recordUndo) => { setSelected(leaf.id); setStrokes(leaf.id, strokes, recordUndo); }}
 			avoid={pill}
 			onCrowded={setCrowded}
@@ -623,7 +632,7 @@ export function NotebookApp() {
 	);
 
 	return (
-		<div className="flex h-dvh flex-col select-none [-webkit-touch-callout:none]" style={{ paddingTop: "env(safe-area-inset-top)" }}>
+		<div className="flex h-dvh flex-col select-none [-webkit-touch-callout:none]" style={{ paddingTop: "env(safe-area-inset-top)", "--keyboard": `${keyboard}px` } as CSSProperties}>
 			{/* The one bar: session status · pager · Answer and menu. The paper gets everything else. */}
 			<header className="relative z-30 flex h-11 shrink-0 items-center justify-between border-b border-border bg-background px-1 font-ui sm:px-3">
 				<div className={`min-w-0 flex-1 items-center gap-2 ${page ? "hidden sm:flex" : "flex"}`}>
@@ -729,7 +738,7 @@ export function NotebookApp() {
 					<div
 						ref={pill}
 						className={`pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-border bg-popover/95 px-1.5 py-1 shadow-xl backdrop-blur transition-opacity duration-200 ${crowded ? "opacity-20" : "[&_button]:pointer-events-auto"}`}
-						style={{ bottom: "calc(env(safe-area-inset-bottom) + 12px)" }}
+						style={{ bottom: "calc(max(env(safe-area-inset-bottom), var(--keyboard)) + 12px)" }}
 					>
 						{/* Hangs off the pill's left end, so the tools stay put when it comes and goes. */}
 						{fingerDraws && (
@@ -902,7 +911,7 @@ function MenuItem({
 /** The writing surface (see sheet.ts for how it draws and
  *  what each pointer does). This component only carries props to the engine. */
 function InkSurface({
-	fixed, pageId, views, fitRequest, strokes, tool, color, width, fingerDraws, onChange, avoid, onCrowded,
+	fixed, pageId, views, fitRequest, strokes, tool, color, width, fingerDraws, keyboard, onChange, avoid, onCrowded,
 }: {
 	fixed: boolean;
 	pageId: string;
@@ -915,6 +924,7 @@ function InkSurface({
 	color: string;
 	width: number;
 	fingerDraws: boolean;
+	keyboard: number;
 	onChange: (strokes: Stroke[], recordUndo: boolean) => void;
 	/** Floating chrome over the page; `onCrowded` says when a stroke runs close to it. */
 	avoid: React.RefObject<HTMLElement | null>;
@@ -960,6 +970,7 @@ function InkSurface({
 
 	useEffect(() => { sheet.current?.setStrokes(strokes); }, [strokes]);
 	useEffect(() => { sheet.current?.setBrush({ tool, color, width, fingerDraws }); }, [tool, color, width, fingerDraws]);
+	useEffect(() => { sheet.current?.setKeyboard(keyboard); }, [keyboard]);
 	useEffect(() => {
 		if (fitRequest === fitted.current) return;
 		fitted.current = fitRequest;
