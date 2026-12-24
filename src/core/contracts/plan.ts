@@ -154,12 +154,13 @@ import type { LhMessage } from "../native-messages.ts";
 import { posedPluginQuestionOfPart } from "../tool-parts.ts";
 import { readPluginQuestionMessageAnnotation } from "../plugin-questions.ts";
 
-/** The same derivation over the NATIVE record: quiz CALLS only (any state —
- *  a dangling call still moves position; results feed nothing). */
-export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessage[]): DerivedPlanStatuses {
+/** The tagged lesson calls over the NATIVE record, in order: quiz CALLS only
+ *  (any state — a dangling call still moves position; results feed nothing).
+ *  A scheduled review or checkpoint does not move the learner. */
+export function planCallsLh(tree: PlanTree, messages: readonly LhMessage[]): { nodeId: string; index: number }[] {
 	const ids = new Set(tree.nodes.map((n) => n.id));
-	const runs: string[] = [];
-	for (const m of messages) {
+	const calls: { nodeId: string; index: number }[] = [];
+	for (const [index, m] of messages.entries()) {
 		if ((m as { role?: string }).role !== "assistant") continue;
 		const content = (m as { content?: unknown }).content;
 		if (!Array.isArray(content)) continue;
@@ -170,10 +171,15 @@ export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessag
 			const input = annotation.status === "posed" ? annotation.snapshot.input : block.arguments;
 			if (block.name === "explain" && ((input as { review?: unknown })?.review || (input as { checkpoint?: unknown })?.checkpoint)) continue;
 			const nodeId = (input as { nodeId?: unknown } | undefined)?.nodeId;
-			if (typeof nodeId !== "string" || !ids.has(nodeId)) continue;
-			if (runs.at(-1) !== nodeId) runs.push(nodeId);
+			if (typeof nodeId === "string" && ids.has(nodeId)) calls.push({ nodeId, index });
 		}
 	}
+	return calls;
+}
+
+export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessage[]): DerivedPlanStatuses {
+	const runs: string[] = [];
+	for (const { nodeId } of planCallsLh(tree, messages)) if (runs.at(-1) !== nodeId) runs.push(nodeId);
 	const current = runs.at(-1) ?? null;
 	const visited = new Set(runs.slice(0, -1));
 	return { current, visited };

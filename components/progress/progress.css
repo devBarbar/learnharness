@@ -1,0 +1,33 @@
+/* Progress: the tones shared by the sky's canvas and the charts beside it.
+   Readiness hues follow the session plan. They sit a little further apart
+   here, so small marks also differ for colour-blind readers. */
+.lh-progress {
+	--sky-ink: #15171c;
+	--sky-confirmed: #007e63;
+	--sky-recheck: #a26700;
+	--sky-weak: #a81c2f;
+	--sky-next: #0964b0;
+	--sky-hollow: color-mix(in srgb, var(--foreground) 46%, transparent);
+	--sky-hair: color-mix(in srgb, var(--foreground) 13%, transparent);
+	--sky-quiet: color-mix(in srgb, var(--foreground) 17%, transparent);
+	/* Every rule in this view is a hairline. */
+	--color-border: var(--sky-hair);
+	/* Star atlases set constellation names in italics. */
+	--sky-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+}
+:root:not(.light) .lh-progress {
+	--sky-ink: #ffffff;
+	--sky-confirmed: #51f2b0;
+	--sky-recheck: #ffcd59;
+	--sky-weak: #fe776c;
+	--sky-next: #77c4ff;
+}
+.lh-progress-dialog[open] {
+	animation: lh-progress-in 160ms ease-out;
+}
+@keyframes lh-progress-in {
+	from { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-progress-dialog[open] { animation: none; }
+}

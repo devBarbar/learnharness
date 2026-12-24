@@ -49,6 +49,17 @@ function assess(history: Check[], end?: number) {
 	};
 }
 
+/** When a topic's mark changed, oldest first. Each step sees only what had
+ * been saved by then, so a replay never borrows later results. */
+export function readinessSteps(history: Check[]) {
+	const steps: { at: number; level: ReadinessLevel }[] = [];
+	history.forEach((check, i) => {
+		const { level } = assess(history.slice(0, i + 1));
+		if (level !== steps.at(-1)?.level) steps.push({ at: check.at, level });
+	});
+	return steps;
+}
+
 // The plan has no assessment field. Only a terminal node explicitly named
 // as a mock exam is separated from the list of study topics.
 function isMock(title: string) {

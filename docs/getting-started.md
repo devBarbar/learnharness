@@ -44,11 +44,27 @@ Start a **Teach** session with something you want to do. For example, “I want 
 1. Pick a **Target date**, agree on a date with the tutor when setting the goal, or leave **No deadline** selected. Agree on the plan. Try the starting question without hints. The tutor commits to a solution before you answer. If you don’t know, say so. A zero is useful evidence.
 2. Work through coaching and ordinary checks. The tutor can then give you a new case that tests the same skill. Use **Progress** in the session to see scores, confidence, the question you answered and the next check.
 3. Open **Progress** inside the session to see when to return and why. Weak topics come back sooner. Independent successes allow longer gaps. For a February 1 exam, the final check for each practised topic opens January 31. Missed follow-ups give way to that check. Come back to the session and use **Take check without hints** when the composer is free, or let the tutor offer the check. No background reminders are sent.
-4. Open **Today & progress** on Home to resume a session and check your flashcard results. A rating of **Again** means you wanted another review. The [learning evidence guide](learning-measurement.md) explains how to interpret the results.
+4. Open **Today & progress** on Home to resume a session, check your flashcard results and see [everything you have learned](#your-sky). A rating of **Again** means you wanted another review. The [learning evidence guide](learning-measurement.md) explains how to interpret the results.
 
 To move your exam, change the date in **Progress** and choose **Update schedule**. To keep learning indefinitely, clear the date and choose **Remove deadline**. Changing the date leaves your earlier results intact. The tutor stops scheduling checks on the target date. The **Forecast date** under the forgetting curve only estimates recall.
 
 Older conversations keep their saved work. If practice came first, **Check after practice** records your current performance. The app leaves the starting-score comparison blank for that topic. Existing course chats still open their notes and papers from **Course**. For new work with papers, attach them directly to a session.
+
+## Your sky
+
+Open **Today & progress** on the desktop or **Progress** on [iPhone and iPad](ios.md). Each session is a constellation. Its stars are the topics in your plan, and the small lights around a star are the ideas saved from it. Faint lines between lights are reasoning chains.
+
+- A hollow star is a topic you haven’t started. A plain star has begun.
+- A red star with a ring needs work. A yellow star with an open ring needs a later check. A green four-pointed star is confirmed. These follow the [same rules as the plan](#reading-your-plan).
+- In a close-up, a blue ring marks the topic of the next check.
+
+The rim is a calendar. It starts with your first saved work. Each mark grows with the ideas and answers saved that day, and each light takes the color of the day you learned it. Pins show your target dates. A target much further away than the time you’ve studied so far appears only in its session.
+
+Drag the white handle around the rim to see an earlier date, or press **Replay** to watch everything appear in order. On the desktop, the arrow keys move the handle too.
+
+Select a constellation to move closer, then a star or a light to read about it. Escape goes back one step on the desktop. On iPhone and iPad, tap **All sessions** or pinch the sky. **Find an idea** searches names and statements.
+
+The sky counts what you saved. It doesn’t estimate mastery. Your next check, sessions, confidence, forgetting curve and flashcards sit beside it, or below it on a phone.
 
 ## Dictation
 

@@ -7,6 +7,10 @@ import { claimKey, studyObservations, studyReport, type Observation } from "../c
 import { goalAssessments } from "./performance.ts";
 import { stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { birthSessionPartition } from "../core/session-clusters.ts";
+import { buildSky, skySource, type SkySource } from "../core/sky.ts";
+import { placementOf } from "../core/source-organization.ts";
+import { sourceFileLabel } from "../core/source-label.ts";
 
 import { getPluginHost } from "./plugins.ts";
 import { reviewDay, type ReviewFocus } from "../core/spaced-reasoning.ts";
@@ -21,17 +25,31 @@ export async function todayHistory() {
 		const today = reviewDay(Date.now());
 		for (const p of data.propositions) if (p.cues.some(c => !c.deleted && (c.lastReviewedAt ?? 0) >= today)) recent.add(p.id);
 	} catch { /* Optional, disabled or unavailable. Study history is independent of cards. */ }
-	return { ...studyHistory(recent), cards };
+	const sources: SkySource[] = [];
+	const { report, graph, events } = studyWork(recent, sources);
+	return { ...report, cards, sky: buildSky(graph, foldered(sources), events, Date.now()) };
+}
+
+/** Imported notes have no session, and folders decide which lessons sit together. */
+function foldered(sources: SkySource[]) {
+	const organization = stores.sourceOrganizationStore.read();
+	const notes = stores.graphStore.readSources().map((s): SkySource => ({ id: s.id, kind: "notes", created: Date.parse(s.importedAt),
+		title: placementOf(organization, s.id)?.name ?? sourceFileLabel(s.filePath), topics: [], edges: [], about: new Map() }));
+	return [...sources, ...notes].map(s => ({ ...s, group: placementOf(organization, s.id)?.folderId ?? undefined }));
 }
 
 export function studyHistory(recent = new Set<string>()) {
+	return studyWork(recent).report;
+}
+
+function studyWork(recent: Set<string>, sources?: SkySource[]) {
 	const checks: Check[] = [];
 	const sessions: SessionProgress[] = [];
-	const { graph, events, lessons, titles } = studyEvidence(checks, sessions);
+	const { graph, events, lessons, titles } = studyEvidence(checks, sessions, sources);
 	// An old lesson awaiting its first sample must not bury an overdue follow-up.
 	const due = (session: SessionProgress) => session.next?.ready && session.next.followUp ? session.next.due : Infinity;
 	sessions.sort((a,b) => due(a) - due(b) || b.updatedAt.localeCompare(a.updatedAt));
-	return { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), retention: retentionReport(checks), titles, sessions };
+	return { graph, events, report: { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), retention: retentionReport(checks), titles, sessions } };
 }
 
 // Spaced reviews already have their own per-chain ledger. Only a later
@@ -43,9 +61,11 @@ export function checkFocus(events: Observation[], conclusion: string, since: num
 	return check?.correct === false && check.focus ? check.focus : fallback;
 }
 
-export function studyEvidence(checks?: Check[], sessions?: SessionProgress[]) {
+export function studyEvidence(checks?: Check[], sessions?: SessionProgress[], sources?: SkySource[]) {
 	const now = Date.now();
 	const graph = getGraph(stores.graphStore);
+	const nodes = new Map(graph.nodes.map(n => [n.id, n]));
+	const born = new Map(birthSessionPartition(graph.nodes).map(c => [c.id, c.members.map(id => nodes.get(id)!)]));
 	const assessments = goalAssessments();
 	const anchors = new Map<string, Map<string, string[]>>();
 	for (const node of graph.nodes) for (const { chatId } of node.provenance) {
@@ -65,14 +85,13 @@ export function studyEvidence(checks?: Check[], sessions?: SessionProgress[]) {
 	const titles: Record<string, string> = Object.create(null);
 	stores.chatStore.listChats(record => {
 		const messages = projectNativePoseMessages(record);
+		const chat = { ...record, messages };
+		const history = checks && record.kind !== "practice" ? lessonChecks(chat) : [];
+		sources?.push(skySource(chat, history, born.get(record.id) ?? [], now));
 		if (record.kind !== "practice") {
 			lessons.add(record.id);
-			if (checks) {
-				const chat = { ...record, messages };
-				const history = lessonChecks(chat);
-				checks.push(...history);
-				if (!record.course && record.messages.length) sessions?.push(sessionProgress(chat, history, now));
-			}
+			checks?.push(...history);
+			if (!record.course && record.messages.length) sessions?.push(sessionProgress(chat, history, now));
 			titles[record.id] = record.title;
 			for (const message of messages) {
 				if (message.role !== "toolResult" || message.toolName !== "reentry_record" || message.isError) continue;
@@ -84,7 +103,7 @@ export function studyEvidence(checks?: Check[], sessions?: SessionProgress[]) {
 					focus: data.outcome === "held" ? "apply" : "rebuild" });
 			}
 		}
-		events.push(...studyObservations({ ...record, messages }, anchors.get(record.id) ?? new Map(), assessments.get(record.id) ?? null));
+		events.push(...studyObservations(chat, anchors.get(record.id) ?? new Map(), assessments.get(record.id) ?? null));
 		return messages;
 	});
 	return { graph, events, lessons, titles };

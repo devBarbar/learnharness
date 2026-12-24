@@ -19,7 +19,7 @@ On Windows, click the open title or press **F2** to rename it. Click the folder 
 
 To delete a session, swipe left or press and hold its row in **Library**. Tap **Delete**, check the title, then confirm or cancel. Deletion is permanent across devices. Your knowledge graph stays intact.
 
-Use **Today** for the review queue, recent lessons and suggested practice. **Library** searches saved sessions. **Progress** opens session results, flashcard totals, the knowledge graph and attempt history. Select an idea to see related concepts, source lessons and your next exercise. **Cards** lets you create decks, add and edit cards, and review one deck or all decks. Enable Flashcards on Windows first. On iPad the sidebar keeps recent sessions within reach. Use the gear for reading size, appearance and the confidence summary.
+Use **Today** for the review queue, recent lessons and suggested practice. **Library** searches saved sessions. **Progress** shows every session, topic and idea in [one sky](getting-started.md#your-sky), with your next check, confidence, forgetting curve and flashcards below it. Tap a constellation to move closer. Tap an idea to see related concepts, source lessons and your next exercise. **Cards** lets you create decks, add and edit cards, and review one deck or all decks. Enable Flashcards on Windows first. On iPad the sidebar keeps recent sessions within reach. Use the gear for reading size, appearance and the confidence summary.
 
 Open a saved lesson or use + to create a lesson or practice session. In a new lesson, describe your goal in the form. Turn on **Set a target date** for an exam, or leave it off for open-ended study. Change the date in the lesson’s **Progress** sheet. Successes and misses adjust the next check, with a final attempt the day before the target. Review the draft and send it in the session. Use the same language you use with the desktop tutor. For a quiz, select answers, optionally explain your reasoning, and use the send arrow. Practice accepts multiple submissions until the tutor concludes the problem. Use **Next problem** to move on. **Review cards** uses the enabled Flashcards core plugin and reviews across all decks.
 
@@ -39,7 +39,7 @@ The + beside the draft opens dictation, handwriting and text import. On-device d
 
 ## Session progress
 
-Tap the chart in a lesson to check your progress or take a due check. Today offers a shortcut to a ready session. In **Progress → Sessions**, expand a session and a topic to see dated attempts, credit, confidence when available, and change since the first independent attempt. The Mac calculates these from your saved answers and tutor feedback. [How checks work](getting-started.md#session-progress).
+Tap the chart in a lesson to check your progress or take a due check. Today offers a shortcut to a ready session. In **Progress**, choose a session and then a topic to see dated attempts, credit, confidence when available, and change since the first independent attempt. The Mac calculates these from your saved answers and tutor feedback. [How checks work](getting-started.md#session-progress).
 
 Use **Cards** for review. Progress shows the last 14 study days of reviews and how many active cards you last rated Again. Existing course conversations and their papers remain accessible through the library.
 

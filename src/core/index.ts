@@ -128,4 +128,6 @@ export * from "./contracts/notebook.ts";
 export type { GoalsResponse, GoalView } from "./performance.ts";
 export { studyDate } from "./session-target.ts";
 export { weakestRequest, type PlanReadiness, type TopicReadiness, type ReadinessLevel } from "./plan-readiness.ts";
+export type { Sky, SkyIdea, SkyLesson, SkyTopic } from "./sky.ts";
+export * from "./sky-view.ts";
 export { checkpointRequest, type CardProgress, type SessionProgress } from "./session-progress.ts";

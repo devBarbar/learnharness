@@ -1,0 +1,85 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Search, X } from "lucide-react";
+import { SkyChart, type SkyFocus } from "./sky-chart";
+import { AnswersPage, Back, IdeaPage, IdeasPage, LessonPage, MemoryPage, Overview, TopicPage, type Page, type ProgressReport } from "./progress-rail";
+
+/** The trail of open pages. The sky follows its last step. */
+export function useTrail() {
+	const [trail, setTrail] = useState<Page[]>([]);
+	const [query, setQuery] = useState("");
+	return { trail, query, setQuery,
+		open: (page: Page) => { setQuery(""); setTrail(t => [...t, page]); },
+		jump: (pages: Page[]) => { setQuery(""); setTrail(pages); },
+		/** Returns false once there is nothing left to step back from. */
+		back: () => {
+			if (query) setQuery("");
+			else if (trail.length) setTrail(trail.slice(0, -1));
+			else return false;
+			return true;
+		} };
+}
+
+export function ProgressView({ report, failed, retry, trail, practice, disabled, close }: {
+	report?: ProgressReport; failed: boolean; retry: () => void; trail: ReturnType<typeof useTrail>;
+	practice: (ids: string[]) => void; disabled: boolean; close: () => void;
+}) {
+	const { setQuery, open, jump, back } = trail, query = trail.query.trim().toLowerCase(), page = query ? undefined : trail.trail.at(-1);
+	const found = useMemo(() => query && report ? new Set(report.concepts.filter(c => (c.name + " " + c.statement).toLowerCase().includes(query)).map(c => c.id)) : undefined, [report, query]);
+	const names = useMemo(() => new Map(report?.concepts.map(c => [c.id, c.name])), [report]);
+	const sky = report?.sky;
+	const lessonOf = (idea: string) => sky?.lessons[sky.ideas.find(i => i.id === idea)?.lesson ?? -1]?.id;
+	const focused = page?.kind === "lesson" || page?.kind === "topic" ? page.id : page?.kind === "idea" ? lessonOf(page.id) : page?.kind === "ideas" ? page.lesson : undefined;
+	const focus: SkyFocus | undefined = focused && sky?.lessons.some(l => l.id === focused)
+		? { lesson: focused, topic: page?.kind === "topic" ? page.topic : undefined, idea: page?.kind === "idea" ? page.id : undefined } : undefined;
+	const lesson = sky?.lessons.find(l => l.id === focused), session = report?.sessions?.find(s => s.id === focused);
+	const topic = page?.kind === "topic" ? lesson?.topics.find(t => t.id === page.topic) : undefined, idea = page?.kind === "idea" ? report?.concepts.find(c => c.id === page.id) : undefined;
+
+	function name(p: Page | undefined) {
+		if (!p) return "All sessions";
+		if (p.kind === "lesson") return sky?.lessons.find(l => l.id === p.id)?.title ?? report?.sessions?.find(s => s.id === p.id)?.title ?? "Session";
+		if (p.kind === "topic") return sky?.lessons.find(l => l.id === p.id)?.topics.find(t => t.id === p.topic)?.title ?? "Topic";
+		return p.kind === "idea" ? names.get(p.id) ?? "Idea" : { ideas: "Ideas", answers: "Answers", memory: "Forgetting curve" }[p.kind];
+	}
+	function pick(next?: SkyFocus) {
+		if (!next) return jump([]);
+		const root: Page = { kind: "lesson", id: next.lesson };
+		jump(next.idea ? [root, { kind: "idea", id: next.idea }] : next.topic ? [root, { kind: "topic", id: next.lesson, topic: next.topic }] : [root]);
+	}
+
+	const rail = report && { report, open, practice, disabled };
+	return <div className="lh-progress flex h-full flex-col bg-background font-prose text-base text-foreground">
+		<header className="lh-drag lh-wco-gutter flex h-15 shrink-0 items-center gap-4 border-b px-3">
+			<div className="lh-lights-gutter flex min-w-0 flex-1 items-center"><h1 className="pl-4 font-title text-xl">Progress</h1></div>
+			<label className="lh-no-drag flex h-9 w-60 min-w-0 items-center gap-2 rounded-lg border bg-card px-3">
+				<Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+				<input type="search" aria-label="Find an idea" placeholder="Find an idea" disabled={!report} value={trail.query} onChange={e => setQuery(e.target.value)}
+					className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground" />
+			</label>
+			<button type="button" aria-label="Close" onClick={close} className="rounded-lg p-2 hover:bg-accent"><X className="size-5" /></button>
+		</header>
+		{!rail ? <div className="grid flex-1 place-items-center p-8 text-center">{failed
+			? <div><p className="font-semibold">Couldn’t load your history.</p><button type="button" onClick={retry} className="mt-3 rounded-lg border px-3 py-2 font-ui text-sm hover:bg-accent">Try again</button></div>
+			: <p className="text-muted-foreground">Reading your saved work…</p>}</div>
+		: <div className="flex min-h-0 flex-1 max-[900px]:flex-col max-[900px]:overflow-y-auto">
+			<div className="min-w-0 flex-1 max-[900px]:h-[calc(min(100vw,560px)+148px)] max-[900px]:flex-none">
+				{sky ? <SkyChart sky={sky} names={names} focus={focus} found={found} pick={pick} />
+					: <div className="grid h-full place-items-center p-8 text-center"><div className="max-w-sm"><p className="font-title text-2xl">Your sky is still empty</p>
+						<p className="mt-2 text-muted-foreground">Start a session and agree on a plan. Its topics appear here as stars, and every idea you learn lights up around them.</p></div></div>}
+			</div>
+			<aside key={query ? "search" : JSON.stringify(trail.trail)} aria-label="Details" className="w-[412px] shrink-0 overflow-y-auto border-l p-6 max-[900px]:w-auto max-[900px]:overflow-visible max-[900px]:border-l-0 max-[900px]:border-t">
+				{(page || query) && <Back to={query ? "Clear search" : name(trail.trail.at(-2))} onClick={back}
+					doubled={page?.kind === "lesson" && !!focus} />}
+				<div>{found ? <IdeasPage {...rail} found={found} />
+					: page?.kind === "topic" && lesson && topic ? <TopicPage {...rail} lesson={lesson} topic={topic} session={session} />
+					: page?.kind === "idea" && idea ? <IdeaPage {...rail} idea={idea} />
+					: page?.kind === "ideas" ? <IdeasPage {...rail} lesson={page.lesson} />
+					: page?.kind === "answers" ? <AnswersPage {...rail} misses={page.misses} />
+					: page?.kind === "memory" ? <MemoryPage {...rail} />
+					: page && (lesson || session) ? <LessonPage {...rail} lesson={lesson} session={session} />
+					: <Overview {...rail} />}</div>
+			</aside>
+		</div>}
+	</div>;
+}

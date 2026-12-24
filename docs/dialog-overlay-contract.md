@@ -40,6 +40,8 @@ a focused editor that owns Escape, a menu above a dialog, or a child dialog abov
 - Explicit editor cancellation, including source/folder/session renaming, retains its
   own semantics. There is no generic search-clear-first rule: model/provider/font/language
   menus close, while sidebar search retains its query and leaves the field.
+- The Progress view goes back one step per Escape: it clears its search, then leaves the
+  open page or close-up, then closes.
 
 ### Selection toolbar
 

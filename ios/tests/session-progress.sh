@@ -22,7 +22,7 @@ let saved = try decoder.decode(Plan.self, from: encoded)
 precondition(saved.readiness?.weakest == "a" && saved.readiness?.topics.first?.attempts.first?.score == 0)
 let legacy = #"{"concepts":[],"timeline":[],"mix":[],"confident":0,"misses":0}"#
 let old = try decoder.decode(StudyHistory.self, from: Data(legacy.utf8))
-precondition(old.sessions == nil && old.cards == nil)
+precondition(old.sessions == nil && old.cards == nil && old.sky == nil)
 let payload = #"""
 {"concepts":[],"timeline":[],"mix":[],"confident":0,"misses":0,
 "cards":{"reviews":5,"rated":2,"active":4,"again":1},

@@ -210,7 +210,7 @@ struct ProgressDetails: View {
     }
 }
 
-private let progressGuide = "After coaching, try a fresh problem. Your results set the next gap. With a target date, the final check falls on the day before. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results."
+let progressGuide = "After coaching, try a fresh problem. Your results set the next gap. With a target date, the final check falls on the day before. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results."
 
 struct LessonProgressSheet: View {
     let client: Client
@@ -287,118 +287,50 @@ struct StudyHistory: Decodable {
     let mix: [String]
     let confident, misses: Int
     let titles: [String: String]?
-}
-
-struct StudyBrowser: View {
-    let report: StudyHistory?
-    let issue: String?
-    @Binding var tab: Int
-    let open: (String) -> Void
-    let practice: ([String]) -> Void
-    let reload: () async -> Void
-    @State private var search = ""
-    @State private var selected: String?
-    @State private var misses = false
-
-    var body: some View {
-        List {
-            if let issue {
-                Text(issue).foregroundStyle(.red)
-                Button("Retry") { Task { await reload() } }
+    // The Progress planisphere. src/core/sky.ts lays it out and explains
+    // each field. Positions on the dial count slots from `start`.
+    struct Sky: Decodable, Equatable {
+        struct Topic: Decodable, Equatable, Identifiable {
+            struct Step: Decodable, Equatable {
+                let at: Double
+                let level: String
             }
-            if let report {
-                if let concept = report.concepts.first(where: { $0.id == selected }) {
-                    Button { selected = nil } label: { Label("All concepts", systemImage: "chevron.left") }
-                    Section(concept.name) {
-                        Prose(concept.statement)
-                        ForEach(concept.dimensions, id: \.self) { Text($0).font(.subheadline) }
-                        Text(concept.next).foregroundStyle(.secondary)
-                        Button("Practice this concept") { practice([concept.id]) }
-                    }
-                    if !concept.related.isEmpty { Section("Connected ideas") {
-                        ForEach(report.concepts.filter { concept.related.contains($0.id) }) { neighbor in
-                            Button { selected = neighbor.id } label: { Label(neighbor.name, systemImage: "link") }
-                        }
-                    }
-                    }
-                    if !concept.sources.isEmpty { Section("Source lessons") {
-                        ForEach(Array(concept.sources.enumerated()), id: \.element) { index, id in
-                            Button(report.titles?[id] ?? "Open lesson \(index + 1)") { open(id) }
-                        }
-                    }
-                    }
-                    attempts(report.timeline.filter { $0.concepts.contains(concept.id) && matches($0) })
-                } else {
-                    Picker("Progress", selection: $tab) {
-                        Text("Sessions").tag(2)
-                        Text("Graph").tag(0)
-                        Text("Attempts").tag(1)
-                    }.pickerStyle(.segmented)
-                    if tab != 2, let history = report.retention { RetentionView(history: history, titles: report.titles ?? [:], open: open) }
-                    if tab == 2 {
-                        Section("Flashcards") {
-                            if let cards = report.cards {
-                                Text("\(cards.reviews) \(cards.reviews == 1 ? "review" : "reviews") in 14 days")
-                                Text("\(cards.rated) of \(cards.active) active \(cards.active == 1 ? "card" : "cards") rated · \(cards.again) last rated Again")
-                            } else { Text("Card results unavailable. Check the Flashcards plugin on desktop.") }
-                        }
-                        Section("Session progress") {
-                            Text(progressGuide).font(.caption).foregroundStyle(.secondary)
-                            if report.sessions?.isEmpty != false { Text("Start a session with your goal to see your work here.") }
-                            ForEach((report.sessions ?? []).filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { session in
-                                DisclosureGroup {
-                                    ProgressDetails(progress: session)
-                                    Button("Continue session") { open(session.id) }
-                                } label: {
-                                    VStack(alignment: .leading) {
-                                        Text(session.title).font(.headline)
-                                        if let next = session.next, next.ready, next.followUp == true { Text("\(next.label) ready").font(.caption).foregroundStyle(.teal) }
-                                    }
-                                }
-                            }
-                        }
-                    } else if tab == 0 {
-                        if report.mix.count > 1 { Button("Practice across lessons") { practice(report.mix) } }
-                        if report.concepts.isEmpty { Text("Your concepts appear here after the tutor extracts them.") }
-                        let filtered = report.concepts.filter { search.isEmpty || ($0.name + " " + $0.statement).localizedCaseInsensitiveContains(search) }
-                        if !search.isEmpty && filtered.isEmpty { ContentUnavailableView.search(text: search) }
-                        ForEach(filtered) { item in
-                            Button { selected = item.id; search = ""; misses = false } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(item.name).font(.headline).foregroundStyle(.primary)
-                                    Text("\(item.related.count) connections · \(item.next)").font(.caption).foregroundStyle(.secondary)
-                                }.padding(.vertical, 5)
-                            }.buttonStyle(.plain)
-                        }
-                    } else {
-                        Text("\(report.misses) missed out of \(report.confident) checks at 90–100% confidence.")
-                        attempts(report.timeline.filter { matches($0) })
-                    }
-                }
-            } else if issue == nil { ProgressView("Reading saved attempts…") }
-        }.refreshable { await reload() }.searchable(text: $search, prompt: "Search sessions, concepts or attempts")
-    }
-
-    private func matches(_ item: StudyHistory.Attempt) -> Bool {
-        search.isEmpty || (item.label + " " + item.detail).localizedCaseInsensitiveContains(search)
-    }
-
-    private func attempts(_ rows: [StudyHistory.Attempt]) -> some View {
-        let visible = rows.filter { !misses || (($0.confidence ?? 0) >= 90 && $0.correct == false) }
-        return Section("Evidence") {
-            Toggle("Confident misses only", isOn: $misses)
-            if visible.isEmpty { Text("No matching attempts yet.").foregroundStyle(.secondary) }
-            ForEach(Array(visible.enumerated()), id: \.offset) { _, item in
-                Button { open(item.chatId) } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(item.label + (item.confidence.map { " · \($0)%" } ?? "")).font(.subheadline.bold())
-                        Text(item.detail).font(.callout).lineLimit(4)
-                        Text(Date(timeIntervalSince1970: item.at / 1000), style: .date).font(.caption).foregroundStyle(.secondary)
-                    }.padding(.vertical, 5)
-                }.buttonStyle(.plain)
-            }
+            let id, title, level, next: String
+            let mock, struggling: Bool
+            let practice: Int
+            let score, change: Int?
+            let latest, reason: String?
+            let due: Double?
+            let x, y: Double
+            let steps: [Step]
         }
+        struct Lesson: Decodable, Equatable, Identifiable {
+            let id, kind, title: String
+            let x, y, r, at: Double
+            let target, next, weakest: String?
+            let topics: [Topic]
+            let edges, work: [[Int]]
+        }
+        struct Idea: Decodable, Equatable, Identifiable {
+            let id: String
+            let lesson, size: Int
+            let topic: Int?
+            let x, y, at: Double
+        }
+        struct Mark: Decodable, Equatable {
+            let slot: Int
+            let date: String
+            let lessons: [String]
+        }
+        let start: String
+        let radius: Double
+        let unit, today, size: Int
+        let slots, links: [[Int]]
+        let marks: [Mark]
+        let lessons: [Lesson]
+        let ideas: [Idea]
     }
+    let sky: Sky?
 }
 
 struct RetentionHistory: Decodable {
@@ -425,77 +357,4 @@ struct RetentionHistory: Decodable {
     let personal, target: Double
     let stats, first, repeated: Stats
     let topics: [Topic]
-}
-
-private struct RetentionView: View {
-    let history: RetentionHistory
-    let titles: [String: String]
-    let open: (String) -> Void
-    @State private var showExam = false
-    @State private var exam = Date()
-
-    private func duration(_ ms: Double) -> String {
-        let minutes = ms / 60000
-        if minutes < 60 { return "\(Int(minutes.rounded())) min" }
-        return minutes < 1440 ? String(format: "%.1f h", minutes / 60) : String(format: "%.1f d", minutes / 1440)
-    }
-
-    private func bands(_ title: String, _ stats: RetentionHistory.Stats) -> some View {
-        VStack(alignment: .leading) {
-            Text(title).font(.subheadline.bold())
-            ForEach(stats.bands, id: \.label) { band in
-                HStack {
-                    Text(band.label).frame(width: 80, alignment: .leading)
-                    ProgressView(value: Double(band.held), total: Double(band.total))
-                    Text("\(band.held) / \(band.total)")
-                }.font(.caption).monospacedDigit()
-            }
-        }
-    }
-
-    private func topicRow(_ topic: RetentionHistory.Topic) -> some View {
-        DisclosureGroup {
-            Button(titles[topic.chatId] ?? "Resume lesson") { open(topic.chatId) }
-            ForEach(Array(topic.attempts.reversed().enumerated()), id: \.offset) { _, a in
-                VStack(alignment: .leading) {
-                    Text(Date(timeIntervalSince1970: a.at / 1000).formatted() + " · after " + duration(a.gap))
-                    Text((a.task == "why" ? "Explanation" : "New problem") + " · " + a.grade)
-                    if let confidence = a.confidence { Text("\(confidence)% confident") }
-                }.font(.caption)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(topic.title + " · " + duration(topic.interval))
-                Text("Estimated interval ends \(Date(timeIntervalSince1970: topic.due / 1000).formatted()) · \(topic.attempts.count) scored")
-                    .font(.caption).foregroundStyle(.secondary)
-                if showExam, let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: exam),
-                   noon.timeIntervalSince1970 * 1000 > topic.last {
-                    let gap = noon.timeIntervalSince1970 * 1000 - topic.last
-                    Text("\(Int((100 * pow(history.target, gap / topic.interval)).rounded()))% estimated on that date").font(.caption)
-                }
-            }
-        }
-    }
-
-    var body: some View {
-        DisclosureGroup("Your forgetting curve") {
-            Text("Estimated first interval · \(duration(history.personal)) at \(Int(history.target * 100))% independent success")
-            Text(history.stats.count == 0 ? "Starting estimate. Results appear as you revisit earlier topics in a lesson." :
-                    "Unaided successes out of scored reviews by time since the last check. Small samples and outside study make estimates uncertain.")
-                .font(.caption).foregroundStyle(.secondary)
-            if history.first.count > 0 { bands("First review or after a setback", history.first) }
-            if history.repeated.count > 0 { bands("After an independent success", history.repeated) }
-            if let confidence = history.stats.confidence {
-                Text("Average confidence \(confidence)% · \(history.stats.held) of \(history.stats.rated) rated reviews solved independently").font(.subheadline)
-            }
-            if !history.topics.isEmpty {
-                Toggle("Forecast recall for a date", isOn: $showExam)
-                if showExam {
-                    DatePicker("Forecast date", selection: $exam, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
-                    Text("Estimate at noon without more practice. Provisional until several reviews.").font(.caption)
-                }
-                ForEach(history.topics) { topicRow($0) }
-            }
-        }
-    }
 }

@@ -1,12 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import Link from "next/link";
 import { EditSessionTarget } from "./session-target";
 import { ChartNoAxesColumn, X } from "lucide-react";
-import type { CardProgress, SessionProgress } from "@/src/core";
-
-export type ProgressData = { sessions?: SessionProgress[]; cards?: CardProgress };
+import type { SessionProgress } from "@/src/core";
 
 function gapText(minutes: number) {
 	if (minutes < 60) return minutes + " min";
@@ -45,26 +42,7 @@ function SessionResults({ session, start }: { session: SessionProgress; start?: 
 	</div>;
 }
 
-const guidance = "After coaching, try a fresh problem. Your results set the next gap. With a target date, the final check falls on the day before. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results.";
-
-export function LearningEvidence({ data }: { data: ProgressData }) {
-	return <section className="space-y-3">
-		<h3 className="text-lg font-semibold">Flashcards</h3>
-		{data.cards ? <p>{data.cards.reviews} {data.cards.reviews === 1 ? "review" : "reviews"} in 14 days · {data.cards.rated} of {data.cards.active} active {data.cards.active === 1 ? "card" : "cards"} rated · {data.cards.again} last rated Again</p>
-			: <p className="text-muted-foreground">Card results unavailable. Check the Flashcards plugin in Settings.</p>}
-		<h3 className="text-lg font-semibold">Session progress</h3>
-		<p className="text-xs text-muted-foreground">{guidance}</p>
-		{!data.sessions?.length && <p>Start a teaching session with a goal to see your work here.</p>}
-		{data.sessions?.map(session => <details key={session.id} className="rounded-xl border p-3">
-			<summary className="cursor-pointer break-words font-medium">{session.title}
-				<span className="block text-xs text-muted-foreground">{session.next?.ready && session.next.followUp ? session.next.label + " ready" :
-					session.delayed ? session.independent + " of " + session.delayed + " independent after a delay" : "View checks"}</span>
-			</summary>
-			<div className="mt-3"><SessionResults session={session} /></div>
-			<Link className="mt-3 inline-block font-medium underline" href={"/chat/" + session.id}>Continue session</Link>
-		</details>)}
-	</section>;
-}
+export const progressGuidance = "After coaching, try a fresh problem. Your results set the next gap. With a target date, the final check falls on the day before. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results.";
 
 export function SessionEvidenceButton({ chatId, start }: { chatId: string; start?: () => boolean }) {
 	const dialog = useRef<HTMLDialogElement>(null);
@@ -96,7 +74,7 @@ export function SessionEvidenceButton({ chatId, start }: { chatId: string; start
 				<button aria-label="Close" className="rounded-full p-2 hover:bg-muted" onClick={() => dialog.current?.close()}><X className="size-4" /></button>
 			</div>
 			{failed ? <button onClick={open}>Couldn’t load progress. Retry</button> : !session ? <p>Reading saved checks…</p> :
-				<><p className="mb-4 text-muted-foreground">{guidance}</p><EditSessionTarget session={session} saved={updated => { setSession(current => current === session ? updated : current); }} />{draft && <p role="status">Send or clear your draft first.</p>}<SessionResults session={session} start={start && (() => { if (start()) dialog.current?.close(); else setDraft(true); })} /></>}
+				<><p className="mb-4 text-muted-foreground">{progressGuidance}</p><EditSessionTarget session={session} saved={updated => { setSession(current => current === session ? updated : current); }} />{draft && <p role="status">Send or clear your draft first.</p>}<SessionResults session={session} start={start && (() => { if (start()) dialog.current?.close(); else setDraft(true); })} /></>}
 		</dialog>
 	</>;
 }

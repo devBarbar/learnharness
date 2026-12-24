@@ -102,7 +102,6 @@ struct Home: View {
     @State private var report: StudyHistory?
     @State private var studyError: String?
     @State private var selection: [String] = []
-    @State private var progressTab = 2
     @State private var showSettings = false
     @AppStorage("showConfidence") private var showConfidence = true
     @AppStorage("paperStyle") private var paperStyle = "system"
@@ -252,8 +251,8 @@ struct Home: View {
                 case .today: today
                 case .library: library
                 case .progress:
-                    StudyBrowser(report: report, issue: studyError, tab: $progressTab, open: { path.append($0) },
-                                 practice: { begin("practice", $0) }, reload: loadStudy)
+                    ProgressScreen(report: report, issue: studyError, path: $path, covered: creating || showSettings,
+                                   practice: { begin("practice", $0) }, start: { begin("teach") }, reload: loadStudy)
                 case .cards: Decks(client: client, active: path.isEmpty && phase == .active)
                 }
             }
@@ -265,6 +264,11 @@ struct Home: View {
                         Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                     }
                 }
+                if section == .progress, report?.concepts.isEmpty == false {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { path.append(ProgressRoute.ideas(lesson: nil).path) } label: { Label("Find an idea", systemImage: "magnifyingglass") }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { begin("teach") } label: { Label("Start session", systemImage: "plus.circle.fill") }
                 }
@@ -272,6 +276,9 @@ struct Home: View {
             .navigationDestination(for: String.self) { id in
                 if id == "review" { Flashcards(client: client) }
                 else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5))) }
+                else if let route = ProgressRoute(id) {
+                    ProgressPage(route: route, report: report, open: { path.append($0) }, practice: { begin("practice", $0) }, reload: loadStudy)
+                }
                 else {
                     Conversation(client: client, id: id, openingGoal: openingGoal?.id == id ? openingGoal?.text : nil, practice: lessons?.first { $0.id == id }?.kind == "practice",
                                  canMove: folders != nil, editVersion: editVersion, edit: { editing = $0 }, reload: load,
@@ -327,7 +334,7 @@ struct Home: View {
                     }.buttonStyle(.plain)
                 }
                 if let report, showConfidence && report.confident > 0 {
-                    Button { progressTab = 1; switchTo(.progress) } label: {
+                    Button { switchTo(.progress); path = [ProgressRoute.answers(misses: true).path] } label: {
                         Label("\(report.misses) missed out of \(report.confident) high-confidence answers", systemImage: "chart.bar.xaxis")
                             .font(.subheadline).multilineTextAlignment(.leading)
                     }

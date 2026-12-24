@@ -7,7 +7,7 @@ import { cardProgress, checkpointRequest, nextCheckpoint, sessionProgress } from
 import { lessonChecks, type Check } from "../src/core/retention.ts";
 import { newAnswerResult } from "../src/core/native-messages.ts";
 import { buildAnswer, questionDataFromCall, questionNeedsReveal } from "../src/core/question-core.ts";
-import { SessionEvidenceButton, LearningEvidence } from "../components/session-progress.tsx";
+import { SessionEvidenceButton } from "../components/session-progress.tsx";
 import { cuedCheck } from "./helpers/session-query-fixtures.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
@@ -224,18 +224,18 @@ test("replay catches duplicate cases and assistance omitted from tutor verdicts"
 	assert.equal(checks[2]?.grade, "assisted");
 });
 
-test("progress uses actual flashcard reviews, distinguishes unavailable data and opens checks in the current session", async () => {
+test("flashcard totals leave out archived ideas and deleted cards", () => {
 	const cards = cardProgress({ propositions: [
 		{ id: "inactive", archived: true, cues: [{ latestRating: 1 }] },
 		{ id: "active", cues: [{ latestRating: 1 }, { latestRating: null }, { latestRating: 4 }, { deleted: true, latestRating: 1 }] },
 	], statistics: { activity: [{ count: 7 }, { count: 4 }] } });
 	assert.deepEqual(cards, { active: 3, rated: 2, again: 1, reviews: 11 });
+});
+
+test("a session shows its saved checks and starts the next one in place", async () => {
 	const session = sessionProgress(chat, [cold, guided, apply], 9 * day);
 	let started = 0;
-	const f = await mountPluginChrome({ activate() {} }, <>
-		<LearningEvidence data={{ sessions: [session], cards }} />
-		<SessionEvidenceButton chatId={chat.id} start={() => { started++; return true; }} />
-	</>, { pathname: "/", fetch: async url => {
+	const f = await mountPluginChrome({ activate() {} }, <SessionEvidenceButton chatId={chat.id} start={() => { started++; return true; }} />, { pathname: "/", fetch: async url => {
 		assert.equal(url, "/api/study?session=" + chat.id);
 		return Response.json(session);
 	} });
@@ -243,8 +243,6 @@ test("progress uses actual flashcard reviews, distinguishes unavailable data and
 		const dialog = document.querySelector("dialog")!;
 		dialog.showModal = () => { dialog.open = true; };
 		dialog.close = () => { dialog.open = false; };
-		assert.match(document.body.textContent!, /11 reviews in 14 days/);
-		assert.equal(document.querySelector("section a")?.getAttribute("href"), "/chat/" + chat.id);
 		await f.click(document.querySelector<HTMLButtonElement>('button[aria-label="Session progress"]')!);
 		assert.match(dialog.textContent!, /\+50 points from starting score/);
 		assert.match(dialog.textContent!, /1 lesson check ·/);

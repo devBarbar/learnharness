@@ -12,6 +12,15 @@ export function gradeLabel(topic: TopicReadiness) {
 		: topic.score + "% · " + labels[topic.level];
 }
 
+/** Say what a mark rests on, in the plan and in Progress alike. */
+export function readinessNote({ struggling, level }: TopicReadiness) {
+	return struggling ? "Recent difficulty or help recorded. Any score shown is from your last independent check."
+		: level === "confirmed" ? "You solved a fresh problem without help after at least a day."
+		: level === "recheck" ? "You solved it without help. Check again after a delay to confirm it."
+		: level === "weak" ? "Your last independent answer was incomplete or incorrect."
+		: "No scored independent check yet. Practice does not count towards readiness.";
+}
+
 export type PlanPage = { list: boolean; id?: string };
 const format = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -21,11 +30,7 @@ function TopicDetails({ topic }: { topic: TopicReadiness }) {
 		<h3>{topic.title}</h3>
 		<div className="rn-grade" data-grade={level}>{gradeLabel(topic)}</div>
 		{change !== undefined && <p>{change > 0 ? "+" : ""}{change} percentage points from the starting check</p>}
-		<p>{topic.struggling ? "Recent difficulty or help recorded. Any score shown is from your last independent check."
-			: level === "confirmed" ? "You solved a fresh problem without help after at least a day."
-			: level === "recheck" ? "You solved it without help. Check again after a delay to confirm it."
-			: level === "weak" ? "Your last independent answer was incomplete or incorrect."
-			: "No scored independent check yet. Practice does not count towards readiness."}</p>
+		<p>{readinessNote(topic)}</p>
 		<div className="rn-next"><strong>Next · {topic.next}</strong>
 			{topic.due !== undefined && <div>{topic.due <= Date.now() ? "Available now" : format(topic.due)}</div>}
 			{topic.reason && <p>{topic.reason}</p>}
