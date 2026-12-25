@@ -3,6 +3,7 @@
 body { margin: 0; color: CanvasText; background: transparent; }
 main { display: flex; flex-direction: column; gap: 22px; }
 .figure img { display: block; width: auto; max-width: 100%; max-height: 640px; margin: auto; border-radius: 14px; object-fit: contain; }
+.figure img.drawing { width: 100%; max-width: 720px; background: #fff; }
 .figure { font-size: .9em; text-align: center; }
 .feedback, .solution, .question, .problem { border-radius: 16px; padding: 1em; background: rgba(96,129,159,.09); }
 .feedback, .solution { border-left: 3px solid var(--accent); background: rgba(35,172,184,.08); }
@@ -38,3 +39,13 @@ th { background: rgba(128,128,128,.1); }
 .listen { display: inline-flex; align-items: center; gap: .5em; background: transparent; color: var(--accent); border: none; font: 600 .86em -apple-system, sans-serif; min-height: 44px; padding: 0 .75em 0 0; }
 .listen::before { content: ""; border: .38em solid transparent; border-left: .61em solid currentColor; border-right: 0; }
 .listen:active { opacity: .6; }
+.demo header { text-transform: none; font-size: .9em; margin-bottom: 8px; }
+.demo iframe { display: block; box-sizing: content-box; width: calc(100% - 2px); height: 360px; border: 1px solid rgba(128,128,128,.4); border-radius: 14px; background: #fff; }
+.demo p { margin: .6em 0 0; font-size: .86em; opacity: .8; }
+.enlarge { background: transparent; color: var(--accent); border: none; font: 600 .86em -apple-system, sans-serif; min-height: 44px; padding: 0; }
+.enlarge:active { opacity: .6; }
+.diagram { margin: 1.1em auto; width: 100%;
+	--pele-bg: Canvas; --pele-fg: CanvasText; --pele-muted: GrayText; --pele-line: rgba(128,128,128,.9); --pele-surface: rgba(128,128,128,.1); --pele-surface-alt: rgba(35,172,184,.16);
+	--pele-border: rgba(128,128,128,.6); --pele-accent: var(--accent); --pele-font: -apple-system, sans-serif; --pele-font-mono: ui-monospace, monospace; --pele-radius: 10px; }
+.diagram svg { display: block; width: 100% !important; max-width: 100% !important; height: auto !important; }
+.pele-math math { font-family: "STIX Two Math", math; color: inherit; line-height: normal; }

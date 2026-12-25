@@ -5,6 +5,7 @@ import { math } from "micromark-extension-math";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { repairMathForDisplay, transformMathDelimiters } from "../../src/core/math-delims.ts";
+import { MERMAID_FONT_SIZE, renderMermaid } from "../../components/mermaid-render.ts";
 
 const options = { extensions: [gfm(), math()], mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()] };
 const alert = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\n|$)/i;
@@ -12,7 +13,17 @@ const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").rep
 const children = node => node.children.map(render).join("");
 const tags = { paragraph: "p", strong: "strong", emphasis: "em", delete: "del", listItem: "li" };
 
-// Only emit our own tags and KaTeX output. Never load lesson-provided HTML or remote media.
+let diagrams = 0;
+// Drawn by the desktop's renderer. Text it can't draw stays readable as code.
+function diagram(source) {
+	const font = typeof document === "undefined" ? undefined : getComputedStyle(document.body).fontFamily;
+	const { svg } = renderMermaid(source, font, "diagram-" + ++diagrams);
+	if (!svg) return;
+	const width = Number(/<svg\b[^>]*?\swidth="([\d.]+)/.exec(svg)?.[1]);
+	return '<div class="diagram"' + (width ? ' style="max-width:' + width / MERMAID_FONT_SIZE + 'em"' : "") + ">" + svg + "</div>";
+}
+
+// Only emit our own tags, diagrams and KaTeX output. Never load lesson-provided HTML or remote media.
 function render(node) {
 	const tag = tags[node.type];
 	if (tag) return "<" + tag + ">" + children(node) + "</" + tag + ">";
@@ -21,7 +32,7 @@ function render(node) {
 		case "break": return "<br>";
 		case "thematicBreak": return "<hr>";
 		case "inlineCode": return "<code>" + escape(node.value) + "</code>";
-		case "code": return "<pre><code>" + escape(node.value) + "</code></pre>";
+		case "code": return node.lang?.toLowerCase() === "mermaid" && diagram(node.value) || "<pre><code>" + escape(node.value) + "</code></pre>";
 		case "image": case "imageReference": return escape(node.alt ?? "");
 		case "list": return node.ordered ? '<ol start="' + node.start + '">' + children(node) + "</ol>" : "<ul>" + children(node) + "</ul>";
 		case "blockquote": {

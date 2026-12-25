@@ -55,3 +55,11 @@ test("only local versioned research citations can open the iPhone passage reader
 	assert.match(markdown("[Study](" + url + ")"), /href="lh-paper:\/api\/research\/course_a-b\/papers\/a{64}\?v=1&amp;page=2"/);
 	assert.doesNotMatch(markdown("[Remote](https://example.com" + url + ") [Draft](" + url + "&draft=2)"), /href=/);
 });
+
+test("a Mermaid diagram is drawn, and one that can't be drawn stays readable", () => {
+	const html = markdown('```mermaid\nflowchart LR\n  A["<b>Question</b>"] --> B["Answer"]\n  click A "https://example.com"\n```');
+	assert.match(html, /^<div class="diagram" style="max-width:[\d.]+em"><svg/);
+	assert.match(html, /Answer/);
+	assert.doesNotMatch(html, /<pre>|href=|<script|<img/);
+	assert.match(markdown("```mermaid\nnot a diagram <script>\n```"), /<pre><code>not a diagram &lt;script&gt;<\/code><\/pre>/);
+});

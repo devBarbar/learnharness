@@ -2,6 +2,8 @@
 
 If the concept is DYNAMIC — a parameter to sweep, a process to animate, a distribution to sample, a system to simulate — build the learner the instrument rather than describing its behavior in prose. Ten seconds of dragging a slider teaches more than a paragraph about frequency response. Two artifact tools, both fire-and-forget (same async discipline as research).
 
+**Look for demo moments.** When you plan, pick out the nodes where the learner would understand more by trying than by reading: stepping through an algorithm, changing one input and watching the result, comparing strategies on the same data. Dispatch each demo one step before you need it, because a build takes a minute or two. If you reach such a step and no demo is on its way, dispatch one. Skip it for definitions, facts, opinions and short derivations, or when a small table or diagram shows the idea just as well. Ask for a prediction first, then let him test it in the demo. Put one worked example with its known result in the brief.
+
 ### `demo` — interactive teaching instruments
 
 A background sub-agent builds a self-contained interactive demo (single-file HTML: parameter sweeps, simulations, animations) and **headlessly tests that it actually runs** before it reaches the lesson — nothing untested ever appears. Inputs: `title` (short, for the card) and `brief` — a precise specification: the concept, every parameter/control and what it does, the interactions, the visual style, and any formulas or constants needed. **The builder never sees the lesson** — the brief is its entire world; include everything (a vague brief yields a vague demo). Use it when the learner should *operate* the idea: sweep it, watch it evolve, break it.

@@ -5,6 +5,7 @@ import type { ChatRecord } from "../src/core/contracts/chat.ts";
 import { newAnswerResult, newThinkingMessage, newUserMessage } from "../src/core/native-messages.ts";
 import { mobileAuthorized, companionAuthorized, hashCompanionToken } from "../src/server/companion/access.ts";
 import { MobilePairing } from "../src/server/companion/mobile-pairing.ts";
+import { buildSubagentSteer, type DemoResult, type VisualResult } from "../src/core/contracts/jobs.ts";
 import { studyObservations, studyReport } from "../src/core/study.ts";
 import { mobileSession, mobileInput, revision } from "../src/server/companion/mobile-session.ts";
 
@@ -154,6 +155,24 @@ test("only displayed image snapshots reach mobile, without local paths", () => {
 	const session = mobileSession(chat);
 	assert.equal(session.items.at(-1)?.image, "data:image/png;base64,YWJj");
 	assert.doesNotMatch(JSON.stringify(session), /hidden/);
+});
+
+test("finished demos and figures reach mobile without the builder's notes", () => {
+	const chat = lesson("ask_user_question", { question: "Ready?" });
+	const deliver = (id: string, kind: "demo" | "visual", result: DemoResult | VisualResult) =>
+		chat.messages.push(buildSubagentSteer({ id, kind, toolCallId: id }, result));
+	deliver("d1", "demo", { title: "Page replacement", html: "<!doctype html><head></head><body>Demo</body>", tested: true, notes: "private notes" });
+	deliver("d2", "demo", { title: "Broken", html: "", tested: true, notes: "FAILED: private notes" });
+	deliver("v1", "visual", { svg: '<svg width="10"><text>a&nbsp;b</text></svg>', notes: "private notes" });
+	deliver("v2", "visual", { svg: "<svg/>", image: { path: "/private/photo.jpg", snapshotId: "gone" } });
+	const { items } = mobileSession(chat);
+	const [demo, figure, ...rest] = items.filter(i => i.role === "demo" || i.role === "figure");
+	assert.equal(rest.length, 0);
+	assert.equal(demo?.text, "Page replacement");
+	assert.equal(demo?.demo?.id, "steer_d1");
+	assert.match(demo?.demo?.html ?? "", /<meta name="viewport"[^>]*><\/head><body>Demo<script>/);
+	assert.equal(decodeURIComponent(figure?.image?.split(",")[1] ?? ""), '<svg xmlns="http://www.w3.org/2000/svg" width="10"><text>a&#160;b</text></svg>');
+	assert.doesNotMatch(JSON.stringify(items), /private/);
 });
 
 test("practice submissions match the active problem and hide its solution", () => {

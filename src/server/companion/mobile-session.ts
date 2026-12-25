@@ -9,6 +9,10 @@ import { buildAnswer, unansweredQuestionText, questionDataFromCall, toClientQues
 import { projectView } from "../../core/view.ts";
 import { speechKey } from "../../core/speech.ts";
 import { practiceStarter, reasoningAttempt, reasoningTarget } from "../../core/spaced-reasoning.ts";
+import { buildDemoSrcDoc } from "../../core/demo-bridge.ts";
+import { embedLearnerImage } from "../../core/learner-image-svg.ts";
+import type { DemoResult, VisualResult } from "../../core/contracts/jobs.ts";
+import { svgImageSource } from "../../../lib/svg-image-source.ts";
 
 export function revision(chat: ChatRecord) {
 	return [chat.updatedAt, chat.messages.length, chat.messages.at(-1)?.id, chat.tree?.version ?? 0].join("/");
@@ -44,10 +48,32 @@ export function mobileMath(text: string) {
 	}).join("");
 }
 
+type MobileItem = { role: string; text: string; image?: string; speechKey?: string; demo?: { id: string; html: string } };
+
+/** A finished demo or figure. The builder's notes and the job stay on the desktop. */
+function artifactItem(chat: ChatRecord, id: string, kind: string, result: unknown): MobileItem | undefined {
+	if (kind === "demo") {
+		const demo = result as DemoResult;
+		if (!demo?.html) return;
+		// Opened on its own, a page without a viewport would be laid out for a desktop screen.
+		const viewport = /<meta[^>]+name\s*=\s*["']?viewport/i.test(demo.html) ? ""
+			: '<meta name="viewport" content="width=device-width,initial-scale=1">';
+		return { role: "demo", text: demo.title, demo: { id, html: buildDemoSrcDoc(viewport ? demo.html.replace(/<\/head>|<body\b|$/i, tag => viewport + tag) : demo.html) } };
+	}
+	if (kind === "visual") {
+		const visual = result as VisualResult;
+		if (!visual?.svg) return;
+		const photo = visual.image && chat.imageSnapshots?.[visual.image.snapshotId];
+		if (visual.image && !photo) return;
+		const svg = photo ? embedLearnerImage(visual.svg, photo) : visual.svg;
+		return { role: "figure", text: "", image: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgImageSource(svg)) };
+	}
+}
+
 /** Emit only student-facing material. Raw tool inputs include unrevealed answers. */
 export function mobileSession(chat: ChatRecord, tutorTexts?: Map<string, string>) {
 	const readOnly = isCourseHistory(chat.course);
-	const items: { role: string; text: string; image?: string; speechKey?: string }[] = [];
+	const items: MobileItem[] = [];
 	function add(role: string, text: unknown) {
 		if (typeof text !== "string" || !text.trim()) return;
 		const key = role === "assistant" ? speechKey(text) : undefined;
@@ -58,7 +84,12 @@ export function mobileSession(chat: ChatRecord, tutorTexts?: Map<string, string>
 	const current = pending(chat);
 	const messages = projectView(chat.messages);
 	for (const message of messages) {
-		if (message.metadata) continue;
+		if (message.metadata) {
+			const part = message.parts.find(p => p.type === "data-subagent-artifact")?.data as { kind: string; result: unknown } | undefined;
+			const item = part && artifactItem(chat, message.id, part.kind, part.result);
+			if (item) items.push(item);
+			continue;
+		}
 		for (const part of message.parts) {
 			if (part.state === "output-error" || part.pluginQuestion || part.pluginProblem) continue;
 			if (part.type === "text") add(message.role, part.text);

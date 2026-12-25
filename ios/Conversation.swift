@@ -16,6 +16,7 @@ struct Conversation: View {
     @StateObject private var audio = TutorAudio()
     @AppStorage("readTutorReplies") private var autoRead = false
     @State private var passage: URL?
+    @State private var demo: Session.Entry?
     private var german: Bool {
         guard let session, session.course != nil else { return false }
         return session.title.range(of: #"[äöüß]|\b(wie|welche|der|das|und|ist|bei|sind|warum|kann|durch|mit|für|über|von|ein)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -56,6 +57,9 @@ struct Conversation: View {
         Prose(entries: visible, onListen: { key in
             guard !composing else { return }
             audio.listen(key, client: client, id: id)
+        }, onDemo: { id in
+            typing = false
+            demo = visible.first { $0.demo?.id == id }
         }) { url in
             if let binding = s.course, url.path.hasPrefix("/api/research/" + binding.courseId + "/papers/"),
                s.items.contains(where: { $0.role == "assistant" && $0.text.contains("](" + url.path + "?" + (url.query ?? "") + ")") }) {
@@ -248,6 +252,9 @@ struct Conversation: View {
                     Button("Plan") { typing = false; planFailed = false; showingPlan = true }
                 }
             }
+        }
+        .fullScreenCover(isPresented: Binding(get: { demo != nil }, set: { if !$0 { demo = nil } })) {
+            if let entry = demo, let page = entry.demo { DemoScreen(title: entry.text, demo: page) }
         }
         .sheet(isPresented: $showingProgress) {
             LessonProgressSheet(client: client, id: id, start: canStartCheckpoint ? startCheckpoint : nil)

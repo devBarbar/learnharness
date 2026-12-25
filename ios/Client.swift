@@ -44,6 +44,11 @@ struct Session: Decodable {
         let role, text: String
         var image: String? = nil
         var speechKey: String? = nil
+        var demo: Demo? = nil
+    }
+    struct Demo: Codable, Equatable, Identifiable {
+        let id: String
+        var html: String
     }
     struct Plan: Codable, Equatable {
         struct Node: Codable, Equatable { let id, title, status: String }

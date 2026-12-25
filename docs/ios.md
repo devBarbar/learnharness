@@ -33,7 +33,7 @@ The library refreshes every 12 seconds while visible. An open session checks the
 
 Tap **Plan** in a session with a plan to see the same live topic map as on the desktop. The yellow highlight marks the current topic. Drag to move around after zooming in, pinch or use the zoom buttons, and tap **Fit** to see the whole map again. The outline in the conversation records the plan as first presented.
 
-Lessons, questions, practice and flashcards use bundled Markdown and KaTeX for tables, callouts and math. The app does not load embedded remote media. Saved lesson images display inline. Use the desktop for interactive demos, original file attachments, custom plugin activities, provider configuration and plugin administration.
+Lessons, questions, practice and flashcards use bundled Markdown and KaTeX for tables, callouts and math. Mermaid diagrams, the tutor’s figures and saved lesson images display inline. Interactive demos run inside the lesson. Tap **Full screen** below a demo for more room. It starts again from the beginning there. Each demo runs in its own frame without access to the lesson, the pairing or the server. The app does not load remote media in tutor text. Use the desktop for original file attachments, custom plugin activities, provider configuration and plugin administration.
 
 The + beside the draft opens dictation, handwriting and text import. On-device dictation requires a supported language and microphone and speech permissions. Import text from a UTF-8 document, an unlocked PDF with selectable text or an image. Review the draft before sending. The original stays on your device. Choose files up to 20 MB, PDFs up to 250 pages and excerpts up to 30,000 UTF-16 units. The existing Safari notebook still follows the desktop window.
 

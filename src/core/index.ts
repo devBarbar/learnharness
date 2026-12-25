@@ -17,6 +17,7 @@
 
 export * from "./contracts.ts";
 export { isCourseHistory } from "./contracts/research-course.ts";
+export * from "./demo-bridge.ts";
 export { embedLearnerImage } from "./learner-image-svg.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";

@@ -21,7 +21,7 @@ for (const page of ["prose", "plan"]) {
 	await writeFile(outdir + "/" + page + ".html", `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'${page === "prose" ? "; frame-src lh-demo:" : ""}">
 ${page === "prose" ? '<link rel="stylesheet" href="katex.min.css">' : ""}
 <link rel="stylesheet" href="${page}.css">
 <main></main>

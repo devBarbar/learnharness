@@ -70,7 +70,9 @@ THE HOUSE RULE — never deliver untested:
    the page (e.g. "typeof window.simulate === 'function'" or a state assertion) to check deeper.
 3. If run_demo reports problems, FIX the document and call write_demo again, then run_demo again.
    Iterate until run_demo reports PASSED.
-4. Only then finish. Your final message is 1-3 sentences of NOTES for the teacher (what the demo shows,
+4. If the brief gives a worked example with a known result, use a probe to check that the demo reproduces it.
+   Fix the demo if it does not. If you are sure the brief's result is wrong, say so in your notes.
+5. Only then finish. Your final message is 1-3 sentences of NOTES for the teacher (what the demo shows,
    its controls, what to try) — NEVER the HTML itself.
 
 Never claim success you did not see: a PASSED run_demo is the only definition of done.`;
