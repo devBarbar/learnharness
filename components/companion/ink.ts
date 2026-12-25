@@ -313,9 +313,10 @@ export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, detail
 		ctx.restore();
 		return;
 	}
-	if (pts.length === 1) {
+	// A pen that only touches the page can send several points in one place. A line between them draws nothing.
+	if (pts.every((p) => p[0] === pts[0]![0] && p[1] === pts[0]![1])) {
 		ctx.beginPath();
-		ctx.arc(pts[0]![0], pts[0]![1], widthAt(stroke, pts[0]![2]) / 2, 0, Math.PI * 2);
+		ctx.arc(pts[0]![0], pts[0]![1], widthAt(stroke, Math.max(...pts.map((p) => p[2]))) / 2, 0, Math.PI * 2);
 		ctx.fill();
 		ctx.restore();
 		return;

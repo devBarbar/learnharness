@@ -47,6 +47,7 @@ import { chatStore } from "../src/store/chats.ts";
 import { notebookStore } from "../src/store/notebooks.ts";
 import {
 	diffStrokes,
+	drawStroke,
 	eraseAt,
 	homePart,
 	parseStrokes,
@@ -417,6 +418,13 @@ describe("ink model", () => {
 		const kept = eraseAt(strokes, 100, 102, 10);
 		assert.deepEqual(kept, [strokes[1]]);
 		assert.equal(eraseAt(strokes, 900, 900, 10), strokes, "untouched → same array (no spurious save)");
+	});
+
+	it("draws a dot where the pen only touched the page", () => {
+		const calls: string[] = [];
+		const ctx = new Proxy({}, { get: (_, name) => () => calls.push(String(name)), set: () => true }) as CanvasRenderingContext2D;
+		drawStroke(ctx, { tool: "pen", color: "#000", width: 5, points: [[10, 10, 0.1], [10, 10, 0.4], [10, 10, 0]] });
+		assert.ok(calls.includes("arc"), "a line between equal points would draw nothing");
 	});
 
 	it("drops strokes it cannot draw", () => {
