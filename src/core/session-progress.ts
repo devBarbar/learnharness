@@ -2,6 +2,7 @@ import { targetWindow } from "./session-target.ts";
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { CheckpointStage } from "./question-core.ts";
 import type { Check } from "./retention.ts";
+import { methodReport, methodTrial, type MethodTrial } from "./teaching-method.ts";
 
 const day = 86_400_000;
 const hour = day / 24;
@@ -32,9 +33,9 @@ export function comparable(c: Check) {
 // Replay is independent of the current target. The tutor can pose a new
 // follow-up only when the host schedules it. Old weekly/monthly records are
 // still checked against the original windows, never used to set future dates.
-export function progression(checks: Check[], pendingApplication?: Check) {
+export function progression(checks: Check[], pendingCheckpoint?: Check) {
 	const accepted = new Set<Check>();
-	const delayed = new Set<Check>();
+	const delayed = new Map<Check, number>();
 	let stage: CheckpointStage = "start";
 	let first: Check | undefined, application: Check | undefined;
 	let last: Check | undefined, week: Check | undefined;
@@ -65,8 +66,9 @@ export function progression(checks: Check[], pendingApplication?: Check) {
 			} else if (c.checkpoint !== "followup" && c.checkpoint !== "final") continue;
 		} else if (c.checkpoint !== stage) continue;
 		// During grading only, preview the next topic without awarding credit.
-		if (stage === "apply" && c === pendingApplication) {
-			application = c;
+		if (stage !== "start" && c === pendingCheckpoint) {
+			application ??= c;
+			streak = 1;
 			due = undefined;
 			break;
 		}
@@ -86,7 +88,7 @@ export function progression(checks: Check[], pendingApplication?: Check) {
 		} else {
 			if (application && prior) {
 				interval = Math.max(0, c.posed - Math.max(prior.at, latestPractice));
-				if (interval >= day || c.checkpoint === "week" || c.checkpoint === "month") delayed.add(c);
+				if (interval >= day || c.checkpoint === "week" || c.checkpoint === "month") delayed.set(c, interval);
 			}
 			if (c.checkpoint === "week") week = c;
 			else if (stage === "followup") legacyClosed = true;
@@ -140,11 +142,12 @@ function schedule(state: ReturnType<typeof progression>, window: ReturnType<type
 			: "You solved it independently. Test it again after a break." };
 }
 
-export function byTopic(checks: Check[]) {
+export function byTopic(checks: Check[], keyOf = (c: Check) => c.nodeId) {
 	const grouped = new Map<string, Check[]>();
 	for (const c of checks) {
-		if (!grouped.has(c.nodeId)) grouped.set(c.nodeId, []);
-		grouped.get(c.nodeId)!.push(c);
+		const key = keyOf(c);
+		if (!grouped.has(key)) grouped.set(key, []);
+		grouped.get(key)!.push(c);
 	}
 	return grouped;
 }
@@ -165,26 +168,43 @@ export function unfinishedTopic(checks: Check[], states = new Map(
 	}
 }
 
-// Move on to a new topic once the current one has a scored application.
+// During grading only, the tutor may preview the next topic. Its tool gate
+// requires an independent verdict before actually posing the new question.
 // A previously studied topic can get a reference score, never a pre-test.
-export function nextCheckpoint(chat: ChatRecord, checks: Check[], now: number, pendingApplication?: Check) {
-	return checkpointQueue(chat, checks, now, pendingApplication)[0];
+export function nextCheckpoint(chat: ChatRecord, checks: Check[], now: number, pendingCheckpoint?: Check) {
+	return checkpointQueue(chat, checks, now, pendingCheckpoint)[0];
 }
 
-export function checkpointQueue(chat: ChatRecord, checks: Check[], now: number, pendingApplication?: Check) {
+export function checkpointQueue(chat: ChatRecord, checks: Check[], now: number, pendingCheckpoint?: Check) {
 	if (chat.kind === "practice" || chat.course || !chat.tree?.nodes.length) return [];
 	const window = targetWindow(chat);
 	const grouped = byTopic(checks);
 	const { nodes, edges } = chat.tree;
-	const states = new Map(nodes.map(node => [node.id, progression(grouped.get(node.id) ?? [], pendingApplication)]));
-	const target = unfinishedTopic(checks, states)?.nodeId ?? nodes.find(node =>
-		!grouped.has(node.id) && edges.every(edge => edge.to !== node.id || states.get(edge.from)?.application)
-	)?.id;
+	const states = new Map(nodes.map(node => [node.id, progression(grouped.get(node.id) ?? [], pendingCheckpoint)]));
+	// A scored miss is evidence for a retry, never a successful prerequisite.
+	// Propagate blocks down the graph but keep prior checks available for repair.
+	const children = new Map<string, string[]>();
+	for (const { from, to } of edges) {
+		if (!children.has(from)) children.set(from, []);
+		children.get(from)!.push(to);
+	}
+	const blocked = new Set<string>();
+	const queue = nodes.filter(n => !states.get(n.id)?.streak).map(n => n.id);
+	for (const id of queue) for (const child of children.get(id) ?? []) {
+		if (blocked.has(child)) continue;
+		blocked.add(child);
+		queue.push(child);
+	}
+	const unfinished = unfinishedTopic(checks, states)?.nodeId;
+	const target = unfinished && !blocked.has(unfinished) ? unfinished : nodes.find(node =>
+		!blocked.has(node.id) && !grouped.has(node.id)
+	)?.id ?? nodes.find(node => !blocked.has(node.id) && !grouped.get(node.id)?.some(c => c.checkpoint))?.id;
 	const candidates: Checkpoint[] = [];
 	for (const node of nodes) {
 		const history = grouped.get(node.id) ?? [];
 		if (node.id !== target && !history.some(c => c.checkpoint)) continue;
 		const state = states.get(node.id)!;
+		if (blocked.has(node.id) && !state.application) continue;
 		const timing = schedule(state, window, now);
 		if (timing) candidates.push({
 			nodeId: node.id, title: node.title, ...timing, firstQuestion: state.first?.question?.slice(0, 1200),
@@ -197,13 +217,18 @@ export function checkpointQueue(chat: ChatRecord, checks: Check[], now: number, 
 }
 
 export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) {
-	const latest = checks.at(-1);
-	const next = latest?.checkpoint && latest.needsGrade ? undefined : nextCheckpoint(chat, checks, now);
+	const active = new Set(chat.tree?.nodes.map(n => n.id));
+	const current = checks.filter(c => active.has(c.nodeId));
+	const latest = current.at(-1);
+	const next = latest?.checkpoint && latest.needsGrade ? undefined : nextCheckpoint(chat, current, now);
 	const window = targetWindow(chat);
 	const scored: Check[] = [], later: Check[] = [];
+	const trials: MethodTrial[] = [];
 	const topics = Array.from(byTopic(checks), ([id, history]) => {
 		const { first: starting, application, accepted, afterPractice, delayed } = progression(history);
-		later.push(...delayed);
+		const trial = starting && !afterPractice && methodTrial(starting, delayed);
+		if (trial) trials.push(trial);
+		later.push(...delayed.keys());
 		scored.push(...accepted);
 		let previous: Check | undefined;
 		const attempts = history.flatMap((c, i) => {
@@ -232,9 +257,10 @@ export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) 
 		? Math.round(rated.reduce((n,c) => n + c[field]!, 0) / rated.length) : undefined;
 	return {
 		id: chat.id, title: chat.title, updatedAt: chat.updatedAt, topics,
+		teaching: methodReport(chat.teaching, trials),
 		targetDate: window?.date, finalWindow: window && now < window.final ? window.final : undefined, targetReached: !!window && now >= window.end,
 		next: next && { reason: next.reason, label: next.afterPractice ? afterPracticeLabel : checkpointLabels[next.stage], title: next.title, due: next.due,
-			ready: next.due <= now, followUp: next.stage !== "start" || checks.some(c => c.checkpoint) },
+			ready: next.due <= now, followUp: next.stage !== "start" || current.some(c => c.checkpoint) },
 		delayed: later.length, independent: later.filter(c => c.grade === "independent").length,
 		rated: rated.length, confidence: mean("confidence"), score: mean("scorePercent"),
 	};

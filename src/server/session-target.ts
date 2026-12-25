@@ -6,6 +6,7 @@ import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { compactionInFlight } from "./compaction.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
+import { defaultTeaching, isMode } from "../core/teaching-method.ts";
 
 const reply = (value: unknown, status = 200) =>
 	Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -18,7 +19,18 @@ export function sessionReport(id: unknown, edit?: unknown, view?: string | null)
 		return reply({ error: "Lesson not found." }, 404);
 	const now = Date.now();
 	const chat = { ...record, messages: projectNativePoseMessages(record) };
-	if (edit !== undefined) {
+	if (edit && typeof edit === "object" && "action" in edit && edit.action === "set-teaching") {
+		const { mode, revision } = edit as { mode?: unknown; revision?: unknown };
+		if (!isMode(mode) || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0)
+			return reply({ error: "Choose a teaching method." }, 400);
+		if (isTurnRunning(chat.id) || compactionInFlight(chat.id))
+			return reply({ error: "Wait for the tutor to finish, then save again." }, 409);
+		if (revision !== (chat.teaching ?? defaultTeaching).revision)
+			return reply({ error: "The method changed. Reopen Progress before editing." }, 409);
+		chat.teaching = { mode, revision: revision + 1 };
+		try { stores.chatStore.saveTeaching(chat.id, chat.teaching); }
+		catch { return reply({ error: "Couldn’t save the method. Try again." }, 500); }
+	} else if (edit !== undefined) {
 		const { targetDate, previous } = edit as { targetDate?: unknown; previous?: unknown } ?? {};
 		if (targetDate !== null && (!validTarget(targetDate) || targetDate <= studyDate(now)))
 			return reply({ error: "Choose a future date or No deadline." }, 400);
@@ -30,6 +42,6 @@ export function sessionReport(id: unknown, edit?: unknown, view?: string | null)
 		catch { return reply({ error: "Couldn’t save the date. Try again." }, 500); }
 		chat.targetDate = targetDate;
 	}
-	const checks = lessonChecks(chat);
+	const checks = lessonChecks(chat, undefined, view !== "readiness");
 	return reply(view === "readiness" ? planReadiness(chat, checks, now) : sessionProgress(chat, checks, now));
 }

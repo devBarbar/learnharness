@@ -124,7 +124,8 @@ test("weakest targeting respects time, grade eligibility, separate exams and pen
 	assert.equal(sample.weakest, "a");
 	assert.equal(sample.topics[0]?.change, 10);
 	assert.equal(sample.topics[0]?.due, day + poor.at);
-	assert.equal(sample.topics[1]?.next, "Starting point");
+	assert.equal(sample.topics[1]?.next, "After earlier topics");
+	assert.equal(report(cold, practice, poor, later).topics[1]?.next, "Starting point");
 	assert.equal(sample.topics[2]?.mock, true);
 	assert.equal(report({ ...cold, nodeId: "c" }).weakest, undefined);
 	assert.equal(report(cold, { ...apply, needsGrade: true }).weakest, undefined);

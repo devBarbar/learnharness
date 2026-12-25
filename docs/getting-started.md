@@ -58,6 +58,12 @@ To move your exam, change the date in **Progress** and choose **Update schedule*
 
 Older conversations keep their saved work. If practice came first, **Check after practice** records your current performance. The app leaves the starting-score comparison blank for that topic. Existing course chats still open their notes and papers from **Course**. For new work with papers, attach them directly to a session.
 
+### Compare teaching methods
+
+Open **Progress** inside a Teach session and select **Compare both** before starting new topics. After grading your first written starting answer on a new topic, the tutor alternates between showing a worked example and asking a guiding question. The comparison uses the first eligible unaided check after at least 24 hours away from that topic. A miss stays in the comparison even if you solve the retry. **Compare topics** shows your starting scores and the actual delays.
+
+Choose **Worked examples** or **Guided questions** to keep one approach for the opening of future topics in this session. Choose **Usual tutoring** to stop. Changing the setting on any paired device keeps your results.
+
 ## Your sky
 
 Open **Today & progress** on the desktop or **Progress** on [iPhone and iPad](ios.md). Each session is a constellation. Its stars are the topics in your plan, and the small lights around a star are the ideas saved from it. Faint lines between lights are reasoning chains.

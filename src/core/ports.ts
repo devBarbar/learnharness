@@ -60,6 +60,7 @@ export interface ChatStore {
 	 *  (absent = teach, the default). */
 	createChat(title: string, kind?: "practice", course?: ChatRecord["course"], lessonSources?: ChatRecord["lessonSources"], targetDate?: string, unsettled?: ChatRecord["unsettled"]): ChatRecord;
 	saveTargetDate(id: string, date: string | null): void;
+	saveTeaching(id: string, setting: NonNullable<ChatRecord["teaching"]>): void;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): StoredChatRecord | null;
 	/** Local provider resume cache; absent clears it without changing activity. */

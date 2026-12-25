@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { CalendarDays } from "lucide-react";
-import { studyDate, type SessionProgress } from "@/src/core";
+import { studyDate, type SessionProgress, type TeachingMode } from "@/src/core";
 
 export function SessionTarget({ value, change, disabled }: {
 	value: string; change: (date: string) => void; disabled?: boolean;
@@ -22,30 +22,70 @@ export function SessionTarget({ value, change, disabled }: {
 	</div>;
 }
 
+const labels = {
+	usual: "Usual tutoring", compare: "Compare both", example: "Worked examples", guided: "Guided questions",
+} satisfies Record<TeachingMode, string>;
+
+function TeachingExperiment({ report, choose, disabled }: {
+	report: SessionProgress["teaching"]; choose: (mode: TeachingMode) => void; disabled: boolean;
+}) {
+	return <fieldset disabled={disabled} className="mt-4 min-w-0 border-t pt-2">
+		<legend className="pr-2 font-semibold">Teaching experiment</legend>
+		<p className="mb-2 text-xs text-muted-foreground">Compare both to alternate worked examples and guided questions after the first written check of each new topic. Keep either method for this session or return to usual tutoring.</p>
+		<div className="grid grid-cols-2 gap-1.5">
+			{(Object.keys(labels) as TeachingMode[]).map(mode => <button key={mode} type="button" aria-pressed={mode === report.mode}
+				onClick={() => { if (mode !== report.mode) choose(mode); }}
+				className="rounded-lg border px-2 py-2 text-xs font-medium hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-60">
+				{labels[mode]}
+			</button>)}
+		</div>
+		{(report.mode === "compare" || report.trials.length > 0) && <div className="mt-3 space-y-2 text-xs">
+			<p className="font-medium">Solved independently after 24+ hours</p>
+			{report.rows.map(r => <div key={r.method} className="flex flex-wrap justify-between gap-1">
+				<span>{labels[r.method]}</span><span className="tabular-nums">{r.scored ? r.solved + " of " + r.scored : "No results yet"} · {r.total - r.scored} untested</span>
+			</div>)}
+			<p className="text-muted-foreground">Only the first eligible delayed check per topic counts. Assignments show what the tutor was asked to try. Topic difficulty, starting scores and delays may differ.</p>
+			{report.trials.length > 0 && <details>
+				<summary className="cursor-pointer font-medium">Compare topics</summary>
+				{report.trials.map(t => <div className="mt-2 border-l-2 pl-2" key={t.id}>
+					<strong>{t.title}</strong> · {labels[t.method]}<br />
+					Started at {t.baseline}% · {t.result ? t.result.score + "% after " + t.result.hours + " h" +
+						(t.result.independent ? " · Solved" : " · Needs work") : "No delayed result"}
+				</div>)}
+			</details>}
+		</div>}
+	</fieldset>;
+}
+
 export function EditSessionTarget({ session, saved }: { session: SessionProgress; saved: (updated: SessionProgress) => void }) {
 	const [date, setDate] = useState(session.targetDate ?? "");
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState("");
-	async function save() {
+	async function save(mode?: TeachingMode) {
+		if (saving) return;
 		setSaving(true);
 		setError("");
 		try {
 			const res = await fetch("/api/study", {
 				method: "PUT", headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ id: session.id, targetDate: date || null, previous: session.targetDate ?? null }),
+				body: JSON.stringify(mode ? { id: session.id, action: "set-teaching", mode, revision: session.teaching.revision }
+					: { id: session.id, targetDate: date || null, previous: session.targetDate ?? null }),
 			});
 			const updated = await res.json();
 			if (!res.ok) setError(updated.error ?? "Couldn’t save. Please retry.");
-			else saved(updated);
+			else if (updated.id !== session.id || (mode && updated.teaching?.mode !== mode)) throw Error();
+			else { setDate(updated.targetDate ?? ""); saved(updated); }
 		} catch { setError("Couldn’t save. Please retry."); }
 		finally { setSaving(false); }
 	}
 	return <div className="mb-4 border-b pb-3">
 		<SessionTarget value={date} change={v => { setError(""); setDate(v); }} disabled={saving} />
 		{date !== (session.targetDate ?? "") && <button type="button" disabled={saving}
-			className="rounded-lg bg-primary px-3 py-1.5 text-primary-foreground" onClick={save}>
+			className="rounded-lg bg-primary px-3 py-1.5 text-primary-foreground" onClick={() => save()}>
 			{saving ? "Saving…" : date ? "Update schedule" : "Remove deadline"}
 		</button>}
+		{session.teaching && <TeachingExperiment report={session.teaching} choose={save} disabled={saving || date !== (session.targetDate ?? "")} />}
+		{saving && <p role="status">Saving…</p>}
 		{error && <p role="alert">{error}</p>}
 	</div>;
 }

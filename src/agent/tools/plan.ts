@@ -5,6 +5,7 @@ import { derivePlanStatusesLh, type PlanTree } from "../../core/contracts.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { createTree, PlanTreeError } from "../../core/plan-tree.ts";
 import { parseMermaidPlan } from "./mermaid-plan.ts";
+import { lessonChecks } from "../../core/retention.ts";
 
 /** The binding-id reminder riding plan_init's slim content (owner,
  *  2026-10-09): plan_init is the exact moment the node ids become
@@ -75,7 +76,7 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 			description: ctx.coursePlan
 				? "Adapt the existing research course only if needed. Send the entire map as mermaid. Preserve permanent topic IDs, visited topics and unrelated branches. Never ask for a second approval."
 				: "Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
-				"Call once right after the probe concludes, to present the map; re-call whenever the map is wrong (the new block replaces the old tree). " +
+				"Call once right after the probe concludes, to present the map; re-call whenever the map is wrong. Keep all previously assessed topics and their IDs when replacing the tree. " +
 				"A mermaid graph block (any direction): one node per line (`slug[Short Title]` — slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), " +
 				"`-->` edges meaning 'from must be understood before to' (chains fine). For ordinary multi-concept lessons aim for 5–15 nodes, one main reasoning step per node. For invention, group the proposal, testing its limits and the follow-up check in ONE node. Keep solutions out of labels and slugs. " +
 				"Every check you fire names the node it assesses via `nodeId`; where the lesson stands derives from those tags.",
@@ -113,7 +114,15 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 						}
 						next.version = (prior?.version ?? 0) + 1;
 						ctx.coursePlan.tree = next;
-					} else chatStore.saveTree(chatId, next);
+					} else {
+						// Checkpoints intentionally do not move the map cursor. Protect
+						// their IDs too, even with an answer still awaiting a grade.
+						const removed = new Set(record.tree?.nodes.map(n => n.id));
+						for (const n of next.nodes) removed.delete(n.id);
+						const lost = removed.size && lessonChecks(record).find(c => !c.skipped && removed.has(c.nodeId));
+						if (lost) return { ok: false, error: "Keep assessed topics and their original IDs, including " + lost.nodeId + "." };
+						chatStore.saveTree(chatId, next);
+					}
 					return planResult(next);
 				} catch (err) {
 					if (err instanceof PlanTreeError) return { ok: false, error: err.message };

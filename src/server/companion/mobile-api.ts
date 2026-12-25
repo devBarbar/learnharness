@@ -312,7 +312,7 @@ export async function mobilePost(req: Request) {
 	if (body.action === "delete-session" || body.action === "delete-course") return remove(body);
 	if (body.action === "browse-sources") return browseSources(body);
 	if (body.action === "folder-sources" || body.action === "save-folder-sources") return folderSources(body);
-	if (body.action === "set-target-date") return sessionReport(body.id, body);
+	if (body.action === "set-target-date" || body.action === "set-teaching") return sessionReport(body.id, body);
 	if (body.action === "goals") return changeGoals(body.request);
 	if (body.action === "research") {
 		if (body.courseId !== undefined && (typeof body.courseId !== "string" || !body.courseId)) return mobileError("Invalid course.");

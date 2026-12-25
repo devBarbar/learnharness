@@ -6,6 +6,7 @@ import type { RecallTurn } from "../agent/tools/retention.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { unfinishedTopic, checkpointQueue, nextCheckpoint, checkpointRequest } from "../core/session-progress.ts";
 import { stores } from "./stores.ts";
+import { openingMethod } from "../core/teaching-method.ts";
 
 export function recallTurn(chat: ChatRecord, now = Date.now()): RecallTurn | undefined {
 	const local = lessonChecks(chat);
@@ -16,6 +17,10 @@ export function recallTurn(chat: ChatRecord, now = Date.now()): RecallTurn | und
 	const latestInput = chat.messages.findLast(m => m.role === "user" ||
 		(m.role === "toolResult" && !m.isError && ["quiz", "explain", "ask_user_question"].includes(m.toolName)));
 	const answer = last?.needsGrade && latestInput?.id === last.answerId ? last : undefined;
+	if (answer?.checkpoint === "start" && !chat.course) {
+		const opening = openingMethod(chat.teaching, local, answer);
+		if (opening) return { answer, opening };
+	}
 	const unfinished = unfinishedTopic(local);
 	const resume = answer?.task
 		? unfinished?.title ?? local.findLast(c => !c.task && !c.checkpoint && !c.skipped)?.title
@@ -23,7 +28,7 @@ export function recallTurn(chat: ChatRecord, now = Date.now()): RecallTurn | und
 	// The next topic may follow either an application or a delayed check.
 	// Preview the opening question only. The grade gates it in the tutor.
 	if (answer?.checkpoint && answer.checkpoint !== "start" && !answer.helped && !answer.repeated) {
-		const next = nextCheckpoint(chat, local, now, answer.checkpoint === "apply" ? answer : undefined);
+		const next = nextCheckpoint(chat, local, now, answer);
 		if (next?.stage === "start" && next.due <= now) return { answer, resume, checkpoint: next };
 	}
 	const request = latestInput?.role === "user" && (typeof latestInput.content === "string"

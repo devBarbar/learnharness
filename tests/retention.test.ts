@@ -195,6 +195,7 @@ test("written confidence and one tutor grade survive replay without moving the p
 	for (const scorePercent of [-1, 101, 45.5, null])
 		await assert.rejects(grade.execute("bad", { grade: "partial", scorePercent }));
 	await assert.rejects(grade.execute("bad", { grade: "unscorable", scorePercent: 0 }));
+	await assert.rejects(grade.execute("bad", { grade: "independent", scorePercent: 0 }), /zero points/);
 	await gradeRecall(check).execute("ambiguous", { grade: "unscorable", scorePercent: null });
 	const result = await grade.execute("g", { grade: "independent", scorePercent: 100 });
 	await assert.rejects(grade.execute("again", { grade: "missed", scorePercent: 0 }));
@@ -204,6 +205,12 @@ test("written confidence and one tutor grade survive replay without moving the p
 			details: result.details, content: [], isError: false });
 	assert.equal(derivePlanStatusesLh(chat.tree, chat.messages).current, "b");
 	assert.equal(studyObservations(chat, new Map()).at(-1)?.correct, true);
+	const invalid = structuredClone(chat);
+	const old = invalid.messages.at(-1)!;
+	assert.ok(old.role === "toolResult");
+	old.details = { answerId: check.answerId, grade: "independent", scorePercent: 0 };
+	assert.equal(lessonChecks(invalid).at(-1)?.grade, "unscorable");
+	assert.equal(retentionReport(lessonChecks(invalid)).stats.count, 0);
 	const report = retentionReport(lessonChecks(chat));
 	assert.equal(report.stats.count, 1);
 	assert.equal(report.stats.held, 1);

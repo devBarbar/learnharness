@@ -687,7 +687,7 @@ export function createTeacherAgent(
 	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
 	if (!opts.tools && ctx && (opts.recall?.due || opts.recall?.checkpoint))
 		tools.explain = withArgumentHeal(teachExplainToolFor(ctx, opts.recall.due, opts.recall.checkpoint));
-	if (!opts.tools && opts.recall?.answer) tools.grade_recall = gradeRecall(opts.recall.answer);
+	if (!opts.tools && opts.recall?.answer) tools.grade_recall = gradeRecall(opts.recall.answer, opts.recall.opening);
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
 		: undefined);

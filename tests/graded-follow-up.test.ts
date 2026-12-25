@@ -394,6 +394,7 @@ test("approved lesson → starting point → coaching → fresh application → 
 	const { recallTurn } = await import("../src/server/retention.ts");
 	const { checkpointRequest } = await import("../src/core/session-progress.ts");
 	const { id: chatId } = chatStore.createChat("Calculate delivery rates");
+	chatStore.saveTeaching(chatId, { mode: "compare", revision: 1 });
 	const read = () => chatStore.getChat(chatId)!;
 	const progress = () => studyHistory().sessions.find(s => s.id === chatId)!;
 	chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
@@ -450,6 +451,13 @@ test("approved lesson → starting point → coaching → fresh application → 
 	assert.ok(rejected("start"));
 	const coach = fauxAssistantMessage([{ type: "thinking", thinking: "Coaching trace" }, ...feedback().content]);
 	const ordinary = await turn(respond("start"), mark("g1", 0), coach, ask("guided"));
+	const grade = read().messages.find(m => m.role === "toolResult" && m.toolName === "grade_recall");
+	assert.match(JSON.stringify(grade?.content), /fully worked/);
+	assert.equal(progress().teaching.trials[0]?.method, "example");
+	const { planTools } = await import("../src/agent/tools/plan.ts");
+	const rewrite = await planTools({ chatId, chatStore }).plan_init!.execute("rewrite", { mermaid: "graph TD\n  speed[Speed]" });
+	assert.match(JSON.stringify(rewrite.details), /Keep assessed topics.*rates/);
+	assert.equal(read().tree?.nodes[0]?.id, "rates");
 	assert.match(ordinary, /Coaching trace/);
 	assert.match(transcript(), /Draft solution/);
 	assert.match(transcript(), /Exam solution/);
@@ -470,6 +478,14 @@ test("approved lesson → starting point → coaching → fresh application → 
 	const expandedTree = interrupted.tree!;
 	interrupted.messages.pop(); // retry after grading and feedback, before the next pose
 	assert.equal(recallTurn(interrupted)?.checkpoint?.nodeId, "speed");
+	const guide = fauxAssistantMessage([fauxToolCall("explain", {
+		...question, question: "What do the two speeds have in common?", nodeId: "speed",
+	}, { id: "guide-speed" })], { stopReason: "toolUse" });
+	await turn(respond("start-next"), mark("speed-grade", 0), feedback(), guide);
+	const nextGrade = read().messages.find(m => m.role === "toolResult" && m.toolCallId === "speed-grade");
+	assert.match(JSON.stringify(nextGrade?.content), /guiding question/);
+	assert.deepEqual(progress().teaching.trials.map(t => [t.id, t.method]), [["rates", "example"], ["speed", "guided"]]);
+	assert.doesNotMatch(JSON.stringify(progress().teaching), /Private key|Exam solution|correctAnswer/);
 	chatStore.saveMessages(chatId, prior.messages);
 	await turn(respond("apply"), mark("miss", 0), nextStart, ask("repair"));
 	assert.equal(mobileSession(read()).question?.id, "repair");
@@ -542,6 +558,7 @@ test("approved lesson → starting point → coaching → fresh application → 
 	chatStore.saveMessages(chatId, beforeWeek.messages);
 	chatStore.saveTree(chatId, prior.tree!);
 	await turn(respond("followup"), mark("g4", 100, true), feedback());
+	assert.equal(progress().teaching.rows[0]?.solved, 1);
 	assert.equal(progress().delayed, 1);
 	assert.equal(progress().independent, 1);
 	assert.equal(progress().next?.label, "Follow-up check");

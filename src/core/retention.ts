@@ -4,6 +4,8 @@ import { projectSessionEvidence, type SessionEvidenceEvent } from "./session-evi
 
 import { checkpointStages, type CheckpointStage } from "./question-core.ts";
 import { normalizedTask, practiceHelp } from "./practice-evidence.ts";
+import { byTopic, progression } from "./session-progress.ts";
+import { isMethod, type TeachingMethod } from "./teaching-method.ts";
 
 export const targetRecall = 0.8;
 const minute = 60_000;
@@ -28,6 +30,7 @@ export interface Check {
 	confidence?: number;
 	skipped?: boolean;
 	needsGrade?: boolean;
+	trial?: TeachingMethod;
 }
 
 export function validScore(value: unknown): value is number {
@@ -37,20 +40,31 @@ export function validScore(value: unknown): value is number {
 // Bind to the saved answer, since provider call IDs can recur after retries.
 // Historical categories carry no percentage.
 export function recallVerdicts(messages: readonly LhMessage[]) {
-	const verdicts = new Map<string, { grade: Grade; scorePercent?: number }>();
+	const verdicts = new Map<string, { grade: Grade; scorePercent?: number; trial?: TeachingMethod }>();
 	for (const message of messages) {
 		if (message.role !== "toolResult" || message.toolName !== "grade_recall" || message.isError) continue;
-		const data = message.details as { answerId?: string; grade?: Grade; scorePercent?: unknown } | undefined;
+		const data = message.details as { answerId?: string; grade?: Grade; scorePercent?: unknown; trial?: unknown } | undefined;
 		if (!data?.answerId || !data.grade || !grades.includes(data.grade) || verdicts.has(data.answerId)) continue;
 		const scorePercent = data.grade !== "unscorable" && validScore(data.scorePercent) ? data.scorePercent : undefined;
-		verdicts.set(data.answerId, { grade: data.grade, scorePercent });
+		const grade = data.grade === "independent" && scorePercent === 0 ? "unscorable" : data.grade;
+		verdicts.set(data.answerId, { grade, scorePercent: grade === "unscorable" ? undefined : scorePercent,
+			...(isMethod(data.trial) && { trial: data.trial }) });
 	}
 	return verdicts;
 }
 
-export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]): Check[] {
+export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[], includeHistory = false): Check[] {
 	if (chat.kind === "practice" || !chat.tree?.nodes.length) return [];
 	const nodes = new Map(chat.tree.nodes.map(n => [n.id, n.title]));
+	// Older ordinary plans could drop a tested node. Recover those answers in
+	// reports only. The tutor must never be given a retired ID to practise.
+	if (includeHistory) for (const m of chat.messages) {
+		if (m.role !== "toolResult" || m.toolName !== "plan_init" || m.isError) continue;
+		const prior = (m.details as { tree?: ChatRecord["tree"] } | undefined)?.tree?.nodes;
+		if (Array.isArray(prior)) for (const n of prior) {
+			if (n?.id && typeof n.title === "string" && !nodes.has(n.id)) nodes.set(n.id, n.title + " (earlier plan)");
+		}
+	}
 	const verdicts = recallVerdicts(chat.messages);
 	const checks: Check[] = [];
 	const seen = new Set<string>();
@@ -74,12 +88,14 @@ export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]
 		const repeated = !!stage && repeats.has(e.pose.messageIndex + "/" + e.pose.partIndex);
 		const helped = !!stage && practiceHelp(chat.messages.slice(e.pose.messageIndex, e.messageIndex),
 			chat.sideChats, e.pose.atMs ?? 0, e.atMs);
-		const grade = e.dontKnow ? "missed" : part.name === "explain" ? verdicts.get(e.messageId)?.grade
+		const verdict = verdicts.get(e.messageId);
+		const grade = e.dontKnow ? "missed" : part.name === "explain" ? verdict?.grade
 			: e.correct === undefined ? undefined : e.correct ? "independent" : "missed";
 		checks.push({ chatId: chat.id, nodeId, title: nodes.get(nodeId)!, answerId: e.messageId, at: e.atMs,
 			question: typeof question === "string" ? question : undefined,
 			checkpoint: stage || undefined, repeated, helped,
-			scorePercent: e.dontKnow ? 0 : verdicts.get(e.messageId)?.scorePercent,
+			...(stage === "start" && verdict?.trial && { trial: verdict.trial }),
+			scorePercent: e.dontKnow ? 0 : verdict?.scorePercent,
 			posed: e.pose.atMs ?? e.atMs, task,
 			grade: repeated ? "unscorable" : helped && grade === "independent" ? "assisted" : grade, confidence: e.confidence, skipped: e.dismissed,
 			needsGrade: !grade && !e.dismissed && part.name === "explain" });
@@ -90,7 +106,7 @@ export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]
 type Attempt = { at: number; gap: number; task: Task; grade: Grade; confidence?: number; previous: number };
 type Topic = {
 	chatId: string; nodeId: string; title: string; last: number; defer: number;
-	strength: number; streak: number; attempts: Attempt[]; next: Task; reason?: Grade;
+	strength: number; heldGap: number; streak: number; attempts: Attempt[]; next: Task; reason?: Grade;
 };
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
@@ -124,9 +140,17 @@ function observations(attempts: Attempt[]) {
 // estimate. Ordinary checks reset elapsed time without earning spacing credit.
 export function retentionReport(checks: Check[]) {
 	const topics = new Map<string, Topic>();
+	// Reuse the same eligibility and actual gaps as session progress. A topic
+	// slug is local to a lesson, even in the library-wide forecast.
+	const keyOf = (c: Check) => JSON.stringify([c.chatId, c.nodeId]);
+	const gaps = new Map<Check, number>();
+	for (const history of byTopic(checks, keyOf).values()) {
+		for (const [check, gap] of progression(history).delayed) gaps.set(check, gap);
+	}
 	let personal = 15 * minute;
+	const estimate = (t: Topic) => clamp(Math.max(t.heldGap, personal * t.strength), 2 * minute, 180 * day);
 	for (const c of checks.toSorted((a, b) => a.at - b.at)) {
-		const key = JSON.stringify([c.chatId, c.nodeId]);
+		const key = keyOf(c);
 		let t = topics.get(key);
 		if (c.skipped) {
 			if (t && c.task) t.defer = c.at + 15 * minute;
@@ -134,27 +158,33 @@ export function retentionReport(checks: Check[]) {
 		}
 		if (!t) {
 			t = { chatId: c.chatId, nodeId: c.nodeId, title: c.title, last: c.at, defer: 0,
-				strength: 1, streak: 0, attempts: [], next: "why" };
+				strength: 1, heldGap: 0, streak: 0, attempts: [], next: "why" };
 			topics.set(key, t);
 		}
-		const gap = c.posed - t.last;
+		const checkpointGap = gaps.get(c);
+		gaps.delete(c);
+		const gap = checkpointGap ?? c.posed - t.last;
 		t.last = c.at;
-		if (c.task && c.grade && c.grade !== "unscorable" && gap >= minute) {
-			const interval = clamp(personal * t.strength, 2 * minute, 180 * day);
+		if ((c.task || checkpointGap !== undefined) && c.grade && c.grade !== "unscorable" && gap >= minute) {
+			const interval = estimate(t);
 			const success = c.grade === "independent";
 			const error = Number(success) - recallAt(gap, interval);
 			// Pool small prediction corrections across lessons. Keep the much
 			// larger effects of repetition, hints and confidence topic-specific.
 			personal = clamp(personal * Math.exp(0.18 * error), 5 * minute, 60 * minute);
-			t.attempts.push({ at: c.at, gap, task: c.task, grade: c.grade, confidence: c.confidence, previous: t.streak });
+			t.attempts.push({ at: c.at, gap, task: c.task ?? "apply", grade: c.grade, confidence: c.confidence, previous: t.streak });
 			const certainty = (c.confidence ?? 70) / 100;
 			const growth = 1 + (0.8 + 1.8 * certainty) * clamp(gap / interval, 0, 1.5);
-			t.strength = clamp(t.strength * (success ? growth : c.grade === "assisted" || c.grade === "partial" ? 0.65 : 0.35), 0.2, 180 * day / personal);
+			// A demonstrated multi-day interval outweighs the short initial
+			// prior. A subsequent miss releases that floor immediately.
+			t.heldGap = success ? Math.max(t.heldGap, checkpointGap ?? 0) : 0;
+			t.strength = clamp(interval / personal * (success ? growth : c.grade === "assisted" || c.grade === "partial" ? 0.65 : 0.35), 0.2, 180 * day / personal);
 			t.streak = success ? t.streak + 1 : 0;
 			t.next = success && c.task === "why" ? "apply" : "why";
 			t.reason = c.grade;
 		} else if (!c.task && c.grade && c.grade !== "unscorable") {
 			if (c.grade !== "independent") {
+				t.heldGap = 0;
 				t.strength = Math.min(t.strength, 0.5);
 				t.streak = 0;
 				t.next = "why";
@@ -165,7 +195,7 @@ export function retentionReport(checks: Check[]) {
 		}
 	}
 	const rows = [...topics.values()].map(t => {
-		const interval = Math.round(clamp(personal * t.strength, 2 * minute, 180 * day));
+		const interval = Math.round(estimate(t));
 		return { ...t, interval, due: Math.max(t.defer, t.last + interval), stats: observations(t.attempts.toSorted((a,b) => a.gap - b.gap)) };
 	}).sort((a,b) => a.due - b.due);
 	const attempts = rows.flatMap(t => t.attempts).sort((a,b) => a.gap - b.gap);

@@ -24,6 +24,8 @@ export type ChatKind = "teach" | "practice";
 export interface ChatRecord {
 	/** Session target as YYYY-MM-DD. Explicit null clears a date from the opening conversation. */
 	targetDate?: string | null;
+	/** Session-local preference. Trial assignments live on the starting verdict. */
+	teaching?: import("../teaching-method.ts").TeachingSetting;
 	lessonSources?: import("../source-organization.ts").LessonSource[];
 	id: string;
 	course?: import("./research-course.ts").CourseBinding;

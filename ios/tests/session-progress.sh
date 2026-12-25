@@ -34,6 +34,17 @@ let payload = #"""
 """#
 let history = try decoder.decode(StudyHistory.self, from: Data(payload.utf8))
 let session = history.sessions!.first!
+precondition(session.teaching == nil)
+var lesson = (try JSONSerialization.jsonObject(with: Data(payload.utf8)) as! [String: Any])["sessions"] as! [[String: Any]]
+lesson[0]["teaching"] = ["mode": "compare", "revision": 1,
+    "rows": [["method": "example", "solved": 0, "scored": 1, "total": 2]],
+    "trials": [["id": "t", "title": "Rates", "method": "example", "baseline": 20,
+                "result": ["independent": false, "score": 0, "hours": 24]],
+               ["id": "b", "title": "Time", "method": "example", "baseline": 0]]]
+let comparison = try decoder.decode(SessionProgress.self, from: JSONSerialization.data(withJSONObject: lesson[0]))
+precondition(comparison.teaching?.mode == "compare" && comparison.teaching?.revision == 1)
+precondition(comparison.teaching?.rows.first?.scored == 1 && comparison.teaching?.trials.first?.result?.score == 0)
+precondition(comparison.teaching?.trials.last?.result == nil)
 precondition(history.cards?.again == 1 && session.independent == 0 && session.next?.ready == false && session.next?.followUp == true)
 precondition(session.targetDate == "2027-02-01" && session.targetReached == false && session.next?.reason == "Last study day")
 let attempts = session.topics.first!.attempts

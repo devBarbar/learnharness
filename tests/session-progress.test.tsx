@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { sessionTarget, targetInstructions, targetWindow, validTarget } from "../src/core/session-target.ts";
 import { cardProgress, checkpointRequest, nextCheckpoint, sessionProgress } from "../src/core/session-progress.ts";
-import { lessonChecks, type Check } from "../src/core/retention.ts";
+import { lessonChecks, recallAt, retentionReport, type Check } from "../src/core/retention.ts";
+import { openingMethod } from "../src/core/teaching-method.ts";
+import { gradeRecall } from "../src/agent/tools/retention.ts";
 import { newAnswerResult } from "../src/core/native-messages.ts";
 import { buildAnswer, questionDataFromCall, questionNeedsReveal } from "../src/core/question-core.ts";
 import { SessionEvidenceButton } from "../components/session-progress.tsx";
@@ -51,6 +53,72 @@ test("legacy check eligibility is preserved while future checks use adaptive int
 	assert.equal(done.topics[0]?.attempts[0]?.gap, 23 * 1440 - 1);
 	assert.equal(done.topics[0]?.attempts[0]?.elapsed, 30);
 	assert.equal(nextCheckpoint(chat, [cold, guided, apply, { ...guided, nodeId: "b", at: day }], 8 * day)?.stage, "followup");
+});
+
+test("the curve includes dated delayed attempts, isolates sessions and releases a held gap on a miss", () => {
+	const follow = { ...week, checkpoint: "followup" as const, posed: 5 * day + apply.at, at: 5 * day + apply.at + 1 };
+	const final = { ...follow, answerId: "final", checkpoint: "final" as const, posed: follow.at + 10 * day, at: follow.at + 10 * day + 1 };
+	const history = [cold, guided, apply, follow, final];
+	const report = retentionReport([...history, final, { ...final, chatId: "other" }]);
+	assert.equal(report.stats.count, 2);
+	assert.equal(report.stats.count, sessionProgress(chat, history, final.at).delayed);
+	const topic = report.topics.find(t => t.chatId === chat.id)!;
+	assert.deepEqual(topic.attempts.map(a => a.gap), [5 * day, 10 * day]);
+	assert.ok(recallAt(day, topic.interval) > 0.9);
+	const loss = { ...final, grade: "missed" as const, scorePercent: 0 };
+	const after = retentionReport([...history.slice(0, -1), loss]).topics[0]!;
+	assert.equal(after.streak, 0);
+	assert.ok(after.interval < 5 * day);
+	for (const c of [{ ...follow, helped: true }, { ...follow, skipped: true }, { ...follow, repeated: true },
+		{ ...follow, posed: apply.at + day - 1 }]) {
+		assert.equal(retentionReport([cold, guided, apply, c]).stats.count, 0);
+	}
+});
+
+test("failed prerequisites block descendants, allow unrelated study and reopen after a successful retry", () => {
+	const tree = { ...chat.tree, nodes: [...chat.tree.nodes, { id: "c", title: "Distance" }],
+		edges: [{ from: "a", to: "b" }, { from: "b", to: "c" }] };
+	const assisted = [cold, guided, { ...apply, grade: "assisted" as const }];
+	assert.equal(nextCheckpoint({ ...chat, tree }, assisted, 9)?.nodeId, "a");
+	assert.equal(nextCheckpoint({ ...chat, tree }, [...assisted, { ...week, checkpoint: "apply" }], week.at)?.nodeId, "b");
+	for (const grade of ["missed", "partial"] as const) {
+		const history = [cold, guided, { ...apply, grade }];
+		assert.equal(nextCheckpoint({ ...chat, tree }, history, 9)?.nodeId, "a");
+		assert.equal(nextCheckpoint({ ...chat, tree: { ...tree, edges: tree.edges.slice(0, 1) } }, history, 9)?.nodeId, "c");
+		const detour = { ...guided, at: 10, posed: 9, nodeId: "b" };
+		assert.equal(nextCheckpoint({ ...chat, tree }, [...history, detour], 11)?.nodeId, "a");
+		assert.equal(nextCheckpoint({ ...chat, tree }, [...history, detour, week], week.at)?.nodeId, "b");
+	}
+});
+
+test("teaching assignments survive a mode change, only the first eligible return counts", async () => {
+	const compare = { mode: "compare" as const, revision: 1 };
+	const first = { ...cold, trial: "example" as const };
+	const other = { ...cold, nodeId: "b", answerId: "second" };
+	assert.equal(openingMethod(undefined, [cold], cold), undefined);
+	assert.equal(openingMethod(compare, [cold], cold)?.method, "example");
+	assert.equal(openingMethod(compare, [first, other], other)?.method, "guided");
+	assert.equal(openingMethod(compare, [guided, cold], cold), undefined);
+	const fixed = openingMethod({ ...compare, mode: "guided" }, [cold], cold);
+	const grade = { grade: "missed" as const, scorePercent: 0 };
+	const response = await gradeRecall(cold, fixed).execute("fixed", grade);
+	assert.match(JSON.stringify(response.content), /guiding question/);
+	assert.deepEqual(response.details, { ...grade, answerId: cold.answerId });
+	const pause = await gradeRecall(cold, openingMethod(compare, [cold], cold)).execute("pause", { ...grade, pause: true });
+	assert.doesNotMatch(JSON.stringify(pause), /trial|fully worked/);
+	const sample = { ...week, checkpoint: "followup" as const, ...grade };
+	const retry = { ...week, checkpoint: "final" as const, answerId: "again", posed: week.at + day, at: week.at + day + 1 };
+	const history = [first, guided, apply, sample, retry];
+	const report = sessionProgress(chat, history, retry.at).teaching;
+	assert.equal(report.mode, "usual");
+	assert.equal(report.rows[0]?.solved, 0);
+	assert.equal(report.rows[0]?.scored, 1);
+	assert.equal(report.trials[0]?.result?.score, 0);
+	assert.deepEqual(sessionProgress({ ...chat, teaching: compare }, history, retry.at).teaching.trials, report.trials);
+	assert.equal(sessionProgress(chat, [guided, ...history], retry.at).teaching.trials.length, 0);
+	for (const c of [{ ...sample, helped: true }, { ...sample, repeated: true }, { ...sample, posed: apply.at + day - 1 }]) {
+		assert.equal(sessionProgress(chat, [first, guided, apply, c], retry.at).teaching.rows[0]?.scored, 0);
+	}
 });
 
 test("a submitted starting check stays pending until the tutor grades it", () => {
@@ -188,7 +256,8 @@ test("a new topic gets its own check before coaching and earlier teaching preven
 	assert.equal(sessionProgress(chat, [], 7).next?.followUp, false);
 	const ordered = { ...chat, tree: { ...chat.tree, nodes: [...chat.tree.nodes].reverse(), edges: [{ from: "a", to: "b" }] } };
 	assert.equal(nextCheckpoint(ordered, [], 7)?.nodeId, "a");
-	assert.equal(nextCheckpoint(ordered, checks, 7)?.nodeId, "b");
+	assert.equal(nextCheckpoint(ordered, checks, 7)?.nodeId, "a");
+	assert.equal(nextCheckpoint(ordered, [...checks, week], week.at)?.nodeId, "b");
 	const legacy = [{ ...guided, at: 1, posed: 1, answerId: "old" }];
 	assert.equal(sessionProgress(chat, legacy, 2).next?.label, "Check after practice");
 	const history = sessionProgress(chat, [...legacy, ...checks], 7).topics[0]!;
@@ -222,6 +291,13 @@ test("replay catches duplicate cases and assistance omitted from tutor verdicts"
 	assert.equal(checks[1]?.repeated, true);
 	assert.equal(checks[2]?.helped, true);
 	assert.equal(checks[2]?.grade, "assisted");
+	record.messages.unshift({ role: "toolResult", id: "map", toolName: "plan_init", toolCallId: "previous",
+		isError: false, timestamp: 1, content: [], details: { tree: record.tree } });
+	record.tree = { ...record.tree, nodes: record.tree.nodes.slice(1) };
+	assert.equal(lessonChecks(record).length, 0);
+	const recovered = sessionProgress(record, lessonChecks(record, undefined, true), 4 * day);
+	assert.match(recovered.topics[0]!.title, /Rates \(earlier plan\)/);
+	assert.equal(recovered.next?.title, "Speed");
 });
 
 test("flashcard totals leave out archived ideas and deleted cards", () => {
@@ -235,7 +311,11 @@ test("flashcard totals leave out archived ideas and deleted cards", () => {
 test("a session shows its saved checks and starts the next one in place", async () => {
 	const session = sessionProgress(chat, [cold, guided, apply], 9 * day);
 	let started = 0;
-	const f = await mountPluginChrome({ activate() {} }, <SessionEvidenceButton chatId={chat.id} start={() => { started++; return true; }} />, { pathname: "/", fetch: async url => {
+	const f = await mountPluginChrome({ activate() {} }, <SessionEvidenceButton chatId={chat.id} start={() => { started++; return true; }} />, { pathname: "/", fetch: async (url, init) => {
+		if (init?.method === "PUT") {
+			assert.deepEqual(JSON.parse(String(init.body)), { id: chat.id, action: "set-teaching", revision: 0, mode: "compare" });
+			return Response.json({ ...session, teaching: { ...session.teaching, mode: "compare", revision: 1 } });
+		}
 		assert.equal(url, "/api/study?session=" + chat.id);
 		return Response.json(session);
 	} });
@@ -246,6 +326,9 @@ test("a session shows its saved checks and starts the next one in place", async 
 		await f.click(document.querySelector<HTMLButtonElement>('button[aria-label="Session progress"]')!);
 		assert.match(dialog.textContent!, /\+50 points from starting score/);
 		assert.match(dialog.textContent!, /1 lesson check ·/);
+		await f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "Compare both")!);
+		assert.match(dialog.textContent!, /Solved independently after 24/);
+		assert.equal(dialog.querySelector('[aria-pressed="true"]')?.textContent, "Compare both");
 		await f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "Take check without hints")!);
 		assert.equal(started, 1);
 		assert.equal(dialog.open, false);

@@ -3,8 +3,10 @@ import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { grades, validScore, type Check, type DueReview } from "../../core/retention.ts";
 import { serverExecute } from "../tool-execute.ts";
+import type { OpeningMethod } from "../../core/teaching-method.ts";
 
 export interface RecallTurn {
+	opening?: OpeningMethod;
 	answer?: Check;
 	checkpoint?: Checkpoint;
 	requested?: boolean;
@@ -22,7 +24,7 @@ const verdict = Type.Object({
 	pause: Type.Optional(Type.Boolean({ description: "Set true for a single requested check, a requested pause, a progress summary or a lesson wrap-up without another question." })),
 });
 
-export function gradeRecall(answer: Check): AgentTool<typeof verdict> {
+export function gradeRecall(answer: Check, opening?: RecallTurn["opening"]): AgentTool<typeof verdict> {
 	let recorded = false;
 	return {
 		name: "grade_recall", label: "Assess recall", parameters: verdict, executionMode: "sequential",
@@ -31,8 +33,20 @@ export function gradeRecall(answer: Check): AgentTool<typeof verdict> {
 			if (recorded) throw new Error("This answer has already been assessed.");
 			if (grade === "unscorable" ? scorePercent !== null : !validScore(scorePercent))
 				throw new Error("Use a whole scorePercent from 0 to 100, or null for unscorable evidence.");
+			if (grade === "independent" && scorePercent === 0)
+				throw new Error("An independently correct answer cannot earn zero points. Check the grade and score together.");
 			recorded = true;
-			return { grade, scorePercent, answerId: answer.answerId, ...(pause ? { pause } : {}) };
+			const result = { grade, scorePercent, answerId: answer.answerId, ...(pause ? { pause } : {}) };
+			if (!opening || pause || grade === "assisted" || grade === "unscorable") return result;
+			// Reveal the condition only after scoring, never in the test itself.
+			const instruction = opening.method === "example"
+				? "Show one short, fully worked analogous example, explaining the decisive step. Then give the learner a different problem as an ordinary practice check and wait for their answer."
+				: "Ask one focused guiding question that lets the learner derive the decisive step. Wait for their answer before showing how it works. Use this as the ordinary practice check.";
+			return {
+				text: JSON.stringify(result) + "\nFor this topic’s first coaching step only, after feedback on the submitted answer: " +
+					instruction + " Use the same topic. No checkpoint tag, no preview of later tests. Respect requests to pause or change direction.",
+				details: { ...result, ...(opening.compare && { trial: opening.method }) },
+			};
 		}),
 	};
 }

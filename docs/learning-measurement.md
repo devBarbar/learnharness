@@ -34,6 +34,14 @@ The plan counts topics confirmed after a delay. The count measures coverage. It 
 
 The latest eligible score is kept separate from readiness. A new missed, partial or assisted attempt can flag a weakness without replacing that score. Only a fresh independent success after the required delay can confirm a topic. Practice, skipped questions, repeated cases and flashcard ratings cannot earn confirmation. **Study weakest topics** prioritizes evidence of difficulty, then due checks and lower scores. Before the due date the tutor coaches that skill. Practice can shorten the actual interval, so a later check may need another delay to qualify.
 
+Independent success on an application or a later checkpoint opens dependent topics. A partial answer or miss keeps those topics waiting until a successful retry. Unrelated branches can still open. Plan revisions preserve assessed topics. If an older plan dropped a topic and the earlier map is still saved, the report labels its answers **earlier plan** without scheduling it again.
+
+## Personal teaching experiment
+
+**Compare both** is off by default. After grading a new topic’s first written starting answer, the tutor receives one instruction for the first coaching step. It alternates between a worked example and a guided question. The session saves the assignment alongside the grade. Prior practice, help, a repeated question, an unscorable answer, a skip, an “I don’t know” without a written attempt or a pause at grading will not assign a method.
+
+For each assignment the report uses the first eligible follow-up at least 24 hours after the prior check on that topic. It includes partial answers and misses in the denominator. A missing result stays untested. You can compare the starting scores, delays and results before deciding which approach to keep. This is a comparison of instructions given to the tutor. Topic difficulty, order, grading, different delays and how closely the tutor followed the instruction can affect the outcome.
+
 ## Reading the app's evidence
 
 - **[Session progress](../src/core/session-progress.ts)** compares each eligible checkpoint with the first comparable starting score for its plan topic. A topic with prior practice gets a **Check after practice** label and no starting-score comparison. Moving from an initial 25% to 70% earns a change of +45 percentage points. Delayed results count independent successes over all eligible delayed checks, including misses. Confidence and credit averages use the same attempts with recorded confidence, including the default 50% if you leave it selected. Averages cover all eligible stages. No unanswered prompt counts as evidence.

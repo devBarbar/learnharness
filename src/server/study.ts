@@ -89,8 +89,11 @@ export function studyEvidence(checks?: Check[], sessions?: SessionProgress[], so
 	stores.chatStore.listChats(record => {
 		const messages = projectNativePoseMessages(record);
 		const chat = { ...record, messages };
-		const history = checks && record.kind !== "practice" ? lessonChecks(chat) : [];
-		sources?.push(skySource(chat, history, born.get(record.id) ?? [], now));
+		const history = checks && record.kind !== "practice" ? lessonChecks(chat, undefined, true) : [];
+		if (sources) {
+			const active = new Set(chat.tree?.nodes.map(n => n.id));
+			sources.push(skySource(chat, history.filter(c => active.has(c.nodeId)), born.get(record.id) ?? [], now));
+		}
 		if (record.kind !== "practice") {
 			lessons.add(record.id);
 			checks?.push(...history);

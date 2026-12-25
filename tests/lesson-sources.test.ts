@@ -103,10 +103,10 @@ test("only paired devices browse and attach, denied paths never produce partial 
 	const browse = { action: "browse-sources", path: directory.path };
 	for (const op of [browse, get, save, create]) assert.equal((await mobilePost(req(op, false))).status, 403);
 	const secret = path.join(directory.path, ".env.local");
-	fs.writeFileSync(secret, "private");
+	fs.writeFileSync(secret, "secret-file-contents");
 	const list = await (await post(browse)).json();
 	assert.deepEqual(list.entries, [file]);
-	assert.doesNotMatch(JSON.stringify(list), /transitive|private/);
+	assert.doesNotMatch(JSON.stringify(list), /transitive|secret-file-contents/);
 	const total = stores.chatStore.listChats().length;
 	for (const name of [secret, "relative.txt", path.join(root, "missing"), process.env.LH_AUTH_FILE, "\\\\host\\share\\notes.pdf"]) {
 		assert.equal((await post({ ...create, sources: [{ path: name, directory: false }] })).status, 409);
@@ -234,6 +234,24 @@ test("Files uploads are separate copies in app data, can become defaults, and ho
 	assert.deepEqual(restricted.skippedSources, [copy.path]);
 	assert.equal(stores.chatStore.getChat(restricted.id)?.lessonSources, undefined);
 	assert.equal((await upload("new.md")).status, 409);
+});
+
+test("paired teaching edits and desktop share a revision independent of the target date", async () => {
+	const { PUT } = await import("../app/api/study/route.ts");
+	const { id } = await (await desktop(req(create))).json();
+	const report = async () => (await mobileGet(new Request(url + "?view=session-progress&id=" + id, { headers }))).json();
+	assert.equal((await report()).teaching.mode, "usual");
+	const choice = { id, action: "set-teaching", mode: "compare", revision: 0 };
+	assert.equal((await mobilePost(req(choice, false))).status, 403);
+	assert.equal((await post({ ...choice, mode: "other" })).status, 400);
+	assert.equal((await PUT(req(choice))).status, 200);
+	assert.equal((await report()).teaching.mode, "compare");
+	assert.equal((await post(choice)).status, 409);
+	assert.equal((await post({ ...choice, mode: "guided", revision: 1 })).status, 200);
+	assert.equal((await PUT(req({ id, previous: null, targetDate: "2099-01-18" }))).status, 200);
+	assert.deepEqual(stores.chatStore.getChat(id)?.teaching, { mode: "guided", revision: 2 });
+	assert.equal((await PUT(req({ ...choice, revision: 2, mode: "usual" }))).status, 200);
+	assert.equal((await report()).targetDate, "2099-01-18");
 });
 
 test("session dates persist across desktop and paired mobile, including edits, clears and stale saves", async () => {

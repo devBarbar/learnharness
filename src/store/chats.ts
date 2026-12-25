@@ -443,6 +443,13 @@ export const chatStore: ChatStore = {
 	saveImageSnapshot,
 	saveTree,
 	saveSettings,
+	saveTeaching(id, setting) {
+		const record = getStoredChat(id);
+		if (!record) throw new Error("Session no longer available.");
+		record.teaching = setting;
+		writeChat(record, true);
+		emit("chats-changed", {});
+	},
 	saveTargetDate(id, date) {
 		const record = getStoredChat(id);
 		if (!record) throw new Error("Session no longer available.");

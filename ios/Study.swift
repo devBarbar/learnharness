@@ -91,6 +91,26 @@ struct StudyTile: View {
 }
 
 struct SessionProgress: Decodable, Identifiable {
+    struct Teaching: Decodable {
+        struct Row: Decodable {
+            let method: String
+            let solved, scored, total: Int
+        }
+        struct Trial: Decodable, Identifiable {
+            struct Result: Decodable {
+                let independent: Bool
+                let score, hours: Int
+            }
+            let id, title, method: String
+            let baseline: Int
+            let result: Result?
+        }
+        let mode: String
+        let revision: Int
+        let rows: [Row]
+        let trials: [Trial]
+    }
+    let teaching: Teaching?
     let targetDate: String?
     let targetReached: Bool?
     let finalWindow: Double?
@@ -212,6 +232,47 @@ struct ProgressDetails: View {
 
 let progressGuide = "After coaching, try a fresh problem. Your results set the next gap. With a target date, the final check falls on the day before. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results."
 
+private struct TeachingExperiment: View {
+    let report: SessionProgress.Teaching
+    let choose: (String) -> Void
+    private let modes = ["usual", "compare", "example", "guided"]
+    private let labels = ["usual": "Usual tutoring", "compare": "Compare both",
+                          "example": "Worked examples", "guided": "Guided questions"]
+
+    var body: some View {
+        Section("Teaching experiment") {
+            Picker("Method", selection: Binding(get: { report.mode }, set: choose)) {
+                ForEach(modes, id: \.self) { mode in Text(labels[mode] ?? mode).tag(mode) }
+            }.pickerStyle(.menu)
+            Text("Compare both to alternate worked examples and guided questions after the first written check of each new topic. Keep either method for this session or return to usual tutoring.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if report.mode == "compare" || !report.trials.isEmpty {
+                Text("Solved independently after 24+ hours").font(.subheadline.bold())
+                ForEach(report.rows, id: \.method) { row in
+                    let result = row.scored > 0 ? "\(row.solved) of \(row.scored)" : "No results yet"
+                    LabeledContent(labels[row.method] ?? row.method, value: "\(result) · \(row.total - row.scored) untested")
+                        .font(.subheadline)
+                }
+                Text("Only the first eligible delayed check per topic counts. Assignments show what the tutor was asked to try. Topic difficulty, starting scores and delays may differ.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if !report.trials.isEmpty {
+                    DisclosureGroup("Compare topics") {
+                        ForEach(report.trials) { trial in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(trial.title).font(.subheadline.bold())
+                                Text("\(labels[trial.method] ?? trial.method) · Started at \(trial.baseline)%")
+                                if let result = trial.result {
+                                    Text("\(result.score)% after \(result.hours) h · \(result.independent ? "Solved" : "Needs work")")
+                                } else { Text("No delayed result") }
+                            }.font(.footnote)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct LessonProgressSheet: View {
     let client: Client
     let id: String
@@ -232,8 +293,14 @@ struct LessonProgressSheet: View {
                         if target != progress.targetDate {
                             Button(target == nil ? "Remove deadline" : "Update schedule") { Task { await save(progress) } }
                         }
-                        if let saveError { Text(saveError).foregroundStyle(.red) }
                     }.disabled(saving)
+                    if let report = progress.teaching {
+                        TeachingExperiment(report: report) { mode in
+                            Task { await save(progress, mode: mode) }
+                        }.disabled(saving || target != progress.targetDate)
+                    }
+                    if saving { ProgressView("Saving…") }
+                    if let saveError { Text(saveError).foregroundStyle(.red) }
                     ProgressDetails(progress: progress, start: target == progress.targetDate && !saving ? start : nil)
                 }
                 else if failed { Button("Couldn’t load progress. Retry") { Task { await load() } } }
@@ -242,15 +309,24 @@ struct LessonProgressSheet: View {
                 .toolbar { Button("Done") { dismiss() } }
         }.task { await load() }
     }
-    private func save(_ current: SessionProgress) async {
+    private func save(_ current: SessionProgress, mode: String? = nil) async {
         guard !saving else { return }
         saving = true
         saveError = nil
         defer { saving = false }
         do {
-            let body: [String: Any] = ["action": "set-target-date", "id": id,
-                "targetDate": (target as Any?) ?? NSNull(), "previous": (current.targetDate as Any?) ?? NSNull()]
+            let body: [String: Any]
+            if let mode, let report = current.teaching {
+                body = ["action": "set-teaching", "id": id, "mode": mode, "revision": report.revision]
+            } else {
+                body = ["action": "set-target-date", "id": id, "targetDate": (target as Any?) ?? NSNull(),
+                        "previous": (current.targetDate as Any?) ?? NSNull()]
+            }
             let updated = try await client.send(SessionProgress.self, body)
+            guard updated.id == id, mode == nil || updated.teaching?.mode == mode else {
+                saveError = "Reopen Progress and try again."
+                return
+            }
             progress = updated
             target = updated.targetDate
         } catch { saveError = error.localizedDescription }

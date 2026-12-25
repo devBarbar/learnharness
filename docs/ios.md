@@ -41,6 +41,8 @@ The + beside the draft opens dictation, handwriting and text import. On-device d
 
 Tap the chart in a lesson to check your progress or take a due check. Today offers a shortcut to a ready session. In **Progress**, choose a subject, a session and then a topic to see dated attempts, credit, confidence when available, and change since the first independent attempt. The Mac calculates these from your saved answers and tutor feedback. [How checks work](getting-started.md#session-progress).
 
+Under **Teaching experiment**, use the **Method** menu to [compare teaching methods](getting-started.md#compare-teaching-methods) or choose the approach you want for new topics. The selection follows this session between iPhone, iPad and desktop.
+
 Use **Cards** for review. Progress shows the last 14 study days of reviews and how many active cards you last rated Again. Existing course conversations and their papers remain accessible through the library.
 
 ## Answer by hand
