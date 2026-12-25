@@ -91,8 +91,15 @@ struct StudyTile: View {
 }
 
 struct SessionProgress: Decodable, Identifiable {
+    struct Efficiency: Decodable {
+        let topics, answers, gain, timedAnswers, timedTopics: Int
+        let timedMs: Double
+        let perTen, perHour: Double?
+    }
+    let efficiency: Efficiency?
     struct Teaching: Decodable {
         struct Row: Decodable {
+            let efficiency: Efficiency?
             let method: String
             let solved, scored, total: Int
         }
@@ -169,6 +176,42 @@ struct SessionTargetPicker: View {
     }
 }
 
+struct LearningEfficiency: View {
+    let value: SessionProgress.Efficiency
+    var compact = false
+
+    private func points(_ n: Double) -> String {
+        (n > 0 ? "+" : "") + n.formatted(.number.precision(.fractionLength(0...1))) + (abs(n) == 1 ? " point" : " points")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !compact { Text("Learning efficiency").font(.headline) }
+            if let rate = value.perTen {
+                Text("\(points(rate)) per 10 answered checks")
+                if let hourly = value.perHour {
+                    Text("\(points(hourly)) per estimated answering hour")
+                } else {
+                    Text("Hourly rate needs a fully timed topic and at least one minute.")
+                }
+                let minutes = value.timedMs < 60_000 ? "<1" : (value.timedMs / 60_000).formatted(.number.precision(.fractionLength(0...1)))
+                let time = value.timedMs > 0 ? " (\(minutes) min)" : ""
+                Text("\(points(Double(value.gain))) across \(value.topics) \(value.topics == 1 ? "topic" : "topics") · \(value.timedAnswers)/\(value.answers) answers timed · \(value.timedTopics)/\(value.topics) topics fully timed\(time)")
+                    .foregroundStyle(.secondary)
+                if !compact {
+                    DisclosureGroup("How this is measured") {
+                        Text("We add up score changes from before practice to the first unaided check after 24+ hours. We count every answered check on those topics up to that result. The hourly rate uses only topics where every answer took up to 10 minutes. Timing runs from question to answer and may include breaks. Rates from a few topics can vary widely.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Text("Try a starting check before practice, then return for an unaided check after 24+ hours to measure your gain.")
+                    .foregroundStyle(.secondary)
+            }
+        }.font(.footnote).monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct ProgressDetails: View {
     let progress: SessionProgress
     var start: (() -> Void)? = nil
@@ -205,6 +248,7 @@ struct ProgressDetails: View {
             Text("Mean confidence \(confidence)% · Mean credit \(score)% · Rated checks \(progress.rated)")
                 .font(.subheadline)
         }
+        if let value = progress.efficiency { LearningEfficiency(value: value) }
         ForEach(progress.topics) { topic in
             DisclosureGroup {
                 ForEach(topic.attempts) { a in
@@ -250,8 +294,11 @@ private struct TeachingExperiment: View {
                 Text("Solved independently after 24+ hours").font(.subheadline.bold())
                 ForEach(report.rows, id: \.method) { row in
                     let result = row.scored > 0 ? "\(row.solved) of \(row.scored)" : "No results yet"
-                    LabeledContent(labels[row.method] ?? row.method, value: "\(result) · \(row.total - row.scored) untested")
-                        .font(.subheadline)
+                    VStack(alignment: .leading, spacing: 6) {
+                        LabeledContent(labels[row.method] ?? row.method, value: "\(result) · \(row.total - row.scored) untested")
+                            .font(.subheadline)
+                        if row.scored > 0, let value = row.efficiency { LearningEfficiency(value: value, compact: true) }
+                    }
                 }
                 Text("Only the first eligible delayed check per topic counts. Assignments show what the tutor was asked to try. Topic difficulty, starting scores and delays may differ.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -342,6 +389,7 @@ struct LessonProgressSheet: View {
 }
 
 struct StudyHistory: Decodable {
+    let efficiency: SessionProgress.Efficiency?
     struct Cards: Decodable { let active, rated, again, reviews: Int }
     let cards: Cards?
     let sessions: [SessionProgress]?

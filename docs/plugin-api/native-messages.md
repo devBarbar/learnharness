@@ -100,6 +100,13 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
     id: string;
     cliContextWindow?: number;
     cliContextUsed?: number;
+    goalVisibility?: {
+        at: number;
+        parts: Record<number, [
+            number,
+            number
+        ][]>;
+    };
     lhQuestions?: PluginQuestionOccurrenceMap;
     lhQuestionOccurrence?: PluginQuestionOccurrence;
 };
@@ -112,6 +119,9 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 - [id](#lhmessage-id)
 - [cliContextWindow](#lhmessage-clicontextwindow)
 - [cliContextUsed](#lhmessage-clicontextused)
+- [goalVisibility](#lhmessage-goalvisibility)
+- [goalVisibility.at](#lhmessage-goalvisibilityat)
+- [goalVisibility.parts](#lhmessage-goalvisibilityparts)
 - [lhQuestions](#lhmessage-lhquestions)
 - [lhQuestionOccurrence](#lhmessage-lhquestionoccurrence)
 
@@ -137,6 +147,35 @@ from cumulative prompt usage. App-only metadata; not model input.
 
 ```ts
 cliContextUsed?: number;
+```
+
+### LhMessage goalVisibility
+
+Host display times for linked goal sessions. Never model input.
+
+```ts
+goalVisibility?: {
+    at: number;
+    parts: Record<number, [
+        number,
+        number
+    ][]>;
+};
+```
+
+### LhMessage goalVisibility.at
+
+```ts
+at: number;
+```
+
+### LhMessage goalVisibility.parts
+
+```ts
+parts: Record<number, [
+    number,
+    number
+][]>;
 ```
 
 ### LhMessage lhQuestions

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { EditSessionTarget } from "./session-target";
+import { LearningEfficiency } from "./learning-efficiency";
 import { ChartNoAxesColumn, X } from "lucide-react";
 import type { SessionProgress } from "@/src/core";
 
@@ -25,6 +26,10 @@ function SessionResults({ session, start }: { session: SessionProgress; start?: 
 		</div> : <p>{topics.length ? "Finish any pending feedback or keep practising with your tutor." : "Describe your goal and agree on a plan with your tutor. Your starting check comes next."}</p>}
 		<p>{session.delayed ? <><strong>{session.independent} of {session.delayed}</strong> delayed {session.delayed === 1 ? "check" : "checks"} solved independently</> : "No scored checks after a gap of 24 hours yet."}</p>
 		{session.rated > 0 && <p>Mean confidence {session.confidence}% · Mean credit {session.score}% · Rated checks {session.rated}</p>}
+		{session.efficiency && <section className="border-t pt-2">
+			<h3 className="mb-1 font-semibold">Learning efficiency</h3>
+			<LearningEfficiency value={session.efficiency} />
+		</section>}
 		{topics.map(topic => <details key={topic.id} className="border-t pt-2" open={topics.length === 1}>
 			<summary className="cursor-pointer font-medium">{topic.title}
 				<span className="block text-xs font-normal text-muted-foreground">{topic.checks} lesson {topic.checks === 1 ? "check" : "checks"}{topic.latest && " · Latest grade " + topic.latest} · {topic.attempts.length} additional {topic.attempts.length === 1 ? "attempt" : "attempts"}</span>

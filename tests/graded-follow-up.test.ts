@@ -559,6 +559,9 @@ test("approved lesson → starting point → coaching → fresh application → 
 	chatStore.saveTree(chatId, prior.tree!);
 	await turn(respond("followup"), mark("g4", 100, true), feedback());
 	assert.equal(progress().teaching.rows[0]?.solved, 1);
+	assert.equal(progress().efficiency.gain, 100);
+	assert.deepEqual(progress().teaching.rows[0]?.efficiency, progress().efficiency);
+	assert.deepEqual(studyHistory().efficiency, progress().efficiency);
 	assert.equal(progress().delayed, 1);
 	assert.equal(progress().independent, 1);
 	assert.equal(progress().next?.label, "Follow-up check");

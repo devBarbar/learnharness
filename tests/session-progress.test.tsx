@@ -1,4 +1,6 @@
 import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LearningEfficiency } from "../components/learning-efficiency.tsx";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -7,6 +9,7 @@ import { cardProgress, checkpointRequest, nextCheckpoint, sessionProgress } from
 import { lessonChecks, recallAt, retentionReport, type Check } from "../src/core/retention.ts";
 import { openingMethod } from "../src/core/teaching-method.ts";
 import { gradeRecall } from "../src/agent/tools/retention.ts";
+import { efficiency } from "../src/core/learning-efficiency.ts";
 import { newAnswerResult } from "../src/core/native-messages.ts";
 import { buildAnswer, questionDataFromCall, questionNeedsReveal } from "../src/core/question-core.ts";
 import { SessionEvidenceButton } from "../components/session-progress.tsx";
@@ -119,6 +122,51 @@ test("teaching assignments survive a mode change, only the first eligible return
 	for (const c of [{ ...sample, helped: true }, { ...sample, repeated: true }, { ...sample, posed: apply.at + day - 1 }]) {
 		assert.equal(sessionProgress(chat, [first, guided, apply, c], retry.at).teaching.rows[0]?.scored, 0);
 	}
+});
+
+test("efficiency pools paired gains, counts effort through the first delayed check and shows timing coverage", () => {
+	const minute = 60_000;
+	const timed = [
+		{ ...cold, trial: "example" as const, scorePercent: 20, grade: "partial" as const, posed: 0, at: 2 * minute },
+		{ ...guided, posed: 2 * minute, at: 4 * minute },
+		{ ...guided, skipped: true, answerId: "skip", posed: 4 * minute, at: 4 * minute },
+		{ ...apply, posed: 4 * minute, at: 6 * minute },
+		{ ...week, checkpoint: "followup" as const, scorePercent: 80, posed: day + 6 * minute, at: day + 8 * minute },
+		{ ...week, checkpoint: "final" as const, answerId: "retry", posed: 2 * day + 8 * minute, at: 2 * day + 9 * minute },
+	];
+	const report = (checks: Check[]) => sessionProgress(chat, checks, 3 * day);
+	const solo = report(timed).efficiency;
+	assert.deepEqual(solo, { topics: 1, answers: 4, gain: 60, timedAnswers: 4, timedTopics: 1,
+		timedGain: 60, timedMs: 8 * minute, perTen: 150, perHour: 450 });
+	assert.equal(report(timed.slice(0, 4)).efficiency.perTen, undefined);
+	assert.equal(report([guided, ...timed]).efficiency.topics, 0);
+	assert.equal(report([cold, guided, apply, week]).efficiency.perHour, undefined);
+	const other = timed.map((c, i): Check => ({ ...c, nodeId: "b", answerId: "b-" + i,
+		...(i === 0 && { trial: "guided" }),
+		...(i === 4 && { grade: "missed", scorePercent: 0, at: c.posed + 10 * minute + 1 }),
+	}));
+	const mixed = report([...timed, ...other]);
+	const incomplete = report(other).efficiency;
+	assert.equal(incomplete.perTen, -50);
+	assert.equal(incomplete.perHour, undefined);
+	assert.deepEqual(mixed.efficiency, efficiency([solo, incomplete]));
+	assert.equal(mixed.efficiency.perTen, 50);
+	assert.equal(mixed.efficiency.perHour, 450);
+	assert.equal(mixed.efficiency.timedAnswers, 7);
+	assert.equal(mixed.efficiency.timedTopics, 1);
+	const markup = renderToStaticMarkup(<LearningEfficiency value={mixed.efficiency} />);
+	assert.match(markup, /\+50 points.*per 10 answered checks/);
+	assert.match(markup, /\+450 points.*per estimated answering hour/);
+	assert.match(markup, /7\/8 answers timed · 1\/2 topics fully timed/);
+	assert.deepEqual(mixed.teaching.rows.map(row => row.efficiency), [solo, incomplete]);
+	other[4]!.at--;
+	assert.equal(report(other).efficiency.perHour, -75);
+	other[4]!.at = other[4]!.posed;
+	assert.equal(report(other).efficiency.perHour, undefined);
+	const noChange = report(timed.map(c => ({ ...c, trial: undefined, scorePercent: 20 })));
+	assert.equal(noChange.efficiency.perHour, 0);
+	assert.equal(noChange.efficiency.perTen, 0);
+	assert.equal(noChange.teaching.trials.length, 0);
 });
 
 test("a submitted starting check stays pending until the tutor grades it", () => {
@@ -326,6 +374,8 @@ test("a session shows its saved checks and starts the next one in place", async 
 		await f.click(document.querySelector<HTMLButtonElement>('button[aria-label="Session progress"]')!);
 		assert.match(dialog.textContent!, /\+50 points from starting score/);
 		assert.match(dialog.textContent!, /1 lesson check ·/);
+		assert.match(dialog.textContent!, /Learning efficiency/);
+		assert.match(dialog.textContent!, /return for an unaided check/);
 		await f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "Compare both")!);
 		assert.match(dialog.textContent!, /Solved independently after 24/);
 		assert.equal(dialog.querySelector('[aria-pressed="true"]')?.textContent, "Compare both");

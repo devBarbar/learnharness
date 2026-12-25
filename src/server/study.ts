@@ -1,4 +1,5 @@
 import { lessonChecks, retentionReport, type Check } from "../core/retention.ts";
+import { efficiency } from "../core/learning-efficiency.ts";
 import { cardProgress, sessionProgress, type CardProgress, type SessionProgress } from "../core/session-progress.ts";
 import { getGraph } from "../core/graph.ts";
 import { chainsForSelection, formatChainLine } from "../core/chains.ts";
@@ -52,7 +53,8 @@ function studyWork(recent: Set<string>, sources?: SkySource[]) {
 	// An old lesson awaiting its first sample must not bury an overdue follow-up.
 	const due = (session: SessionProgress) => session.next?.ready && session.next.followUp ? session.next.due : Infinity;
 	sessions.sort((a,b) => due(a) - due(b) || b.updatedAt.localeCompare(a.updatedAt));
-	return { graph, events, report: { ...studyReport(graph.nodes, graph.chains, events, lessons, recent), retention: retentionReport(checks), titles, sessions } };
+	return { graph, events, report: { ...studyReport(graph.nodes, graph.chains, events, lessons, recent),
+		retention: retentionReport(checks), efficiency: efficiency(sessions.map(s => s.efficiency)), titles, sessions } };
 }
 
 // Spaced reviews already have their own per-chain ledger. Only a later

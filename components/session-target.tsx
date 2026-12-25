@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CalendarDays } from "lucide-react";
+import { LearningEfficiency } from "./learning-efficiency";
 import { studyDate, type SessionProgress, type TeachingMode } from "@/src/core";
 
 export function SessionTarget({ value, change, disabled }: {
@@ -41,8 +42,11 @@ function TeachingExperiment({ report, choose, disabled }: {
 		</div>
 		{(report.mode === "compare" || report.trials.length > 0) && <div className="mt-3 space-y-2 text-xs">
 			<p className="font-medium">Solved independently after 24+ hours</p>
-			{report.rows.map(r => <div key={r.method} className="flex flex-wrap justify-between gap-1">
-				<span>{labels[r.method]}</span><span className="tabular-nums">{r.scored ? r.solved + " of " + r.scored : "No results yet"} · {r.total - r.scored} untested</span>
+			{report.rows.map(r => <div key={r.method} className="space-y-1 rounded-lg bg-muted p-2">
+				<div className="flex flex-wrap justify-between gap-1">
+					<strong>{labels[r.method]}</strong><span className="tabular-nums">{r.scored ? r.solved + " of " + r.scored : "No results yet"} · {r.total - r.scored} untested</span>
+				</div>
+				{r.scored > 0 && r.efficiency && <LearningEfficiency value={r.efficiency} compact />}
 			</div>)}
 			<p className="text-muted-foreground">Only the first eligible delayed check per topic counts. Assignments show what the tutor was asked to try. Topic difficulty, starting scores and delays may differ.</p>
 			{report.trials.length > 0 && <details>

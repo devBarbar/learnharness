@@ -2,7 +2,8 @@ import { targetWindow } from "./session-target.ts";
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { CheckpointStage } from "./question-core.ts";
 import type { Check } from "./retention.ts";
-import { methodReport, methodTrial, type MethodTrial } from "./teaching-method.ts";
+import { methodReport, type MethodTrial } from "./teaching-method.ts";
+import { efficiency, firstDelayedResult, type LearningTotals } from "./learning-efficiency.ts";
 
 const day = 86_400_000;
 const hour = day / 24;
@@ -224,10 +225,15 @@ export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) 
 	const window = targetWindow(chat);
 	const scored: Check[] = [], later: Check[] = [];
 	const trials: MethodTrial[] = [];
+	const measurements: LearningTotals[] = [];
 	const topics = Array.from(byTopic(checks), ([id, history]) => {
 		const { first: starting, application, accepted, afterPractice, delayed } = progression(history);
-		const trial = starting && !afterPractice && methodTrial(starting, delayed);
-		if (trial) trials.push(trial);
+		if (starting && !afterPractice) {
+			const sample = firstDelayedResult(history, starting, delayed);
+			if (sample) measurements.push(sample.totals);
+			if (starting.trial) trials.push({ id, title: starting.title, method: starting.trial,
+				baseline: starting.scorePercent!, sample });
+		}
 		later.push(...delayed.keys());
 		scored.push(...accepted);
 		let previous: Check | undefined;
@@ -258,6 +264,7 @@ export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) 
 	return {
 		id: chat.id, title: chat.title, updatedAt: chat.updatedAt, topics,
 		teaching: methodReport(chat.teaching, trials),
+		efficiency: efficiency(measurements),
 		targetDate: window?.date, finalWindow: window && now < window.final ? window.final : undefined, targetReached: !!window && now >= window.end,
 		next: next && { reason: next.reason, label: next.afterPractice ? afterPracticeLabel : checkpointLabels[next.stage], title: next.title, due: next.due,
 			ready: next.due <= now, followUp: next.stage !== "start" || current.some(c => c.checkpoint) },

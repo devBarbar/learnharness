@@ -34,10 +34,13 @@ let payload = #"""
 """#
 let history = try decoder.decode(StudyHistory.self, from: Data(payload.utf8))
 let session = history.sessions!.first!
-precondition(session.teaching == nil)
+precondition(session.teaching == nil && session.efficiency == nil && history.efficiency == nil)
 var lesson = (try JSONSerialization.jsonObject(with: Data(payload.utf8)) as! [String: Any])["sessions"] as! [[String: Any]]
+let measured: [String: Any] = ["topics": 1, "answers": 4, "gain": -20, "timedAnswers": 4, "timedTopics": 1,
+                               "timedMs": 480000, "perTen": -50, "perHour": -150]
+lesson[0]["efficiency"] = measured
 lesson[0]["teaching"] = ["mode": "compare", "revision": 1,
-    "rows": [["method": "example", "solved": 0, "scored": 1, "total": 2]],
+    "rows": [["method": "example", "solved": 0, "scored": 1, "total": 2, "efficiency": measured]],
     "trials": [["id": "t", "title": "Rates", "method": "example", "baseline": 20,
                 "result": ["independent": false, "score": 0, "hours": 24]],
                ["id": "b", "title": "Time", "method": "example", "baseline": 0]]]
@@ -45,6 +48,7 @@ let comparison = try decoder.decode(SessionProgress.self, from: JSONSerializatio
 precondition(comparison.teaching?.mode == "compare" && comparison.teaching?.revision == 1)
 precondition(comparison.teaching?.rows.first?.scored == 1 && comparison.teaching?.trials.first?.result?.score == 0)
 precondition(comparison.teaching?.trials.last?.result == nil)
+precondition(comparison.efficiency?.perTen == -50 && comparison.teaching?.rows.first?.efficiency?.perHour == -150)
 precondition(history.cards?.again == 1 && session.independent == 0 && session.next?.ready == false && session.next?.followUp == true)
 precondition(session.targetDate == "2027-02-01" && session.targetReached == false && session.next?.reason == "Last study day")
 let attempts = session.topics.first!.attempts

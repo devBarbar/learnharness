@@ -73,6 +73,7 @@ export interface LhViewPart extends Record<string, unknown> {
     text?: string;
     state?: string;
     toolCallId?: string;
+    scorePercent?: number;
     sourceMessageId?: string;
     sourceContentIndex?: number;
     pluginQuestion?: Exclude<PluginQuestionAnnotationRead, {
@@ -97,6 +98,7 @@ export interface LhViewPart extends Record<string, unknown> {
 - [text](#lhviewpart-text)
 - [state](#lhviewpart-state)
 - [toolCallId](#lhviewpart-toolcallid)
+- [scorePercent](#lhviewpart-scorepercent)
 - [sourceMessageId](#lhviewpart-sourcemessageid)
 - [sourceContentIndex](#lhviewpart-sourcecontentindex)
 - [pluginQuestion](#lhviewpart-pluginquestion)
@@ -136,6 +138,12 @@ state?: string;
 
 ```ts
 toolCallId?: string;
+```
+
+### LhViewPart scorePercent
+
+```ts
+scorePercent?: number;
 ```
 
 ### LhViewPart sourceMessageId

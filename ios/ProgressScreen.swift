@@ -520,6 +520,7 @@ private struct Overview: View {
         VStack(spacing: 32) {
             if let session = report.sessions?.check, let next = session.next { NextCheck(session: session, next: next, title: report.label(session.id, session.title), open: links.open) }
             SessionList(report: report, visit: visit, enter: enter)
+            if let value = report.efficiency { LearningEfficiency(value: value) }
             certainty
             if let history = report.retention { memory(history) }
             cards
@@ -609,6 +610,7 @@ private struct LessonStory: View {
                     }
                 }
             }
+            if let value = session?.efficiency { LearningEfficiency(value: value) }
             if let session, session.rated > 0, let score = session.score, let confidence = session.confidence {
                 Heading(title: "Average credit \(score)%, confidence \(confidence)%", note: "From \(counted(session.rated, "rated check")). "
                     + (session.delayed > 0 ? "\(session.independent) of \(counted(session.delayed, "delayed check")) solved without help." : "No scored checks after a gap of 24 hours yet."))

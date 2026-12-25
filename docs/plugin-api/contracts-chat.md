@@ -151,8 +151,13 @@ Usage, images, plan state and side conversations are session-owned records.
 
 ```ts
 export interface ChatRecord {
+    targetDate?: string | null;
+    teaching?: import("../teaching-method.ts").TeachingSetting;
+    lessonSources?: import("../source-organization.ts").LessonSource[];
     id: string;
+    course?: import("./research-course.ts").CourseBinding;
     title: string;
+    unsettled?: ("name" | "folder")[];
     createdAt: string;
     updatedAt: string;
     messages: LhMessage[];
@@ -167,12 +172,17 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [CourseBinding](contracts-research-course.md#coursebinding), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LessonSource](source-organization.md#lessonsource), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TeachingSetting](teaching-method.md#teachingsetting), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [targetDate](#chatrecord-targetdate)
+- [teaching](#chatrecord-teaching)
+- [lessonSources](#chatrecord-lessonsources)
 - [id](#chatrecord-id)
+- [course](#chatrecord-course)
 - [title](#chatrecord-title)
+- [unsettled](#chatrecord-unsettled)
 - [createdAt](#chatrecord-createdat)
 - [updatedAt](#chatrecord-updatedat)
 - [messages](#chatrecord-messages)
@@ -185,16 +195,54 @@ export interface ChatRecord {
 - [sideChats](#chatrecord-sidechats)
 - [version](#chatrecord-version)
 
+### ChatRecord targetDate
+
+Session target as YYYY-MM-DD. Explicit null clears a date from the opening conversation.
+
+```ts
+targetDate?: string | null;
+```
+
+### ChatRecord teaching
+
+Session-local preference. Trial assignments live on the starting verdict.
+
+```ts
+teaching?: import("../teaching-method.ts").TeachingSetting;
+```
+
+### ChatRecord lessonSources
+
+```ts
+lessonSources?: import("../source-organization.ts").LessonSource[];
+```
+
 ### ChatRecord id
 
 ```ts
 id: string;
 ```
 
+### ChatRecord course
+
+```ts
+course?: import("./research-course.ts").CourseBinding;
+```
+
 ### ChatRecord title
 
 ```ts
 title: string;
+```
+
+### ChatRecord unsettled
+
+What the tutor still settles once for a new session (core/session-filing.ts).
+Empty afterwards: a later session on the same subject may still take this one
+into a new folder. Absent on sessions from before, which stay as they are.
+
+```ts
+unsettled?: ("name" | "folder")[];
 ```
 
 ### ChatRecord createdAt
@@ -357,6 +405,7 @@ inferred from the saved record.
 
 ```ts
 export interface ChatSummary {
+    course?: import("./research-course.ts").CourseBinding;
     id: string;
     title: string;
     createdAt: string;
@@ -370,10 +419,11 @@ export interface ChatSummary {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [Phase3](phases.md#phase3).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [CourseBinding](contracts-research-course.md#coursebinding), [Phase3](phases.md#phase3).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [course](#chatsummary-course)
 - [id](#chatsummary-id)
 - [title](#chatsummary-title)
 - [createdAt](#chatsummary-createdat)
@@ -384,6 +434,12 @@ export interface ChatSummary {
 - [pendingQuestion](#chatsummary-pendingquestion)
 - [pendingProblem](#chatsummary-pendingproblem)
 - [settings](#chatsummary-settings)
+
+### ChatSummary course
+
+```ts
+course?: import("./research-course.ts").CourseBinding;
+```
 
 ### ChatSummary id
 
@@ -697,6 +753,10 @@ export interface SideChatMessage {
     quotes?: string[];
     quoteCitations?: string[];
     at: string;
+    visibleThrough?: [
+        atMs: number,
+        length: number
+    ][];
     model?: string;
     requestId?: string;
     stopped?: boolean;
@@ -713,6 +773,7 @@ export interface SideChatMessage {
 - [quotes](#sidechatmessage-quotes)
 - [quoteCitations](#sidechatmessage-quotecitations)
 - [at](#sidechatmessage-at)
+- [visibleThrough](#sidechatmessage-visiblethrough)
 - [model](#sidechatmessage-model)
 - [requestId](#sidechatmessage-requestid)
 - [stopped](#sidechatmessage-stopped)
@@ -763,6 +824,17 @@ ISO time the message was saved.
 
 ```ts
 at: string;
+```
+
+### SideChatMessage visibleThrough
+
+Goal sessions only. Visible text length at each stream update.
+
+```ts
+visibleThrough?: [
+    atMs: number,
+    length: number
+][];
 ```
 
 ### SideChatMessage model

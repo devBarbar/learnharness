@@ -42,6 +42,15 @@ Independent success on an application or a later checkpoint opens dependent topi
 
 For each assignment the report uses the first eligible follow-up at least 24 hours after the prior check on that topic. It includes partial answers and misses in the denominator. A missing result stays untested. You can compare the starting scores, delays and results before deciding which approach to keep. This is a comparison of instructions given to the tutor. Topic difficulty, order, grading, different delays and how closely the tutor followed the instruction can affect the outcome.
 
+## Learning efficiency
+
+Progress shows results for the library and for each session. The experiment also breaks them down by assigned method. For each topic with a starting score before practice and an eligible unaided result after at least 24 hours, subtract the starting score from the first such result. Losses count too. Later retries cannot replace that result. Topics without a pair stay out of both rates.
+
+- **Per 10 answered checks** adds these differences in percentage points, divides by all answered checks on those topics through the first delayed result and multiplies by ten. The starting and delayed checks both count, as do practice, help and unsuccessful attempts in between. Skips do not count.
+- **Per estimated answering hour** uses only topics where every answer has a positive question-to-answer interval of at most 10 minutes. It divides their total gain by their total answering hours, starting after one measured minute. Timing coverage shows usable intervals among all answers and how many topics qualify. This estimate can include interruptions and leaves out reading or coaching outside those intervals.
+
+For example, moving from 20% to 80% in four answers over eight measured minutes gives 60 points of gain, 150 points per ten answers and 450 per estimated answering hour. These rates sum points across topics, so they can exceed 100. A small sample, different starting levels or uneven timing coverage can make comparisons misleading. A rate is neither an exam prediction nor proof that a teaching method caused the gain.
+
 ## Reading the app's evidence
 
 - **[Session progress](../src/core/session-progress.ts)** compares each eligible checkpoint with the first comparable starting score for its plan topic. A topic with prior practice gets a **Check after practice** label and no starting-score comparison. Moving from an initial 25% to 70% earns a change of +45 percentage points. Delayed results count independent successes over all eligible delayed checks, including misses. Confidence and credit averages use the same attempts with recorded confidence, including the default 50% if you leave it selected. Averages cover all eligible stages. No unanswered prompt counts as evidence.

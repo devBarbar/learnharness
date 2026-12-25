@@ -8,11 +8,13 @@ import { HostMarkdown } from "@/components/host-markdown";
 import { gradeLabel, readinessNote } from "@/components/plan-readiness";
 import { Retention } from "@/components/retention";
 import { progressGuidance } from "@/components/session-progress";
+import { LearningEfficiency } from "@/components/learning-efficiency";
 import { dateText } from "./dates";
 import { Beads, CardField, cardsPerDot, Certainty, Mark, MemoryCurve, span } from "./progress-charts";
 import { count } from "./sky-chart";
 
 export type ProgressReport = StudyReport & { sessions?: SessionProgress[]; cards?: CardProgress; retention?: RetentionReport; sky?: Sky;
+	efficiency?: SessionProgress["efficiency"];
 	/** The folders around each session, by its id. */
 	folders?: Record<string, Filed> };
 export type Page =
@@ -146,6 +148,7 @@ export function Overview({ report, open, practice, disabled }: RailProps) {
 			{!sessions.length && <p className={quiet}>Start a teaching session with a goal to see your work here.</p>}
 			<SessionList report={report} open={open} />
 		</Section>
+		{report.efficiency && <Section title="Learning efficiency"><LearningEfficiency value={report.efficiency} /></Section>}
 		<Section title={confident ? `When you feel sure, you’re right ${confident - misses} of ${confident} times` : "How sure, how right"}
 			note={answers.length ? "Each dot is one graded answer, placed by how sure you were." : "Your graded answers appear here with the confidence you gave them."}>
 			{answers.length > 0 && <Certainty answers={answers} />}
@@ -204,6 +207,7 @@ export function LessonPage({ report, lesson, session, open }: RailProps & { less
 				note={t.mock ? "Mock exam" : t.score !== undefined ? gradeLabel(t) : undefined} status={!t.steps.length ? "Not started" : t.score === undefined ? "Started" : undefined}
 				onClick={() => open({ kind: "topic", id: lesson.id, topic: t.id })} />)}
 		</Section>}
+		{session?.efficiency && <Section title="Learning efficiency"><LearningEfficiency value={session.efficiency} /></Section>}
 		{!!session?.rated && <Section title={`Average credit ${session.score}%, confidence ${session.confidence}%`}
 			note={`From ${count(session.rated, "rated check")}. ${session.delayed ? `${session.independent} of ${count(session.delayed, "delayed check")} solved without help.` : "No scored checks after a gap of 24 hours yet."}`}><></></Section>}
 		<Section title="Saved here">

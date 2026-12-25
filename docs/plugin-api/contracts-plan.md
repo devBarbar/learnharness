@@ -56,6 +56,7 @@ export interface PlanNode {
     id: string;
     title: string;
     summary?: string;
+    paperIds?: string[];
 }
 ```
 
@@ -64,6 +65,7 @@ export interface PlanNode {
 - [id](#plannode-id)
 - [title](#plannode-title)
 - [summary](#plannode-summary)
+- [paperIds](#plannode-paperids)
 
 ### PlanNode id
 
@@ -87,6 +89,14 @@ title: string;
 
 ```ts
 summary?: string;
+```
+
+### PlanNode paperIds
+
+Approved source IDs for a research course topic.
+
+```ts
+paperIds?: string[];
 ```
 
 ## PlanTree

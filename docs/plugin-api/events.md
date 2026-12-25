@@ -54,6 +54,7 @@ export interface ServerEvents {
     "subscriptions-changed": Record<string, never>;
     "record-changed": {
         chatId: string;
+        modelChanged?: boolean;
     };
     "compaction-changed": {
         chatId: string;
@@ -90,6 +91,7 @@ export interface ServerEvents {
 - ["subscriptions-changed"](#serverevents-subscriptions-changed)
 - ["record-changed"](#serverevents-record-changed)
 - ["record-changed".chatId](#serverevents-record-changedchatid)
+- ["record-changed".modelChanged](#serverevents-record-changedmodelchanged)
 - ["compaction-changed"](#serverevents-compaction-changed)
 - ["compaction-changed".chatId](#serverevents-compaction-changedchatid)
 - ["compaction-changed".running](#serverevents-compaction-changedrunning)
@@ -196,6 +198,7 @@ the chat refetch and adopt the durable record.
 ```ts
 "record-changed": {
     chatId: string;
+    modelChanged?: boolean;
 };
 ```
 
@@ -203,6 +206,12 @@ the chat refetch and adopt the durable record.
 
 ```ts
 chatId: string;
+```
+
+### ServerEvents "record-changed".modelChanged
+
+```ts
+modelChanged?: boolean;
 ```
 
 ### ServerEvents "compaction-changed"

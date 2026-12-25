@@ -28,6 +28,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-jobs](contracts-jobs.md)
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
+- [contracts-research-course](contracts-research-course.md)
 - [events](events.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
@@ -43,6 +44,8 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [plugins](plugins.md)
 - [question-core](question-core.md)
 - [settings](settings.md)
+- [source-organization](source-organization.md)
+- [teaching-method](teaching-method.md)
 - [view](view.md)
 
 ## Public types
@@ -249,6 +252,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [PlanEdge](contracts-plan.md#planedge) — `contracts-plan`
 - [PlanNode](contracts-plan.md#plannode) — `contracts-plan`
 - [PlanTree](contracts-plan.md#plantree) — `contracts-plan`
+- [CourseBinding](contracts-research-course.md#coursebinding) — `contracts-research-course`
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
@@ -280,6 +284,11 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [MODEL_SLOTS](settings.md#model_slots) — `settings`
 - [ModelSlot](settings.md#modelslot) — `settings`
 - [ModelSlotName](settings.md#modelslotname) — `settings`
+- [LessonSource](source-organization.md#lessonsource) — `source-organization`
+- [methods](teaching-method.md#methods) — `teaching-method`
+- [TeachingMethod](teaching-method.md#teachingmethod) — `teaching-method`
+- [TeachingMode](teaching-method.md#teachingmode) — `teaching-method`
+- [TeachingSetting](teaching-method.md#teachingsetting) — `teaching-method`
 - [LhViewMessage](view.md#lhviewmessage) — `view`
 - [LhViewPart](view.md#lhviewpart) — `view`
 
@@ -287,4 +296,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **171 public types**, **57 supporting declarations**, **1048 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **171 public types**, **63 supporting declarations**, **1068 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
