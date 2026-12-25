@@ -516,8 +516,8 @@ export function NotebookApp() {
 					setNotice(result.error ?? "Could not save the chapter name.");
 					return false;
 				}
-				// What is on screen stays there, whichever chapters the pages are in now.
-				setHeld(shown.current);
+				// Two pages on screen stay there, whichever chapters they are in now.
+				setHeld(shown.current.length > 1 ? shown.current : null);
 				const placed = result.pages;
 				changePages((prev) => placePages(prev, placed));
 				return true;
