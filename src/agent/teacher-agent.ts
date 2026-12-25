@@ -421,6 +421,7 @@ After conclude, give one visible closing sentence confirming the result or corre
 	// Only the successful grade separates preamble from visible feedback.
 	// A refused second grade must not hide an already delivered answer.
 	let gradedIn: AssistantMessage | undefined;
+	let coachingBatch: AssistantMessage | undefined;
 	let gradeIndex = -1;
 	const hasFeedback = (message: AssistantMessage, before = message.content.length, echo?: string) =>
 		message.content.some((b, i) => (message !== gradedIn || i > gradeIndex) && i < before &&
@@ -440,6 +441,10 @@ After conclude, give one visible closing sentence confirming the result or corre
 		...(gradedLesson || questionLedger || narrationHooks || opts.recall?.checkpoint ? {
 			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
 				const name = context.toolCall.name;
+				// The provider cannot read a tool result until the next generation.
+				// Never accept a prewritten delivery or question as assigned coaching.
+				if (context.assistantMessage === coachingBatch && (name === sendToUserTool.name || isQuestion(name)))
+					return { block: true, reason: GRADE_TURN_BLOCK };
 				if (!mayAdvance && name === "explain" && context.toolCall.arguments.checkpoint)
 					return { block: true, reason: "Grade first. Unless independently correct, repair the current step before moving on." };
 				// A checkpoint must stand alone. Reject before arming the dock so a
@@ -479,6 +484,7 @@ After conclude, give one visible closing sentence confirming the result or corre
 						if (gradingCheckpoint)
 							mayAdvance = context.result.details?.grade === "independent";
 						gradedIn = context.assistantMessage;
+						if (context.result.details?.coachingAssigned) coachingBatch = gradedIn;
 						gradeIndex = gradedIn.content.indexOf(context.toolCall);
 						gradeState = context.result.details?.pause === true ? "paused" : "continue";
 					}

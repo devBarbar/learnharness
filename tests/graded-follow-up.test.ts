@@ -34,14 +34,20 @@ function answerWith(...steps: AssistantMessage[]) {
 	return runAnswer(false, ...steps);
 }
 
-async function runAnswer(delivery: boolean, ...steps: AssistantMessage[]) {
+function runAnswer(delivery: boolean, ...steps: AssistantMessage[]) {
+	return runLesson(delivery, undefined, ...steps);
+}
+
+async function runLesson(delivery: boolean, method: "compare" | "guided" | undefined, ...steps: AssistantMessage[]) {
 	const { id: chatId } = chatStore.createChat("Offline written check");
+	if (method) chatStore.saveTeaching(chatId, { mode: method, revision: 1 });
+	const inputQuestion = method ? { ...question, checkpoint: "start" as const } : question;
 	chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 	chatStore.saveTree(chatId, { nodes: [{ id: "rates", title: "Rates" }], edges: [], version: 1 });
 	chatStore.saveMessages(chatId, [
 		{ ...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "probe" })], { stopReason: "toolUse" }), id: "assessment" },
 		{ id: "done", role: "toolResult", toolCallId: "probe", toolName: "probe_done", timestamp: 1, content: [], details: { ok: true }, isError: false },
-		{ ...ask("first"), id: "pose" },
+		{ ...fauxAssistantMessage([fauxToolCall("explain", inputQuestion, { id: "first" })], { stopReason: "toolUse" }), id: "pose" },
 	]);
 	const faux = createFauxCore({});
 	const histories: string[] = [];
@@ -49,7 +55,7 @@ async function runAnswer(delivery: boolean, ...steps: AssistantMessage[]) {
 		histories.push(JSON.stringify(context.messages));
 		return step;
 	}));
-	const answer = buildAnswer(questionDataFromCall("explain", "first", question), { text: "They cancel.", confidence: 50 });
+	const answer = buildAnswer(questionDataFromCall("explain", "first", inputQuestion), { text: "They cancel.", confidence: 50 });
 	const input = { type: "answer", toolCallId: "first", answer };
 	const response = await handleChatRequest(new Request("http://test/api/chat", {
 		method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId, input }),
@@ -565,4 +571,22 @@ test("approved lesson → starting point → coaching → fresh application → 
 	assert.equal(progress().delayed, 1);
 	assert.equal(progress().independent, 1);
 	assert.equal(progress().next?.label, "Follow-up check");
+});
+
+test("opening instructions reach the tutor before a batched question or delivery can end coaching", async () => {
+	for (const mode of ["compare", "guided"] as const) for (const deliver of [false, true]) {
+		const early = fauxToolCall("send_to_user", { message: "Too early." }, { id: "early" });
+		const batch = fauxAssistantMessage([...grade().content, ...(deliver ? [early] : []), ...ask("premature").content], { stopReason: "toolUse" });
+		const next = fauxAssistantMessage([fauxText("Coaching after the assignment."), ...ask("correct").content], { stopReason: "toolUse" });
+		const { chat, histories } = await runLesson(deliver, mode, batch, next);
+		assert.equal(histories.length, 2);
+		assert.match(histories[1]!, mode === "compare" ? /fully worked analogous example/ : /focused guiding question/);
+		assert.equal(mobileSession(chat).question?.id, "correct");
+		assert.doesNotMatch(JSON.stringify(projectView(chat.messages)), /Too early\.|premature/);
+		const marks = chat.messages.filter(m => m.role === "toolResult" && m.toolName === "grade_recall" && !m.isError);
+		assert.equal(marks.length, 1);
+		const mark = marks[0]!;
+		assert.ok(mark.role === "toolResult");
+		assert.equal((mark.details as { trial?: string }).trial, mode === "compare" ? "example" : undefined);
+	}
 });

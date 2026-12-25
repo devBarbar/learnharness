@@ -45,6 +45,7 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 	let legacyClosed = false;
 	let due: number | undefined = 0;
 	let afterPractice = false;
+	let passed = false;
 	let streak = 0;
 	let interval = 0;
 	for (const c of checks) {
@@ -69,7 +70,7 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 		// During grading only, preview the next topic without awarding credit.
 		if (stage !== "start" && c === pendingCheckpoint) {
 			application ??= c;
-			streak = 1;
+			passed = true;
 			due = undefined;
 			break;
 		}
@@ -94,11 +95,14 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 			if (c.checkpoint === "week") week = c;
 			else if (stage === "followup") legacyClosed = true;
 			if (stage === "apply") application = c;
-			streak = c.grade === "independent" ? streak + 1 : 0;
+			// A skip or an invalid test changes spacing but supplies no
+			// evidence to revoke a previously passed prerequisite.
+			passed = c.grade === "independent";
+			streak = passed ? streak + 1 : 0;
 			stage = "followup";
 		}
 	}
-	return { stage, first, application, due, accepted, delayed, afterPractice, last, streak, interval };
+	return { stage, first, application, due, accepted, delayed, afterPractice, last, passed, streak, interval };
 }
 
 // Operational spacing policy. Anchor intervals to completed work so opening
@@ -190,14 +194,14 @@ export function checkpointQueue(chat: ChatRecord, checks: Check[], now: number, 
 		children.get(from)!.push(to);
 	}
 	const blocked = new Set<string>();
-	const queue = nodes.filter(n => !states.get(n.id)?.streak).map(n => n.id);
+	const queue = nodes.filter(n => !states.get(n.id)?.passed).map(n => n.id);
 	for (const id of queue) for (const child of children.get(id) ?? []) {
 		if (blocked.has(child)) continue;
 		blocked.add(child);
 		queue.push(child);
 	}
 	const unfinished = unfinishedTopic(checks, states)?.nodeId;
-	const target = unfinished && !blocked.has(unfinished) ? unfinished : nodes.find(node =>
+	const target = unfinished && (!blocked.has(unfinished) || states.get(unfinished)?.first) ? unfinished : nodes.find(node =>
 		!blocked.has(node.id) && !grouped.has(node.id)
 	)?.id ?? nodes.find(node => !blocked.has(node.id) && !grouped.get(node.id)?.some(c => c.checkpoint))?.id;
 	const candidates: Checkpoint[] = [];
@@ -205,7 +209,9 @@ export function checkpointQueue(chat: ChatRecord, checks: Check[], now: number, 
 		const history = grouped.get(node.id) ?? [];
 		if (node.id !== target && !history.some(c => c.checkpoint)) continue;
 		const state = states.get(node.id)!;
-		if (blocked.has(node.id) && !state.application) continue;
+		// Prerequisites gate the starting check. A later setback upstream
+		// must not strand a topic already being coached.
+		if (blocked.has(node.id) && !state.first) continue;
 		const timing = schedule(state, window, now);
 		if (timing) candidates.push({
 			nodeId: node.id, title: node.title, ...timing, firstQuestion: state.first?.question?.slice(0, 1200),

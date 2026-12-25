@@ -36,6 +36,8 @@ The latest eligible score is kept separate from readiness. A new missed, partial
 
 Independent success on an application or a later checkpoint opens dependent topics. A partial answer or miss keeps those topics waiting until a successful retry. Unrelated branches can still open. Plan revisions preserve assessed topics. If an older plan dropped a topic and the earlier map is still saved, the report labels its answers **earlier plan** without scheduling it again.
 
+A skip, repeated problem, helped attempt or unscorable follow-up changes the next review time without revoking an earlier pass. A scored miss or partial result can block new dependent topics. You can finish a topic once you have its starting score. A saved grade of “independent” with zero credit is contradictory and treated as unscorable.
+
 ## Personal teaching experiment
 
 **Compare both** is off by default. After grading a new topic’s first written starting answer, the tutor receives one instruction for the first coaching step. It alternates between a worked example and a guided question. The session saves the assignment alongside the grade. Prior practice, help, a repeated question, an unscorable answer, a skip, an “I don’t know” without a written attempt or a pause at grading will not assign a method.

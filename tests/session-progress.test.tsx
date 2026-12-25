@@ -68,6 +68,14 @@ test("the curve includes dated delayed attempts, isolates sessions and releases 
 	const topic = report.topics.find(t => t.chatId === chat.id)!;
 	assert.deepEqual(topic.attempts.map(a => a.gap), [5 * day, 10 * day]);
 	assert.ok(recallAt(day, topic.interval) > 0.9);
+	const practice = { ...guided, posed: follow.at + 60_000, at: follow.at + 180_000, grade: "partial" as const, scorePercent: 60 };
+	const afterPractice = retentionReport([cold, guided, apply, follow, practice]).topics[0]!;
+	assert.equal(afterPractice.stats.count, 1);
+	assert.equal(afterPractice.heldGap, 0);
+	assert.equal(afterPractice.interval, 5 * day * 0.65);
+	assert.ok(recallAt(day, afterPractice.interval) > 0.9);
+	const adaptive = { ...follow, checkpoint: undefined, task: "why" as const };
+	assert.ok(retentionReport([cold, guided, apply, adaptive]).topics[0]!.interval >= 5 * day);
 	const loss = { ...final, grade: "missed" as const, scorePercent: 0 };
 	const after = retentionReport([...history.slice(0, -1), loss]).topics[0]!;
 	assert.equal(after.streak, 0);
@@ -106,7 +114,7 @@ test("teaching assignments survive a mode change, only the first eligible return
 	const grade = { grade: "missed" as const, scorePercent: 0 };
 	const response = await gradeRecall(cold, fixed).execute("fixed", grade);
 	assert.match(JSON.stringify(response.content), /guiding question/);
-	assert.deepEqual(response.details, { ...grade, answerId: cold.answerId });
+	assert.deepEqual(response.details, { ...grade, answerId: cold.answerId, coachingAssigned: true });
 	const pause = await gradeRecall(cold, openingMethod(compare, [cold], cold)).execute("pause", { ...grade, pause: true });
 	assert.doesNotMatch(JSON.stringify(pause), /trial|fully worked/);
 	const sample = { ...week, checkpoint: "followup" as const, ...grade };
@@ -383,4 +391,27 @@ test("a session shows its saved checks and starts the next one in place", async 
 		assert.equal(started, 1);
 		assert.equal(dialog.open, false);
 	} finally { await f.close(); }
+});
+
+test("a skipped, repeated or unscorable follow-up changes spacing without revoking a passed prerequisite", () => {
+	const tree = { ...chat.tree, edges: [{ from: "a", to: "b" }] };
+	const passed = [cold, guided, { ...apply, grade: "independent" as const, scorePercent: 100 }];
+	const follow = { ...week, checkpoint: "followup" as const };
+	const lesson = { ...chat, tree };
+	const started = [cold, guided].map(c => ({ ...c, nodeId: "b", posed: c.posed + 10, at: c.at + 10 }));
+	for (const c of [{ ...follow, skipped: true }, { ...follow, repeated: true }, { ...follow, helped: true },
+		{ ...follow, grade: "unscorable" as const }, { ...follow, grade: "assisted" as const }]) {
+		const next = nextCheckpoint(lesson, [...passed, c], c.at);
+		assert.equal(next?.nodeId, "b");
+		assert.equal(next?.stage, "start");
+		assert.equal(nextCheckpoint(lesson, [...passed, ...started, c], c.at)?.stage, "apply");
+	}
+	for (const grade of ["missed", "partial"] as const) {
+		const c = { ...follow, grade, scorePercent: grade === "missed" ? 0 : 55 };
+		assert.equal(nextCheckpoint(lesson, [...passed, c], c.at)?.nodeId, "a");
+		const expanded = { ...lesson, tree: { ...tree, nodes: [...tree.nodes, { id: "c", title: "Time" }] } };
+		const next = nextCheckpoint(expanded, [...passed, ...started, c], c.at);
+		assert.equal(next?.nodeId, "b");
+		assert.equal(next?.stage, "apply");
+	}
 });

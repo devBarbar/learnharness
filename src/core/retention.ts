@@ -110,6 +110,7 @@ type Topic = {
 };
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+const setbackFactor = (grade: Grade) => grade === "assisted" || grade === "partial" ? 0.65 : 0.35;
 export function recallAt(gap: number, interval: number) {
 	return targetRecall ** (Math.max(0, gap) / interval);
 }
@@ -177,15 +178,19 @@ export function retentionReport(checks: Check[]) {
 			const growth = 1 + (0.8 + 1.8 * certainty) * clamp(gap / interval, 0, 1.5);
 			// A demonstrated multi-day interval outweighs the short initial
 			// prior. A subsequent miss releases that floor immediately.
-			t.heldGap = success ? Math.max(t.heldGap, checkpointGap ?? 0) : 0;
-			t.strength = clamp(interval / personal * (success ? growth : c.grade === "assisted" || c.grade === "partial" ? 0.65 : 0.35), 0.2, 180 * day / personal);
+			t.heldGap = success ? Math.max(t.heldGap, gap >= day ? gap : 0) : 0;
+			t.strength = clamp(interval / personal * (success ? growth : setbackFactor(c.grade)), 0.2, 180 * day / personal);
 			t.streak = success ? t.streak + 1 : 0;
 			t.next = success && c.task === "why" ? "apply" : "why";
 			t.reason = c.grade;
 		} else if (!c.task && c.grade && c.grade !== "unscorable") {
 			if (c.grade !== "independent") {
+				// Apply the same penalty to the interval already demonstrated.
+				// Ordinary practice must not erase a history of delayed recall.
+				t.strength = t.attempts.length
+					? clamp(estimate(t) * setbackFactor(c.grade) / personal, 0.2, 180 * day / personal)
+					: Math.min(t.strength, 0.5);
 				t.heldGap = 0;
-				t.strength = Math.min(t.strength, 0.5);
 				t.streak = 0;
 				t.next = "why";
 				t.reason = c.grade;
