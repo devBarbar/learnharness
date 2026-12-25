@@ -129,7 +129,7 @@ export interface CompanionState {
 	busy: boolean;
 	prompt: CompanionPrompt | null;
 	/** `sheet`: the page stores strokes part by part. */
-	pages: Array<Pick<NotebookPage, "id" | "kind" | "version" | "sentVersion" | "hasContent" | "ext" | "chapter"> & { sheet: boolean }>;
+	pages: Array<Pick<NotebookPage, "id" | "kind" | "version" | "sentVersion" | "hasContent" | "ext" | "updatedAt" | "chapter"> & { sheet: boolean }>;
 }
 
 function promptOf(messages: Parameters<typeof danglingQuestionOf>[0]): CompanionPrompt | null {
@@ -166,7 +166,7 @@ export function companionStateFor(chatId: string | null): CompanionState {
 		kind: record.kind === "practice" ? "practice" : "teach",
 		busy: isTurnRunning(chatId),
 		prompt: promptOf(record.messages),
-		pages: (notebook?.pages ?? []).map(({ id, kind, version, sentVersion, hasContent, ext, parts, chapter }) => ({ id, kind, version, sentVersion, hasContent, ext, ...(chapter && { chapter }), sheet: parts !== undefined })),
+		pages: (notebook?.pages ?? []).map(({ id, kind, version, sentVersion, hasContent, ext, updatedAt, parts, chapter }) => ({ id, kind, version, sentVersion, hasContent, ext, updatedAt, ...(chapter && { chapter }), sheet: parts !== undefined })),
 	};
 }
 
@@ -284,6 +284,25 @@ export async function companionSavePage(req: Request): Promise<Response> {
 		if (err instanceof NotebookStoreError) return error(err.message, 400);
 		throw err;
 	}
+}
+
+/** PUT {chatId, pageId, chapter: {title, color}}: name the chapter at this
+ *  page (see nameChapter in the store). Returns every page's new place. */
+export async function companionNameChapter(req: Request): Promise<Response> {
+	const body = (await req.json().catch(() => null)) as { chatId?: unknown; pageId?: unknown; chapter?: unknown } | null;
+	if (!body) return error("Invalid JSON body.", 400);
+	const target = targetChat(req, body.chatId);
+	if (target instanceof Response) return target;
+	if (!isNotebookPageId(body.pageId)) return error("Invalid page id.", 400);
+	if (!isChapterTarget(body.chapter) || typeof body.chapter === "string") return error("Enter a chapter name of up to 80 characters.", 400);
+	try {
+		stores.notebookStore.nameChapter(target.chatId, body.pageId, body.chapter);
+	} catch (err) {
+		if (err instanceof NotebookStoreError) return error(err.message, 400);
+		throw err;
+	}
+	emit("notebook-changed", { chatId: target.chatId });
+	return json({ pages: companionStateFor(target.chatId).pages });
 }
 
 /** GET ?pageId: an ink page's strokes (the iPad reloads its notebook):

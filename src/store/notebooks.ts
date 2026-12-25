@@ -36,6 +36,7 @@ import {
 	notebookFileName,
 	notebookPartFileName,
 	notebookPictureFileName,
+	type Chapter,
 	type ChapterTarget,
 	type NotebookAttachment,
 	type NotebookPage,
@@ -137,6 +138,31 @@ function appendPage(record: NotebookRecord, page: NotebookPage, target?: Chapter
 		page.chapter = { id: page.id, title: target.title.trim(), color: target.color, number: 1 };
 	}
 	record.pages.push(page);
+}
+
+/** Name the chapter that starts at this page. On a later page a new chapter
+ *  starts, and the pages after it move along. Without a name, the chapter
+ *  joins the one before it; the first one stays, unnamed. The record is
+ *  left in book order (chapter by chapter), which a page added to an
+ *  earlier chapter may have broken. */
+function nameChapter(chatId: string, pageId: string, { title, color }: Omit<Chapter, "id">): void {
+	const record = read(chatId);
+	const page = record?.pages.find((p) => p.id === pageId);
+	if (!record || !page?.chapter) throw new NotebookStoreError("This page no longer exists. Reopen the notebook.");
+	const byId = new Map<string, NotebookPage[]>();
+	for (const p of record.pages) byId.set(p.chapter?.id ?? "", [...(byId.get(p.chapter?.id ?? "") ?? []), p]);
+	const chapters = [...byId.values()];
+	const at = chapters.findIndex((pages) => pages.includes(page));
+	const [first, rest] = [chapters[at]!.slice(0, chapters[at]!.indexOf(page)), chapters[at]!.slice(chapters[at]!.indexOf(page))];
+	const before = first.length ? undefined : chapters[at - 1]?.at(-1)?.chapter;
+	const name = title.trim().replace(/\s+/g, " ");
+	if (!name && first.length) return;
+	const chapter = !name && before ? before : { id: first.length ? pageId : page.chapter.id, title: name, color };
+	// Numbers keep their gaps: a deleted page never shifts its neighbors.
+	const shift = !name && before ? before.number : first.length ? 1 - page.chapter.number : 0;
+	for (const p of rest) p.chapter = { ...chapter, number: p.chapter!.number + shift };
+	record.pages = [...chapters.slice(0, at), first, rest, ...chapters.slice(at + 1)].flat();
+	write(record);
 }
 
 export interface SavePageInput {
@@ -429,5 +455,5 @@ function markSent(chatId: string, attachments: readonly NotebookAttachment[]): v
 	write(record);
 }
 
-export const notebookStore = { read, savePage, saveSheet, deletePage, deletePagesExcept, readStrokes, readSheetStrokes, readImage, markSent };
+export const notebookStore = { read, savePage, saveSheet, nameChapter, deletePage, deletePagesExcept, readStrokes, readSheetStrokes, readImage, markSent };
 export type NotebookStore = typeof notebookStore;

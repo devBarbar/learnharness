@@ -39,12 +39,18 @@ export interface SheetHost {
 	tiles: HTMLElement;
 	/** Shows the stroke being drawn. */
 	live: HTMLCanvasElement;
+	/** Printed on the paper, in logical units: moves and scales with it. */
+	print?: HTMLElement | null;
 	/** Where to open the sheet (null: the origin at 100%). */
 	view: SheetView | null;
 	onStrokes: (strokes: Stroke[], recordUndo: boolean) => void;
 	onView: (view: SheetView) => void;
 	/** Where the drawing pointer is (null: it lifted). */
 	onPointer: (at: { clientX: number; clientY: number } | null) => void;
+	/** A short touch in place. True when it was a command: the pen then leaves no dot. */
+	onTap?: (x: number, y: number, finger: boolean) => boolean;
+	/** Where the eraser passes. */
+	onErase?: (points: ReadonlyArray<readonly [number, number, number]>) => void;
 }
 
 /** Tile side in CSS pixels. */
@@ -67,6 +73,9 @@ const SECOND_FINGER_MS = 250;
 /** A finger moves the sheet only after travelling this far (CSS pixels):
  *  a hand settling on the glass before the Pencil lands must not nudge it. */
 const FINGER_SLOP = 8;
+/** A touch that stays this short, and this small (logical units), is a tap. */
+const TAP_MS = 400;
+const TAP_SIZE = 14;
 
 const clamp = (n: number, min: number, max: number): number => Math.max(min, Math.min(max, n));
 
@@ -139,6 +148,8 @@ interface Finger {
 	ignored: boolean;
 	/** It has travelled past the slop and now moves the sheet. */
 	moving: boolean;
+	/** When it landed, if it is the only finger. */
+	alone: number | null;
 }
 
 interface Pen {
@@ -351,6 +362,7 @@ export class Sheet {
 			const top = (t.j * side0 - y) * this.view.k;
 			t.canvas.style.transform = stretch === 1 ? `translate(${left}px,${top}px)` : `translate(${left}px,${top}px) scale(${stretch})`;
 		}
+		if (this.host.print) this.host.print.style.transform = `translate(${-x * this.view.k}px,${-y * this.view.k}px) scale(${this.view.k})`;
 	}
 
 	/** Draw waiting tiles for about `budget` ms; the rest follow next frame. */
@@ -450,10 +462,12 @@ export class Sheet {
 					this.pen = null;
 					this.host.onPointer(null);
 					this.paintLive();
-					this.touches.set(pen.pointerId, { ...pen.at, ignored: false, moving: true });
-					this.touches.set(e.pointerId, { ...p, ignored: false, moving: true });
+					this.touches.set(pen.pointerId, { ...pen.at, ignored: false, moving: true, alone: null });
+					this.touches.set(e.pointerId, { ...p, ignored: false, moving: true, alone: null });
 				} else {
-					this.touches.set(e.pointerId, { ...p, ignored: this.pen !== null, moving: false });
+					const alone = this.touches.size === 0 ? performance.now() : null;
+					for (const t of this.touches.values()) t.alone = null;
+					this.touches.set(e.pointerId, { ...p, ignored: this.pen !== null, moving: false, alone });
 				}
 				this.capture(e);
 				return;
@@ -498,12 +512,23 @@ export class Sheet {
 	};
 
 	private onUp = (e: PointerEvent): void => {
-		if (this.touches.delete(e.pointerId)) return;
+		const short = (since: number | null): boolean => e.type === "pointerup" && since !== null && performance.now() - since < TAP_MS;
+		const touch = this.touches.get(e.pointerId);
+		if (touch) {
+			this.touches.delete(e.pointerId);
+			if (short(touch.alone) && !touch.ignored && !touch.moving) {
+				const [x, y] = this.toSheet(e);
+				this.host.onTap?.(x, y, true);
+			}
+			return;
+		}
 		const pen = this.pen;
 		if (!pen || pen.pointerId !== e.pointerId) return;
 		this.pen = null;
 		this.host.onPointer(null);
-		if (pen.stroke) {
+		const [x, y] = pen.stroke?.points[0] ?? [0, 0];
+		const dot = pen.stroke?.points.every((p) => Math.hypot(p[0] - x, p[1] - y) < TAP_SIZE);
+		if (pen.stroke && !(dot && short(pen.since) && this.host.onTap?.(x, y, false))) {
 			// Onto the tiles now: no flash before React hands the list back.
 			const next = [...this.strokes, pen.stroke];
 			this.setStrokes(next);
@@ -514,6 +539,7 @@ export class Sheet {
 	};
 
 	private erase(points: Array<[number, number, number]>, recordUndo: boolean): void {
+		this.host.onErase?.(points);
 		const radius = (ERASER_RADIUS * this.base) / this.view.k;
 		let kept = this.strokes;
 		for (const [x, y] of points) kept = eraseAt(kept, x, y, radius);

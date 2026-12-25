@@ -47,15 +47,28 @@ Use **Cards** for review. Progress shows the last 14 study days of reviews and h
 
 Tap the pencil in the toolbar or choose **Write in notebook** from the input menu. The notebook follows the lesson open in the app even if the desktop is showing a different one. Safari still follows the desktop. Both use the same saved pages. Finish saving before switching devices.
 
-From **Contents**, name a chapter and choose a color, or tap a page number to return to your work. **+** adds a fixed page to that chapter. Use the page or book icon to switch between a single page and facing pages. **Earlier notes** keeps your existing endless sheets. See [notebook controls](ipad-companion.md#using-it).
+The notebook opens on the page you last wrote on. A new lesson starts with an empty page in an untitled chapter. **+** adds a page to the open chapter. The arrows turn the pages and lead on into the previous or next chapter. **Contents** lists the chapters with their pages and creates a chapter in a color you choose. **Earlier notes** keeps your existing endless sheets. See [notebook controls](ipad-companion.md#using-it).
 
-On iPad, write with Apple Pencil and move the sheet with your fingers. Enable **Finger drawing** in the **…** menu to draw by touch. This is on by default on iPhone. The speech bubble shows or hides the current question or practice problem.
+On iPad the page fills the screen. One line at its top holds **Done**, Contents, the arrows, **+**, the draft of your answer, the question, **Transcribe** and the **⋯** menu. You see one page upright and two sideways. **Single page** and **Facing pages** in the **⋯** menu switch between them. A single page sideways is as wide as the screen, and you move it with a finger. On iPhone, and in an iPad window that shares the screen, the controls stay in bars above the page.
 
-The field above the page is the draft of your answer. Tap it, start your dictation keyboard, for example Wispr Flow, and write while it records. Writing, changing pens and turning pages leave the keyboard open. A keyboard you opened in the lesson moves along into the notebook and back, so a running recording goes on. The page keeps its size: a docked keyboard covers its lower end, and you push the page up with one finger, or with two while finger drawing is on. The button beside the field hides the keyboard.
+On iPad, write with Apple Pencil and move the sheet with your fingers. Enable **Finger drawing** in the **⋯** menu to draw by touch. This is on by default on iPhone. The speech bubble shows or hides the current question or practice problem.
+
+The field above the page is the draft of your answer. Tap it, start your dictation keyboard, for example Wispr Flow, and write while it records. The cursor goes to the end of the draft, and a second tap places it elsewhere. Writing, changing pens and turning pages leave the keyboard open. A keyboard you opened in the lesson moves along into the notebook and back, so a running recording goes on. The page keeps its size: a docked keyboard covers its lower end, and you push the page up with one finger, or with two while finger drawing is on. The button beside the field hides the keyboard.
 
 - **Transcribe** saves your work and uses the desktop vision model to read changed pages, or the open page if nothing changed. This can incur model usage costs. The text is added to your draft, below what you said or typed. Correct it and tap the send arrow when ready.
 - **Done** saves the pages and returns to the lesson without transcription. You can type or select a quiz answer. Changed pages go with the next quiz answer or practice submission as images when the tutor supports them. For multiple choice, choose an option even when you’ve written your reasoning.
 - Plain chat messages send text only. Notebook pages stay in the shared notebook.
+
+### Name chapters on the page
+
+Write the chapter's name on the faint line at the top of a page. When the pen has rested for 1.5 seconds, printed text replaces your handwriting and the name appears in **Contents**.
+
+- On the first page of a chapter this renames the chapter. On a later page a new chapter starts, and the pages after it move along.
+- To correct a word, write over it, or tap the name and type it. Writing beside the name adds to it.
+- **Undo** brings back your handwriting and the old name. If you erase the name, the page joins the chapter before it. The first chapter becomes untitled.
+- A page that already had writing at its top has no name line until you erase that writing.
+
+The iPad or iPhone reads the name itself, in German and English. No model is called, so it costs nothing. From iOS 27 and iPadOS 27 on it gets more words right than before. The tutor receives the name as text with the page.
 
 ## Access and builds
 

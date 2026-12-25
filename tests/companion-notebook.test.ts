@@ -25,7 +25,7 @@ import { newAnswerResult, newThinkingMessage, toLlmMessages, type LhMessage } fr
 import { buildAnswer, questionDataFromCall, type QuestionAnswerData } from "../src/core/question-core.ts";
 import { companionAuthorized, hashCompanionToken, isRemoteRequest, remotePathAllowed } from "../src/server/companion/access.ts";
 import { parseTailscaleStatus, TailscaleError } from "../src/server/companion/tailscale.ts";
-import { companionAnswer, companionReadPage, companionSavePage, companionState, companionStateFor } from "../src/server/companion/api.ts";
+import { companionAnswer, companionNameChapter, companionReadPage, companionSavePage, companionState, companionStateFor } from "../src/server/companion/api.ts";
 import { subscribe, type ServerEvent } from "../src/core/events.ts";
 import {
 	companionStatus,
@@ -45,6 +45,7 @@ import { handleChatRequest } from "../src/server/chat-handler.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { notebookStore } from "../src/store/notebooks.ts";
+import { nameBox, nameInk, onNameLine, splitName, writtenAtTop, type Measure } from "../components/companion/chapter-name.ts";
 import {
 	diffStrokes,
 	drawStroke,
@@ -136,6 +137,16 @@ describe("notebook contract", () => {
 		]);
 		const [first] = changedPageAttachments(record);
 		assert.match(notebookPageLabel(first!), /page 1, part column -1 \/ row 0 of an endless sheet .* overlap a little/);
+	});
+
+	it("tells the model the chapter, because the picture does not show it", () => {
+		const page = { id: "pg_aaaaaaaa", kind: "ink" as const, version: 1, sentVersion: 0, hasContent: true, ext: "png" as const, updatedAt: "" };
+		const chapter = { id: "pg_aaaaaaaa", title: "Reibung", color: "Blue" as const, number: 1 };
+		const sent = changedPageAttachments({ chatId: "c", pages: [{ ...page, chapter }, { ...page, id: "pg_bbbbbbbb", chapter: { ...chapter, title: "" } }] });
+		assert.equal(notebookPageLabel(sent[0]!), 'The learner\'s iPad notebook, chapter "Reibung" — page 1 (handwriting/sketch), new or changed since their last answer:');
+		assert.equal(notebookPageLabel(sent[1]!), notebookPageLabel(attachment("pg_bbbbbbbb", 1, 2)), "a chapter without a name is not mentioned");
+		assert.deepEqual(validNotebookAttachments(sent), sent);
+		assert.deepEqual(validNotebookAttachments([{ ...sent[0], chapter: 5 }]), []);
 	});
 
 	it("file names admit no traversal; foreign attachments degrade to omission", () => {
@@ -768,6 +779,12 @@ describe("companion Tailscale serve sync", () => {
 		assert.equal((await put(app.id, 1)).status, 200);
 		assert.equal(companionStateFor(app.id).pages[0]?.version, 2);
 		assert.deepEqual(companionStateFor(desktop.id).pages, []);
+		const name = (chatId: string, h: Record<string, string>) => companionNameChapter(new Request(root + "chapter", {
+			method: "PUT", headers: h, body: JSON.stringify({ chatId, pageId: "pg_write001", chapter: { title: "Ink", color: "Blue" } }),
+		}));
+		assert.equal((await name(app.id, { ...headers, "tailscale-user-login": "other" })).status, 403);
+		assert.equal((await name(desktop.id, headers)).status, 409);
+		assert.equal((await name(app.id, headers)).status, 400, "a page from before the book has no chapter");
 	});
 
 	it("companionSavePage stores a sheet's parts and pictures and reads the strokes back", async () => {
@@ -875,5 +892,89 @@ describe("notebook chapters", () => {
 		assert.deepEqual(pages[2]?.chapter, { ...chapter, id: first, number: 2 });
 		assert.equal(pages[3]?.chapter?.number, 3);
 		assert.deepEqual(changedPageAttachments(notebookStore.read(chat.id)).map(a => a.pageId), ["pg_third003", "pg_fourth04"]);
+	});
+
+	it("names a chapter at any page: it renames, splits and joins, in book order", async () => {
+		const chat = chatStore.createChat("Test: chapter names");
+		createdChats.push(chat.id);
+		const add = (pageId: string, chapter: unknown) => companionSavePage(new Request("http://localhost:3000/api/companion/page", {
+			method: "PUT", body: JSON.stringify({ chatId: chat.id, pageId, baseVersion: 0, chapter, kind: "ink", hasContent: false, parts: [], pictures: [], full: true }),
+		}));
+		const name = async (pageId: string, title: string, color = "Green") => {
+			const res = await companionNameChapter(new Request("http://localhost:3000/api/companion/chapter", {
+				method: "PUT", body: JSON.stringify({ chatId: chat.id, pageId, chapter: { title, color } }),
+			}));
+			const body = await res.json() as { pages?: Array<{ id: string; chapter: { title: string; number: number; color: string } }>; error?: string };
+			return body.pages?.map((p) => `${p.id.slice(3, 5)} ${p.chapter.title || "–"} ${p.chapter.number}`) ?? [res.status, body.error];
+		};
+		const ids = ["pg_a1xxxxxx", "pg_a2xxxxxx", "pg_a3xxxxxx", "pg_b1xxxxxx", "pg_a4xxxxxx"] as const;
+		const [a1, a2, a3, b1, a4] = ids;
+		assert.equal((await add(a1, { title: "", color: "Blue" })).status, 200, "a new notebook starts without a name");
+		await add(a2, a1);
+		await add(a3, a1);
+		await add(b1, { title: "Energie", color: "Amber" });
+		await add(a4, a1);
+
+		const events: ServerEvent[] = [];
+		const stop = subscribe((e) => events.push(e));
+		assert.deepEqual(await name(a1, "  Kräfte   und Bewegung ", "Blue"), ["a1 Kräfte und Bewegung 1", "a2 Kräfte und Bewegung 2", "a3 Kräfte und Bewegung 3", "a4 Kräfte und Bewegung 4", "b1 Energie 1"]);
+		stop();
+		assert.ok(events.some((e) => e.type === "notebook-changed"), "the desktop hears of it");
+		await name(a1, "Kräfte", "Blue");
+
+		assert.deepEqual(await name(a3, "Reibung"), ["a1 Kräfte 1", "a2 Kräfte 2", "a3 Reibung 1", "a4 Reibung 2", "b1 Energie 1"]);
+		assert.deepEqual(companionStateFor(chat.id).pages.map((p) => p.chapter!.color), ["Blue", "Blue", "Green", "Green", "Amber"]);
+		await add("pg_a5xxxxxx", a3);
+		assert.equal(companionStateFor(chat.id).pages.at(-1)!.chapter!.number, 3, "+ goes on in the new chapter");
+		notebookStore.deletePage(chat.id, "pg_a5xxxxxx");
+		assert.deepEqual(await name(a4, ""), ["a1 Kräfte 1", "a2 Kräfte 2", "a3 Reibung 1", "a4 Reibung 2", "b1 Energie 1"], "no name on a later page: nothing happens");
+		assert.deepEqual(await name(a3, ""), ["a1 Kräfte 1", "a2 Kräfte 2", "a3 Kräfte 3", "a4 Kräfte 4", "b1 Energie 1"], "without its name the chapter joins the one before");
+		assert.deepEqual(await name(a1, "", "Blue"), ["a1 – 1", "a2 – 2", "a3 – 3", "a4 – 4", "b1 Energie 1"], "the first one has none before it");
+
+		notebookStore.deletePage(chat.id, a3);
+		assert.deepEqual(await name(a2, "Reibung"), ["a1 – 1", "a2 Reibung 1", "a4 Reibung 3", "b1 Energie 1"], "the gap of a deleted page moves along");
+		assert.deepEqual(await name(a2, ""), ["a1 – 1", "a2 – 2", "a4 – 4", "b1 Energie 1"]);
+
+		const before = notebookStore.read(chat.id);
+		assert.equal((await name("pg_unknown1", "X"))[0], 400);
+		assert.equal((await name(a1, "x".repeat(81)))[0], 400);
+		assert.equal((await name(a1, "X", "Pink"))[0], 400);
+		assert.deepEqual(notebookStore.read(chat.id), before);
+	});
+});
+
+describe("the name line of a page", () => {
+	// Every letter as wide as half the font size.
+	const measure: Measure = (text, size) => text.length * size / 2;
+	const pen = (x0: number, y0: number, x1: number, y1: number): Stroke => ({ tool: "pen", color: "#000", width: 5, points: [[x0, y0, 0.5], [x1, y1, 0.5]] });
+	const word = (x0: number, x1: number) => [pen(x0, 60, x1, 120)];
+
+	it("takes the pen's writing in the strip, and no slip of the pen", () => {
+		assert.ok(onNameLine(pen(100, 40, 300, 150)));
+		assert.ok(!onNameLine(pen(100, 40, 300, 400)), "a tall stroke of the page below");
+		assert.ok(!onNameLine({ ...pen(100, 40, 300, 150), tool: "highlighter" }));
+		const name = word(100, 300);
+		assert.deepEqual(nameInk([...name, pen(100, 500, 300, 560)]), name);
+		assert.deepEqual(nameInk([pen(100, 60, 120, 80)]), []);
+	});
+
+	it("leaves pages alone that already have writing at the top", () => {
+		assert.ok(!writtenAtTop([pen(100, 500, 300, 560)], "Kräfte", measure));
+		assert.ok(writtenAtTop(word(900, 1200), "Kräfte", measure));
+		assert.ok(!writtenAtTop([pen(80, 135, 300, 140)], "Kräfte", measure), "a line under the printed name");
+		assert.ok(writtenAtTop([pen(80, 90, 300, 95)], "Kräfte", measure), "a line across it");
+		assert.ok(writtenAtTop([pen(150, 100, 200, 500)], "Kräfte", measure), "a stroke from below that reaches it");
+	});
+
+	it("replaces the words under the writing and adds what stands beside them", () => {
+		// Each letter is 32 wide: "Kräfte" 80–272, "und" 304–400, "Energie" 432–656.
+		const name = "Kräfte und Energie";
+		assert.deepEqual(nameBox(name, measure), { x0: 80, y0: 50, x1: 656, y1: 118 });
+		assert.deepEqual(splitName(name, word(300, 410), measure), { before: "Kräfte", under: "und", after: "Energie" });
+		assert.deepEqual(splitName(name, word(700, 900), measure), { before: name, under: "", after: "" });
+		assert.deepEqual(splitName(name, word(90, 640), measure), { before: "", under: name, after: "" });
+		assert.deepEqual(splitName(name, word(410, 425), measure), { before: "Kräfte und", under: "", after: "Energie" });
+		assert.deepEqual(splitName(name, [], measure), { before: name, under: "", after: "" });
+		assert.deepEqual(splitName("", word(90, 640), measure), { before: "", under: "", after: "" });
 	});
 });

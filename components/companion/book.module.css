@@ -57,3 +57,54 @@
 	padding-block: 22px;
 	background: #f5f3ea;
 }
+
+/* Measured in the page's logical units; the sheet scales it with the paper. */
+.nameLine {
+	position: relative;
+	width: 1600px;
+	border-bottom: 3px solid #2929211f;
+	color: #a8a59a;
+	line-height: 1;
+}
+.nameLine > p { position: absolute; left: 80px; white-space: nowrap }
+
+.shell { padding-top: env(safe-area-inset-top) }
+.inside { display: none }
+
+/* The iPad app marks <html> when the notebook fills the screen. All controls then share one
+   line: this page draws its own at the two ends, the app lays Done and the draft over it. */
+:global([data-line]) .shell {
+	--background: #fffef9;
+	--foreground: #292921;
+	--muted-foreground: #68645f;
+	--border: #dedbce;
+	--accent: #29292114;
+	padding-top: 0;
+	background: var(--background);
+	color: var(--foreground);
+}
+:global([data-line]) .bar { height: 52px; padding: 0 6px 0 96px }
+:global([data-line]) .status, :global([data-line]) .outside, :global([data-line]) .heading { display: none }
+:global([data-line]) .inside { display: block }
+:global([data-line]) .menu { flex: 1 }
+/* The dot comes and goes while writing. It must not push the arrows and + aside. */
+:global([data-line]) .number { position: relative }
+:global([data-line]) .number > span { position: absolute; top: -5px; right: -7px }
+:global([data-line]) .page { padding: 0; background: var(--background) }
+:global([data-line]) .desk { padding: 0; background: none }
+:global([data-line]) .contents { border: 0; background: none; box-shadow: none }
+:global([data-line]) .book { align-items: start; padding: 0; background: none }
+:global([data-line]) .leaf {
+	width: min(100cqw, 100cqh * 8 / 11);
+	padding: 0;
+	border-radius: 0;
+	box-shadow: none;
+}
+:global([data-line]) .leaf:has(+ .leaf), :global([data-line]) .leaf + .leaf { width: min(50cqw, 100cqh * 8 / 11) }
+:global([data-line]) .leaf .sheet { background: none }
+:global([data-line]) .mark { position: absolute; inset: 0 0 auto; z-index: 1; height: 3px }
+/* One page on an iPad lying on its side: as wide as the screen, a finger moves it. */
+@container (orientation: landscape) {
+	:global([data-line]) .leaf:only-child { width: 100cqw; height: 100cqh }
+	:global([data-line]) .leaf:only-child > div { aspect-ratio: auto }
+}

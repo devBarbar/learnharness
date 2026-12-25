@@ -10,8 +10,11 @@ struct Notebook: View {
     @Binding var keepsKeyboard: Bool
     let finish: (String?, Int) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var fillsScreen = Self.fills((UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.size)
     @State private var typing = false
     @State private var showingPrompt = false
+    @State private var promptHeight: CGFloat = 0
     @State private var working: String?
     @State private var issue: String?
     @State private var web: WKWebView?
@@ -21,31 +24,7 @@ struct Notebook: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let prompt, showingPrompt {
-                    ScrollView { Prose(prompt).padding() }.frame(maxHeight: 180)
-                    Divider()
-                }
-                HStack(spacing: 4) {
-                    DraftField(text: $draft, typing: $typing, label: label, takesKeyboard: keepsKeyboard)
-                        .overlay(alignment: .topLeading) {
-                            if draft.isEmpty {
-                                Text(label).foregroundStyle(.placeholder).padding(.horizontal, 15).padding(.vertical, 11)
-                                    .allowsHitTesting(false).accessibilityHidden(true)
-                            }
-                        }
-                        .background(.background, in: RoundedRectangle(cornerRadius: 19))
-                        .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
-                    if typing {
-                        Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                    }
-                }.padding(.horizontal).padding(.vertical, 8)
-                if let working {
-                    ProgressView(working).padding()
-                } else if let issue {
-                    Text(issue).font(.callout).foregroundStyle(.red).padding()
-                }
+                if !fillsScreen { bars }
                 if loadFailed {
                     ContentUnavailableView {
                         Label("Notebook unavailable", systemImage: "wifi.exclamationmark")
@@ -55,36 +34,139 @@ struct Notebook: View {
                         Button("Retry") { loadFailed = false }
                     }
                 } else {
-                    NotebookSheet(client: client, id: id, typing: typing, web: $web, failed: $loadFailed)
+                    NotebookSheet(client: client, id: id, typing: typing, line: fillsScreen, web: $web, failed: $loadFailed)
                         .allowsHitTesting(working == nil)
                 }
             }
+            .background { if fillsScreen { Self.paper } }
+            .overlay(alignment: .top) { if fillsScreen { line } }
             // The keyboard lies over the page. Resizing the page would move it under the pen.
-            .ignoresSafeArea(.keyboard)
+            .ignoresSafeArea(fillsScreen ? .all : .keyboard)
+            .background {
+                GeometryReader { window in
+                    Color.clear.onChange(of: window.size) { _, size in fillsScreen = Self.fills(size) }
+                }.ignoresSafeArea()
+            }
             .navigationTitle("Notebook").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
-                        if loadFailed || web == nil { leave() }
-                        else { Task { await close(transcribing: false) } }
-                    }.disabled(working != nil)
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Done", action: done).disabled(working != nil) }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if prompt != nil {
-                        Button { showingPrompt.toggle() } label: {
-                            Label("Show question", systemImage: showingPrompt ? "text.bubble.fill" : "text.bubble")
-                        }
-                    }
-                    Button("Transcribe") { Task { await close(transcribing: true) } }
-                        .disabled(working != nil || loadFailed || web == nil)
+                    if prompt != nil { questionButton }
+                    transcribeButton
                 }
             }
-            .confirmationDialog("Some writing may not have been saved.", isPresented: $confirmExit) {
+            .toolbar(fillsScreen ? .hidden : .automatic, for: .navigationBar)
+            .statusBarHidden(fillsScreen)
+            .persistentSystemOverlays(fillsScreen ? .hidden : .automatic)
+            .alert("Some writing may not have been saved.", isPresented: $confirmExit) {
                 Button("Keep writing", role: .cancel) {}
                 Button("Leave without saving", role: .destructive) { leave() }
             }
         }
+        // The page is paper in both appearances, and so is everything lying on it.
+        .environment(\.colorScheme, fillsScreen ? .light : colorScheme)
         .interactiveDismissDisabled()
+    }
+
+    private static let paper = Color(red: 1, green: 254 / 255, blue: 249 / 255)
+
+    /// An iPad this app has to itself. Beside another app the bars stay.
+    private static func fills(_ window: CGSize?) -> Bool {
+        let screen = UIScreen.main.bounds.size
+        guard UIDevice.current.userInterfaceIdiom == .pad, let window else { return false }
+        return min(window.width, window.height) == min(screen.width, screen.height)
+            && max(window.width, window.height) == max(screen.width, screen.height)
+    }
+
+    @ViewBuilder private var bars: some View {
+        if let prompt, showingPrompt {
+            ScrollView { Prose(prompt).padding() }.frame(maxHeight: 180)
+            Divider()
+        }
+        HStack(spacing: 4) {
+            field(lines: 2).background(.background, in: RoundedRectangle(cornerRadius: 19))
+                .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
+            if typing { hideKeyboard }
+        }.padding(.horizontal).padding(.vertical, 8)
+        if let working {
+            ProgressView(working).padding()
+        } else if let issue {
+            Text(issue).font(.callout).foregroundStyle(.red).padding()
+        }
+    }
+
+    /// Everything in one line over the page. The page draws its own buttons in the two gaps:
+    /// Contents, the arrows and + after Done, the menu at the end.
+    private var line: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 0) {
+                Button("Done", action: done).disabled(working != nil)
+                    .frame(width: 68, height: 40).background(.black.opacity(0.06), in: Capsule())
+                    .frame(width: 96)
+                HStack(spacing: 0) {
+                    // Text with line breaks would show a slice of the line above and below.
+                    field(lines: 1).mask { Rectangle().padding(.vertical, draft.contains("\n") ? 8 : 0) }
+                    if typing { hideKeyboard }
+                }
+                .background(.white).clipShape(Capsule())
+                .overlay(Capsule().stroke(typing ? AnyShapeStyle(.tint) : AnyShapeStyle(.black.opacity(0.15)), lineWidth: 1.5))
+                .padding(.leading, 236)
+                if prompt != nil { questionButton.labelStyle(.iconOnly).frame(width: 48) }
+                transcribeButton.fixedSize(horizontal: true, vertical: false).padding(.leading, prompt == nil ? 12 : 4)
+            }
+            .buttonStyle(FullPlace())
+            .padding(.trailing, 52).frame(height: 52).dynamicTypeSize(...DynamicTypeSize.xLarge)
+            Group {
+                if let working {
+                    HStack(spacing: 8) { ProgressView(); Text(working) }
+                } else if let issue {
+                    Button { self.issue = nil } label: { Text(issue).foregroundStyle(.red) }
+                }
+            }
+            .font(.callout).padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.white, in: RoundedRectangle(cornerRadius: 20)).shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+            if let prompt, showingPrompt {
+                ScrollView { Prose(prompt).padding() }
+                    .onPreferenceChange(ContentHeight.self) { promptHeight = $0 }
+                    .frame(maxWidth: 640, maxHeight: min(promptHeight + 32, 360))
+                    .background(.white, in: RoundedRectangle(cornerRadius: 16)).shadow(color: .black.opacity(0.25), radius: 14, y: 4)
+                    .padding(.horizontal, 16)
+                    // The text needs a moment to load. Until then there would be an empty card.
+                    .opacity(promptHeight > 1 ? 1 : 0)
+            }
+        }
+    }
+
+    private var questionButton: some View {
+        Button { showingPrompt.toggle() } label: {
+            Label("Show question", systemImage: showingPrompt ? "text.bubble.fill" : "text.bubble")
+        }
+    }
+
+    private var transcribeButton: some View {
+        Button("Transcribe") { Task { await close(transcribing: true) } }
+            .disabled(working != nil || loadFailed || web == nil)
+    }
+
+    private var hideKeyboard: some View {
+        Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }.labelStyle(.iconOnly).buttonStyle(FullPlace()).frame(width: 44, height: fillsScreen ? 40 : 44)
+    }
+
+    private func field(lines: Int) -> some View {
+        DraftField(text: $draft, typing: $typing, label: label, lines: lines, takesKeyboard: keepsKeyboard)
+            .overlay(alignment: lines == 1 ? .leading : .topLeading) {
+                if draft.isEmpty {
+                    Text(label).foregroundStyle(.placeholder).lineLimit(1).padding(.horizontal, 15).padding(.vertical, lines == 1 ? 0 : 11)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+    }
+
+    private func done() {
+        if loadFailed || web == nil { leave() }
+        else { Task { await close(transcribing: false) } }
     }
 
     private func leave() {
@@ -127,44 +209,69 @@ struct Notebook: View {
     }
 }
 
+/// Takes the touch in all of its place. Beside the letters it would go through to the page below.
+private struct FullPlace: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            .foregroundStyle(enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            .opacity(configuration.isPressed ? 0.3 : 1)
+    }
+}
+
 /// The lesson's draft. Dictation keyboards such as Wispr Flow only record while a text field is active.
 private struct DraftField: UIViewRepresentable {
     @Binding var text: String
     @Binding var typing: Bool
     let label: String
+    /// Two under the bars, a single one in the line over the page.
+    let lines: Int
     let takesKeyboard: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UITextView {
-        let view = DraftTextView()
+    func makeUIView(context: Context) -> UIScrollView {
+        let view = context.coordinator.field
         view.takesKeyboard = takesKeyboard
         view.text = text
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: 11, left: 10, bottom: 11, right: 10)
+        view.textContainerInset = UIEdgeInsets(top: lines == 1 ? 9 : 11, left: 10, bottom: lines == 1 ? 9 : 11, right: 10)
         view.accessibilityLabel = label
         view.delegate = context.coordinator
         view.addInteraction(UIScribbleInteraction(delegate: context.coordinator))
-        return view
+        return lines == 1 ? OneLine(view) : view
     }
 
-    func updateUIView(_ view: UITextView, context: Context) {
-        if view.text != text { view.text = text }
+    func updateUIView(_ view: UIScrollView, context: Context) {
+        let field = context.coordinator.field
+        guard field.text != text else { return }
+        field.text = text
+        (view as? OneLine)?.showCaret()
     }
 
-    // Two lines at any text size. A field that grows would shrink the page.
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 320, height: ceil((uiView.font?.lineHeight ?? 22) * 2) + 22)
+    // The same height at any length. A field that grows would shrink or cover the page.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIScrollView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 320, height: lines == 1 ? 40 : ceil((context.coordinator.field.font?.lineHeight ?? 22) * 2) + 22)
     }
 
     final class Coordinator: NSObject, UITextViewDelegate, UIScribbleInteractionDelegate {
         let parent: DraftField
+        let field = DraftTextView()
         init(_ parent: DraftField) { self.parent = parent }
-        func textViewDidBeginEditing(_ view: UITextView) { parent.typing = true }
+        func textViewDidBeginEditing(_ view: UITextView) {
+            parent.typing = true
+            // The tap that opens the field would put the next recording in the middle of the last one.
+            DispatchQueue.main.async { view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0) }
+        }
         func textViewDidEndEditing(_ view: UITextView) { parent.typing = false }
-        func textViewDidChange(_ view: UITextView) { parent.text = view.text }
+        func textViewDidChange(_ view: UITextView) {
+            parent.text = view.text
+            (view.superview as? OneLine)?.showCaret()
+        }
+        func textViewDidChangeSelection(_ view: UITextView) { (view.superview as? OneLine)?.showCaret() }
         // Handwriting belongs on the page.
         func scribbleInteraction(_ interaction: UIScribbleInteraction, shouldBeginAt location: CGPoint) -> Bool { false }
     }
@@ -179,6 +286,44 @@ private final class DraftTextView: UITextView {
         guard takesKeyboard, window != nil else { return }
         takesKeyboard = false
         DispatchQueue.main.async { self.becomeFirstResponder() }
+    }
+}
+
+/// A text view breaks its text at its own width. In here a line runs on to the right,
+/// and the text before the caret stays in sight: the end of what was just said.
+private final class OneLine: UIScrollView {
+    private let field: UITextView
+    private var fitted = CGSize.zero
+
+    init(_ field: UITextView) {
+        self.field = field
+        super.init(frame: .zero)
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        maximumContentSizeCategory = .extraLarge
+        overrideUserInterfaceStyle = .light
+        field.isScrollEnabled = false
+        addSubview(field)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard fitted != bounds.size else { return }
+        fitted = bounds.size
+        showCaret()
+    }
+
+    func showCaret() {
+        let text = field.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        field.frame.size = CGSize(width: max(bounds.width, ceil(text.width)), height: max(bounds.height, ceil(text.height)))
+        contentSize = field.frame.size
+        let caret = field.caretRect(for: field.selectedTextRange?.end ?? field.endOfDocument).insetBy(dx: -16, dy: 0)
+        var x = contentOffset.x
+        if caret.minX < x || caret.maxX > x + bounds.width { x = caret.maxX - bounds.width }
+        contentOffset = CGPoint(x: max(0, min(x, contentSize.width - bounds.width)),
+                                y: max(0, min(caret.midY - bounds.height / 2, contentSize.height - bounds.height)))
     }
 }
 
@@ -204,20 +349,29 @@ private struct NotebookSheet: UIViewRepresentable {
     let client: Client
     let id: String
     let typing: Bool
+    /// The app's controls and the page's share one line at the top of the page.
+    let line: Bool
     @Binding var web: WKWebView?
     @Binding var failed: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+    fileprivate static func mark(_ line: Bool) -> String {
+        "document.documentElement.toggleAttribute('data-line', \(line)); dispatchEvent(new Event('resize'))"
+    }
+
     func makeUIView(context: Context) -> NotebookWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "notebook")
+        config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "handwriting")
         config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .defaultClient, name: "input")
         config.userContentController.addUserScript(WKUserScript(source: """
             for (const type of ["pointerdown", "pointercancel"]) addEventListener(type, event => webkit.messageHandlers.input
                 .postMessage(type === "pointerdown" && event.target.matches("input:not([type=file]), textarea")), true);
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        config.userContentController.addUserScript(WKUserScript(source: Self.mark(line), injectionTime: .atDocumentStart,
+                                                                forMainFrameOnly: true, in: .defaultClient))
         let view = NotebookWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -230,7 +384,12 @@ private struct NotebookSheet: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: NotebookWebView, context: Context) { view.typingDraft = typing }
+    func updateUIView(_ view: NotebookWebView, context: Context) {
+        view.typingDraft = typing
+        guard context.coordinator.line != line else { return }
+        context.coordinator.line = line
+        view.evaluateJavaScript(Self.mark(line), in: nil, in: .defaultClient)
+    }
 
     static func dismantleUIView(_ view: NotebookWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeAllScriptMessageHandlers()
@@ -241,7 +400,8 @@ private struct NotebookSheet: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
         let parent: NotebookSheet
-        init(_ parent: NotebookSheet) { self.parent = parent }
+        var line: Bool
+        init(_ parent: NotebookSheet) { self.parent = parent; line = parent.line }
 
         func allowed(_ url: URL?) -> Bool {
             guard let url else { return false }
@@ -253,7 +413,11 @@ private struct NotebookSheet: UIViewRepresentable {
             decisionHandler(allowed(action.request.url) && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
         }
 
-        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { parent.web = view }
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            parent.web = view
+            // The window may have changed its size while the page was loading.
+            if line != parent.line { view.evaluateJavaScript(NotebookSheet.mark(line), in: nil, in: .defaultClient) }
+        }
         func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { parent.failed = true }
         func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { parent.failed = true }
         func webViewWebContentProcessDidTerminate(_ view: WKWebView) { parent.failed = true }
@@ -264,6 +428,10 @@ private struct NotebookSheet: UIViewRepresentable {
             if trusted, message.name == "input", let touched = message.body as? Bool {
                 (message.webView as? NotebookWebView)?.fieldTouched = touched
                 replyHandler(nil, nil)
+                return
+            }
+            if trusted, message.name == "handwriting", let strokes = message.body as? [[[Double]]] {
+                Task { replyHandler(await Handwriting.text(strokes), nil) }
                 return
             }
             guard trusted, message.name == "notebook", let request = message.body as? [String: Any] else {
@@ -278,12 +446,35 @@ private struct NotebookSheet: UIViewRepresentable {
 
         func webView(_ view: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                      initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-            guard var presenter = view.window?.rootViewController else { completionHandler(false); return }
-            while let next = presenter.presentedViewController { presenter = next }
+            guard let presenter = presenter(view) else { completionHandler(false); return }
             let alert = UIAlertController(title: "Notebook", message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
             alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in completionHandler(true) })
             presenter.present(alert, animated: true)
+        }
+
+        /// A tap on the page's name line. The page itself could not open the keyboard:
+        /// WebKit allows that only after a click, and the drawing surface takes all touches.
+        func webView(_ view: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+            guard let presenter = presenter(view) else { completionHandler(nil); return }
+            let alert = UIAlertController(title: prompt, message: nil, preferredStyle: .alert)
+            alert.addTextField {
+                $0.text = defaultText
+                $0.autocapitalizationType = .sentences
+                $0.clearButtonMode = .always
+            }
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
+            let save = UIAlertAction(title: "Save", style: .default) { [weak alert] _ in completionHandler(alert?.textFields?.first?.text) }
+            alert.addAction(save)
+            alert.preferredAction = save
+            presenter.present(alert, animated: true)
+        }
+
+        private func presenter(_ view: WKWebView) -> UIViewController? {
+            var presenter = view.window?.rootViewController
+            while let next = presenter?.presentedViewController { presenter = next }
+            return presenter
         }
     }
 }

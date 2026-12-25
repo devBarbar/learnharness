@@ -1,7 +1,9 @@
+import type { Stroke } from "./ink.ts";
+
 // The native app owns the credential and pins every request to the open lesson.
 // Safari has no bridge and continues to use its own focus-bound pairing.
 type Reply = { status: number; body: string; image?: string };
-type Bridge = { postMessage: (request: unknown) => Promise<Reply> };
+type Bridge<T = Reply> = { postMessage: (request: unknown) => Promise<T> };
 
 declare global {
 	interface Window {
@@ -9,9 +11,28 @@ declare global {
 	}
 }
 
-export function nativeBridge(): Bridge | undefined {
+function handlers(): { notebook?: Bridge; handwriting?: Bridge<string> } | undefined {
 	if (typeof window === "undefined") return;
-	return (window as Window & { webkit?: { messageHandlers?: { notebook?: Bridge } } }).webkit?.messageHandlers?.notebook;
+	return (window as Window & { webkit?: { messageHandlers?: ReturnType<typeof handlers> } }).webkit?.messageHandlers;
+}
+
+export function nativeBridge(): Bridge | undefined {
+	return handlers()?.notebook;
+}
+
+/** The app reads handwriting on the device. Safari cannot, so pages have no name line there. */
+export function readsHandwriting(): boolean {
+	return !!handlers()?.handwriting;
+}
+
+/** The text of these strokes, empty if it is unreadable. */
+export async function readHandwriting(strokes: readonly Stroke[]): Promise<string> {
+	const text = await Promise.race([
+		handlers()?.handwriting?.postMessage(strokes.map((s) => s.points.map(([x, y]) => [x, y]))),
+		// Closing the notebook waits for the answer. It must not wait forever.
+		new Promise<string>((done) => setTimeout(done, 8000, "")),
+	]);
+	return (text ?? "").replace(/\s+/g, " ").trim();
 }
 
 export async function nativeRequest(bridge: Bridge, path: string, init: RequestInit) {

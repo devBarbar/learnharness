@@ -20,13 +20,13 @@ While switched on, the app re-points the serve entry at its current port on ever
 
 ## Using it
 
-- Start in **Contents**. Name a chapter, choose a color and select **Create chapter**. Tap a chapter name to open its first page, or a number to go straight to that page. The contents icon returns here.
+- Start in **Contents**. Name a chapter, choose a color and select **Create chapter**. Tap a chapter name to open its first page, or a number to go straight to that page. The contents icon returns here. In the iPhone and iPad app you can also [write the name on a page](ios.md#name-chapters-on-the-page). Safari shows such names but cannot read handwriting.
 - Use **+** for each new question. Each chapter pairs pages 1 and 2, 3 and 4, and so on. Adding to another chapter or deleting an earlier page leaves the other pages in place. Deleting a chapter’s final page removes that chapter.
 - Write on either side of the book. The colored underline marks the active page for undo, redo and deletion. Tap a page heading to select it. Use the page or book icon to switch between one page and a spread. Narrow screens start with one page.
 - **Pencil draws, fingers move the paper.** Pinch to zoom in up to 3× and drag with a finger to move around the page. A mouse wheel or trackpad moves it too (Ctrl + wheel zooms). **Earlier notes** keeps all existing sheets at their original size, including ink outside a normal page.
 - **⋯ → Finger drawing** lets one finger draw; two fingers still drag and zoom. While it is on, a hand button sits beside the tools. Tap it to switch back.
 - **⋯ → Show everything** returns to the whole page or fits the ink on an earlier sheet.
-- Tools: four pen colours, highlighter, stroke eraser, three widths (tap the dot), undo/redo. Pen widths belong to the sheet, so ink looks thicker when you zoom in. **⋯** also holds Add photo and Delete page. Use the arrows to step through the active chapter.
+- Tools: four pen colours, highlighter, stroke eraser, three widths (tap the dot), undo/redo. Pen widths belong to the sheet, so ink looks thicker when you zoom in. **⋯** also holds Add photo and Delete page. The arrows turn the pages and lead on into the previous or next chapter.
 - Pages autosave about a second after you stop writing. A blue dot beside the page number, and on each page in the page list, means that page changed since your last answer and goes out with the next one.
 - The notebook follows the session shown on the desktop. Each session has its own notebook.
 - On the desktop, answered cards show previews of the pages that answer carried. Click a preview to open it full size.
@@ -40,6 +40,7 @@ While switched on, the app re-points the serve entry at its current port on ever
 - A changed sheet is sent again as its one picture. Of a split sheet, an answer carries only the pictures that changed, labelled "picture 2 of 3".
 - Pages live in `data/notebooks/<chatId>/`: `notebook.json` (pages, their pictures and versions), `<pageId>-v<version>-<n>.png` (one immutable picture) and `<pageId>-p<col>_<row>.strokes.json` (the current strokes). Strokes are stored in a grid of **parts**, each 1600 × 2200 units, a stroke with the part its first point lies in. This grid is for storage only and has nothing to do with the pictures. Saving uploads the strokes of the parts a change touched, and the pictures it reached.
 - Two older shapes are still read and take the current one the next time you write on the page: a page written before sheets existed (`<pageId>.strokes.json`, `<pageId>-v<version>.png`), and a sheet saved on 2026-12-08, when the grid parts were themselves the pictures (`<pageId>-p<col>_<row>-v<version>.png`) and cut lines of writing apart. A sheet holds at most 400 parts and 400 pictures.
+- The label before each picture names the page and its chapter, because a chapter's name is text and not part of the picture.
 - At answer time the server attaches the pages and pictures whose version is newer than the last version sent. It stores **references** in the answer record and marks them sent after the answer is saved. A refused answer attaches nothing.
 - Image bytes are loaded only when the request is built (`toLlmMessages`). Only the **three most recent** answers that carried pages keep their images in the model context. Older ones become a one-line note, because every turn resends the history.
 - If the conversation model can't read images, the answer is sent with a note instead of the images, and the card shows a warning.
@@ -57,3 +58,5 @@ While switched on, the app re-points the serve entry at its current port on ever
 `npm run dev` works too: `next.config.ts` allows `**.ts.net` as a dev origin so the page's scripts load through Tailscale. Tests: `tests/companion-notebook.test.ts`.
 
 The ink model, the storage grid and the picture layout (`sheetPictures`) are in `components/companion/ink.ts`. The sheet's drawing and pointer handling are in `components/companion/sheet.ts`: finished ink is drawn once into 512 px canvas tiles that are only moved while the sheet is dragged, and redrawn when the zoom changes.
+
+The name line of a page (its place, what counts as writing on it, which words new writing replaces) is in `components/companion/chapter-name.ts`. The app reads the strokes in `ios/Handwriting.swift`. When the notebook fills the iPad, the app sets `data-line` on `<html>`, and `components/companion/book.module.css` moves the page's own controls into the app's line.

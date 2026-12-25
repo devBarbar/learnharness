@@ -14,7 +14,7 @@
  * floating pill. The question itself is read on the desktop.
  */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
 import { BookOpen, BookOpenText, File, Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Layers, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
 import {
 	diffStrokes,
@@ -35,15 +35,19 @@ import {
 	type Rect,
 	type Stroke,
 } from "./ink.ts";
-import { Book, Contents } from "./book.tsx";
-import type { ChapterTarget, NotebookPage } from "@/src/core";
-import { Sheet, type SheetView } from "./sheet.ts";
-import { nativeBridge, nativeRequest } from "./native-notebook.ts";
+import { Book, CHAPTER_COLORS, Contents, NameLine, chaptersOf, nextColor } from "./book.tsx";
+import styles from "./book.module.css";
+import { NAME_LABEL, nameBox, nameInk, onNameLine, splitName, writtenAtTop } from "./chapter-name.ts";
+import type { Chapter, ChapterTarget, NotebookPage } from "@/src/core";
+import { Sheet, type SheetHost, type SheetView } from "./sheet.ts";
+import { nativeBridge, nativeRequest, readHandwriting, readsHandwriting } from "./native-notebook.ts";
 
 const TOKEN_KEY = "lh-companion-token";
 const TOKEN_HEADER = "x-learnharness-companion";
 const POLL_MS = 2000;
 const SAVE_DELAY_MS = 800;
+/** A pause this long after writing on a name line, and the name is read. */
+const NAME_DELAY_MS = 1500;
 
 type Prompt =
 	| { type: "question"; toolCallId: string; tool: string; question: string; details?: string; freeForm: boolean }
@@ -57,6 +61,7 @@ interface ServerPage {
 	sentVersion: number;
 	hasContent: boolean;
 	ext: "png" | "jpg";
+	updatedAt: string;
 	/** Stored part by part (false: not saved that way yet). */
 	sheet?: boolean;
 }
@@ -74,6 +79,35 @@ interface Page extends ServerPage {
 	strokes: Stroke[];
 	photoUrl?: string;
 	dirty: boolean;
+	/** The strip at the top takes the chapter's name (in the app, unless older writing stands there). */
+	nameLine: boolean;
+	/** What the pen wrote there and nobody has read yet. */
+	unread: Stroke[];
+}
+
+type ChapterName = Omit<Chapter, "id">;
+
+/** One undo step: the ink before it, and the chapter's name if that changed too. */
+interface Step {
+	strokes: Stroke[];
+	chapter?: ChapterName;
+}
+
+/** The pages in the desktop's order, each in its chapter there. */
+function placePages(pages: Page[], placed: ServerPage[]): Page[] {
+	const at = new Map(placed.map((p, i) => [p.id, i]));
+	return pages.map((p) => at.has(p.id) ? { ...p, chapter: placed[at.get(p.id)!]!.chapter } : p)
+		.sort((a, b) => (at.get(a.id) ?? placed.length) - (at.get(b.id) ?? placed.length));
+}
+
+/** The name this page carries: its chapter's on the first page, none on the others. */
+function chapterName(pages: readonly ServerPage[], page: ServerPage): ChapterName {
+	const first = pages.find((p) => p.chapter?.id === page.chapter?.id)?.id === page.id;
+	return { title: first ? page.chapter?.title ?? "" : "", color: page.chapter?.color ?? "Blue" };
+}
+
+function takesName(pages: readonly ServerPage[], page: ServerPage & { strokes: Stroke[] }): boolean {
+	return readsHandwriting() && !!page.chapter && !writtenAtTop(page.strokes, chapterName(pages, page).title);
 }
 
 type Connection = "connecting" | "ok" | "unpaired" | "offline";
@@ -101,6 +135,13 @@ function readToken(): string | null {
 	return localStorage.getItem(TOKEN_KEY);
 }
 
+const onResize = (changed: () => void) => {
+	window.addEventListener("resize", changed);
+	return () => window.removeEventListener("resize", changed);
+};
+/** Two facing pages by default. Where the iPad app fills the screen (it then marks <html>), only on its side. */
+const roomForTwo = () => window.matchMedia(document.documentElement.hasAttribute("data-line") ? "(orientation: landscape)" : "(min-width: 740px)").matches;
+
 const onViewport = (changed: () => void) => {
 	visualViewport?.addEventListener("resize", changed);
 	return () => visualViewport?.removeEventListener("resize", changed);
@@ -117,16 +158,11 @@ export function NotebookApp() {
 	const [pages, setPages] = useState<Page[]>([]);
 	const [selected, setSelected] = useState<string | null>(null);
 	const [single, setSingle] = useState<boolean | null>(null);
-	const [wide, setWide] = useState(false);
-	useEffect(() => {
-		const query = window.matchMedia("(min-width: 740px)");
-		const resize = () => setWide(query.matches);
-		resize();
-		query.addEventListener("change", resize);
-		return () => query.removeEventListener("change", resize);
-	}, []);
+	const wide = useSyncExternalStore(onResize, roomForTwo, () => false);
 	const [adding, setAdding] = useState(false);
 	const addingRef = useRef(false);
+	/** Two pages that stay side by side after a name moved one of them to another chapter. */
+	const [held, setHeld] = useState<Array<string | undefined> | null>(null);
 	const [tool, setTool] = useState<InkTool | "eraser">("pen");
 	const [color, setColor] = useState(COLORS[0]!.value);
 	const [width, setWidth] = useState(WIDTHS[1]!);
@@ -145,8 +181,16 @@ export function NotebookApp() {
 	const tokenRef = useRef<string | null>(null);
 	const loadedChat = useRef<string | null>(null);
 	const pagesRef = useRef<Page[]>([]);
-	const undo = useRef(new Map<string, Stroke[][]>());
-	const redo = useRef(new Map<string, Stroke[][]>());
+	const undo = useRef(new Map<string, Step[]>());
+	const redo = useRef(new Map<string, Step[]>());
+	/** Pages whose name is read after a pause (null: after the next stroke). */
+	const nameTimers = useRef(new Map<string, ReturnType<typeof setTimeout> | null>());
+	/** Names being read and saved right now, by page. */
+	const reading = useRef(new Map<string, Promise<void>>());
+	/** Changes of chapters reach the desktop one after another. */
+	const naming = useRef<Promise<unknown>>(Promise.resolve());
+	/** The pages on screen, left to right. */
+	const shown = useRef<Array<string | undefined>>([]);
 	const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saving = useRef(new Map<string, Promise<void>>());
 	const failedSaves = useRef(new Set<string>());
@@ -162,7 +206,11 @@ export function NotebookApp() {
 	const photoInput = useRef<HTMLInputElement>(null);
 	const pill = useRef<HTMLDivElement>(null);
 
-	useEffect(() => { pagesRef.current = pages; }, [pages]);
+	/** Changes the pages at once. React draws them a moment later, but a save must not miss them until then. */
+	const changePages = useCallback((change: (pages: Page[]) => Page[]) => {
+		pagesRef.current = change(pagesRef.current);
+		setPages(pagesRef.current);
+	}, []);
 
 	// An open popover closes on Escape or on a touch anywhere outside it. The
 	// touch itself still lands, so a Pencil stroke begun on the paper is kept.
@@ -190,9 +238,44 @@ export function NotebookApp() {
 		return res;
 	}, []);
 
+	// ─── adding a page ─────────────────────────────────────────────────────
+	// Save the blank page before opening it. Its position then survives a reload
+	// even if the learner writes on the facing page first.
+	const addPage = useCallback(async (chapter: ChapterTarget) => {
+		const chatId = loadedChat.current;
+		if (!chatId || addingRef.current) return;
+		addingRef.current = true;
+		setAdding(true);
+		setNotice(null);
+		try {
+			const res = await api("/api/companion/page", {
+				method: "PUT",
+				body: JSON.stringify({ chatId, pageId: newPageId(), chapter, baseVersion: 0, kind: "ink",
+					hasContent: false, full: true, parts: [], pictures: [] }),
+			});
+			const result = await res.json() as { page?: ServerPage; error?: string };
+			if (chatId !== loadedChat.current) return;
+			if (!res.ok || !result.page?.chapter) {
+				setNotice(result.error ?? "Could not create the page. Reopen the notebook and try again.");
+				return;
+			}
+			const fresh: Page = { ...result.page, sheet: true, dirty: false, strokes: [], unread: [], nameLine: readsHandwriting() };
+			changePages(prev => [...prev, fresh]);
+			setOpen(null);
+			setHeld(null);
+			setSelected(fresh.id);
+		} catch {
+			if (chatId === loadedChat.current) setNotice("Could not save the new page. Check your connection.");
+		} finally {
+			addingRef.current = false;
+			setAdding(false);
+		}
+	}, [api, changePages]);
+
 	// ─── loading a session's notebook ──────────────────────────────────────
 	const loadNotebook = useCallback(async (s: CompanionState) => {
 		const before = pagesRef.current;
+		const opening = loadedChat.current !== s.chatId;
 		const loaded: Page[] = await Promise.all(s.pages.map(async (p): Promise<Page> => {
 			if (p.kind === "ink") {
 				const res = await api(`/api/companion/page?chatId=${encodeURIComponent(s.chatId!)}&pageId=${p.id}`);
@@ -200,12 +283,14 @@ export function NotebookApp() {
 				// next save would overwrite it. The poll tries again.
 				if (!res.ok) throw new Error("The page could not be loaded.");
 				const body = await res.json() as { strokes: string | null; parts?: string[] };
-				return { ...p, strokes: [...parseStrokes(body.strokes), ...(body.parts ?? []).flatMap((part) => parseStrokes(part))], dirty: false };
+				const strokes = [...parseStrokes(body.strokes), ...(body.parts ?? []).flatMap((part) => parseStrokes(part))];
+				const page = { ...p, strokes, dirty: false, unread: [] };
+				return { ...page, nameLine: takesName(s.pages, page) };
 			}
 			const res = await api(`/api/companion/file?chatId=${encodeURIComponent(s.chatId!)}&file=${p.id}-v${p.version}.${p.ext}`);
-			return { ...p, strokes: [], dirty: false, ...(res.ok ? { photoUrl: URL.createObjectURL(await res.blob()) } : {}) };
+			return { ...p, strokes: [], dirty: false, nameLine: false, unread: [], ...(res.ok ? { photoUrl: URL.createObjectURL(await res.blob()) } : {}) };
 		}));
-		if (loadedChat.current === s.chatId && (before !== pagesRef.current || addingRef.current || photoPending.current || saving.current.size || saveTimers.current.size)) {
+		if (!opening && (before !== pagesRef.current || addingRef.current || photoPending.current || saving.current.size || saveTimers.current.size || nameTimers.current.size)) {
 			for (const p of loaded) if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
 			return;
 		}
@@ -217,13 +302,19 @@ export function NotebookApp() {
 		savedPictures.current.clear();
 		failedSaves.current.clear();
 		views.current.clear();
+		for (const timer of nameTimers.current.values()) clearTimeout(timer ?? undefined);
+		nameTimers.current.clear();
 		setHistory({});
-		if (loadedChat.current !== s.chatId) { setSelected(null); setSingle(null); setOpen(null); setNotice(null); }
-		pagesRef.current = loaded;
+		setHeld(null);
+		if (opening) { setSingle(null); setOpen(null); setNotice(null); }
 		loadedChat.current = s.chatId;
-		setPages(loaded);
-		setSelected(id => loaded.some(p => p.id === id) ? id : null);
-	}, [api]);
+		changePages(() => loaded);
+		// Where pages carry names, writing comes first: on the page used last, or on a new one.
+		// Elsewhere the notebook opens on Contents.
+		const last = opening && readsHandwriting() ? loaded.reduce<Page | undefined>((a, b) => a && a.updatedAt > b.updatedAt ? a : b, undefined) : undefined;
+		setSelected(id => opening ? last?.id ?? null : loaded.some(p => p.id === id) ? id : null);
+		if (opening && readsHandwriting() && !loaded.length) void addPage({ title: "", color: "Blue" });
+	}, [api, addPage, changePages]);
 
 	// ─── polling the desktop ───────────────────────────────────────────────
 	useEffect(() => {
@@ -251,15 +342,16 @@ export function NotebookApp() {
 				setState(next);
 				if (next.chatId !== loadedChat.current) {
 					if (next.chatId) await loadNotebook(next);
-					else { loadedChat.current = null; setPages([]); }
-				} else if (next.chatId && before === pagesRef.current && !addingRef.current && !photoPending.current && !saving.current.size && !saveTimers.current.size && !pagesRef.current.some(p => p.dirty) &&
+					else { loadedChat.current = null; changePages(() => []); }
+				} else if (next.chatId && before === pagesRef.current && !addingRef.current && !photoPending.current && !saving.current.size && !saveTimers.current.size && !nameTimers.current.size && !pagesRef.current.some(p => p.dirty) &&
 					(next.pages.some(sp => !pagesRef.current.some(p => p.id === sp.id && p.version === sp.version)) ||
 					pagesRef.current.some(p => p.version && !next.pages.some(sp => sp.id === p.id)))) {
 					// An edit on the other device changed ink, not just its sent flag.
 					await loadNotebook(next);
 				} else {
-					// Server truth for versions (answers mark pages sent).
-					setPages((prev) => prev.map((p) => {
+					// Server truth for versions (answers mark pages sent) and for chapters, which the other device may name.
+					const settled = before === pagesRef.current;
+					changePages((prev) => (settled ? placePages(prev, next.pages) : prev).map((p) => {
 						const sp = next.pages.find((x) => x.id === p.id);
 						return sp && sp.version === p.version ? { ...p, sentVersion: sp.sentVersion } : p;
 					}));
@@ -273,7 +365,7 @@ export function NotebookApp() {
 		const onVisible = () => void poll();
 		document.addEventListener("visibilitychange", onVisible);
 		return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
-	}, [api, loadNotebook]);
+	}, [api, loadNotebook, changePages]);
 
 	// ─── saving ────────────────────────────────────────────────────────────
 	/** Upload what changed on a sheet: the strokes of the touched storage
@@ -292,13 +384,9 @@ export function NotebookApp() {
 		dirtyInk.current.set(pageId, []);
 		const keys = new Set(touched);
 		if (full) for (const s of strokes) keys.add(partKey(homePart(s).col, homePart(s).row));
-		const settle = (saved: ServerPage | null) => {
-			// A queued upload or a transcription can run before React commits.
-			pagesRef.current = pagesRef.current.map((p) => p.id === pageId
-				? { ...p, ...(saved ? { version: saved.version, sentVersion: saved.sentVersion, hasContent: saved.hasContent, sheet: true } : {}), dirty: p.strokes !== strokes }
-				: p);
-			setPages(pagesRef.current);
-		};
+		const settle = (saved: ServerPage | null) => changePages((prev) => prev.map((p) => p.id === pageId
+			? { ...p, ...(saved ? { version: saved.version, sentVersion: saved.sentVersion, hasContent: saved.hasContent, sheet: true } : {}), dirty: p.strokes !== strokes }
+			: p));
 		if (keys.size === 0 && inked.length === 0 && !full) { settle(null); return; }
 		const fail = (message: string) => {
 			failedSaves.current.add(pageId);
@@ -339,7 +427,7 @@ export function NotebookApp() {
 		} catch {
 			fail("Saving failed. It will retry on your next stroke.");
 		}
-	}, [api]);
+	}, [api, changePages]);
 
 	/** Saves of one page run one after another, so an older upload can never land on top of a newer one. */
 	const savePage = useCallback((pageId: string): Promise<void> => {
@@ -371,26 +459,22 @@ export function NotebookApp() {
 	const current = group.findIndex(p => p.id === selected);
 	const number = page?.chapter?.number ?? current + 1;
 	const spread = !!page?.chapter && !(single ?? !wide);
-	const choose = (p: Page) => { setOpen(null); setSelected(p.id); };
+	const left = number - (number - 1) % 2;
+	const pair = !page ? [] : !spread ? [page.id] : held?.includes(page.id) ? held
+		: [left, left + 1].map(n => group.find(p => p.chapter?.number === n)?.id);
+	useEffect(() => { shown.current = pair; });
+	/** All pages in the order of Contents. */
+	const book = [...chaptersOf(pages).values()].flat();
+	const place = book.findIndex(p => p.id === selected);
+	const choose = (p: Page) => { setOpen(null); setHeld(pages => pages?.includes(p.id) ? pages : null); setSelected(p.id); };
 
-	// Done and Transcribe must await the last stroke, even inside the debounce
-	// interval. Never dismiss the sheet or read stale pictures after a failure.
-	useEffect(() => {
-		if (!embedded) return;
-		window.prepareNotebook = async () => {
-			if (addingRef.current) throw new Error("Please wait for the page to finish saving.");
-			if (photoPending.current) throw new Error("Please wait for the photo to finish saving.");
-			for (const id of failedSaves.current) {
-				if (!saveTimers.current.has(id) && !saving.current.has(id)) void savePage(id);
-			}
-			await flushSaves();
-			if (failedSaves.current.size || saveTimers.current.size) throw new Error("Your writing has not been saved. Check the connection and try again.");
-			const changed = pagesRef.current.filter(p => p.hasContent && p.version > p.sentVersion);
-			const selected = changed.length ? changed : pagesRef.current.filter(p => p.id === page?.id && p.hasContent);
-			return { pageIds: selected.map(p => p.id), changed: changed.length };
-		};
-		return () => { delete window.prepareNotebook; };
-	}, [embedded, page?.id, flushSaves, savePage]);
+	const remember = useCallback((pageId: string, step: Step) => {
+		undo.current.set(pageId, [...(undo.current.get(pageId) ?? []).slice(-199), step]);
+		redo.current.delete(pageId);
+	}, []);
+	const countSteps = useCallback((pageId: string) => {
+		setHistory((h) => ({ ...h, [pageId]: { undo: undo.current.get(pageId)?.length ?? 0, redo: redo.current.get(pageId)?.length ?? 0 } }));
+	}, []);
 
 	const setStrokes = useCallback((pageId: string, strokes: Stroke[], recordUndo: boolean) => {
 		const before = pagesRef.current.find((p) => p.id === pageId)?.strokes ?? [];
@@ -404,66 +488,179 @@ export function NotebookApp() {
 		}
 		dirtyParts.current.set(pageId, touched);
 		dirtyInk.current.set(pageId, inked);
-		if (recordUndo) {
-			const stack = undo.current.get(pageId) ?? [];
-			stack.push(before);
-			if (stack.length > 200) stack.shift();
-			undo.current.set(pageId, stack);
-			redo.current.delete(pageId);
-		}
-		setPages((prev) => {
-			const next = prev.map((p) => p.id === pageId ? { ...p, strokes, dirty: true } : p);
-			pagesRef.current = next;
-			return next;
-		});
+		if (recordUndo) remember(pageId, { strokes: before });
+		changePages((prev) => prev.map((p) => {
+			if (p.id !== pageId) return p;
+			const written = new Set([...p.unread, ...added.filter(onNameLine)]);
+			return {
+				...p, strokes, dirty: true,
+				// Older writing at the top was erased: the line is free.
+				nameLine: p.nameLine || takesName(prev, { ...p, strokes }),
+				unread: p.nameLine ? strokes.filter((s) => written.has(s)) : [],
+			};
+		}));
 		scheduleSave(pageId);
-		setHistory((h) => ({ ...h, [pageId]: { undo: undo.current.get(pageId)?.length ?? 0, redo: redo.current.get(pageId)?.length ?? 0 } }));
-	}, [scheduleSave]);
+		countSteps(pageId);
+	}, [scheduleSave, remember, countSteps, changePages]);
 
-	const step = (from: Map<string, Stroke[][]>, to: Map<string, Stroke[][]>) => {
-		if (!page) return;
-		const stack = from.get(page.id);
-		const prev = stack?.pop();
-		if (!prev) return;
-		to.set(page.id, [...(to.get(page.id) ?? []), page.strokes]);
-		setStrokes(page.id, prev, false);
+	// ─── chapter names ─────────────────────────────────────────────────────
+	/** Name the chapter at this page. The desktop decides which pages that moves (see its store). */
+	const saveName = useCallback((pageId: string, chapter: ChapterName): Promise<boolean> => {
+		const save = async (): Promise<boolean> => {
+			const chatId = loadedChat.current;
+			try {
+				const res = await api("/api/companion/chapter", { method: "PUT", body: JSON.stringify({ chatId, pageId, chapter }) });
+				const result = await res.json() as { pages?: ServerPage[]; error?: string };
+				if (chatId !== loadedChat.current) return false;
+				if (!res.ok || !result.pages) {
+					setNotice(result.error ?? "Could not save the chapter name.");
+					return false;
+				}
+				// What is on screen stays there, whichever chapters the pages are in now.
+				setHeld(shown.current);
+				const placed = result.pages;
+				changePages((prev) => placePages(prev, placed));
+				return true;
+			} catch {
+				if (chatId === loadedChat.current) setNotice("Could not save the chapter name. Check the connection.");
+				return false;
+			}
+		};
+		const run = naming.current.then(save);
+		naming.current = run;
+		return run;
+	}, [api, changePages]);
+
+	/** The learner named, renamed or cleared the name on this page, by hand (`written`) or by typing. */
+	const setName = useCallback(async (pageId: string, title: string, written: readonly Stroke[]) => {
+		const page = pagesRef.current.find((p) => p.id === pageId);
+		if (!page?.chapter) return;
+		const before = chapterName(pagesRef.current, page);
+		const first = chaptersOf(pagesRef.current).get(page.chapter.id)?.[0] === page;
+		if (!await saveName(pageId, { title, color: first ? page.chapter.color : nextColor(pagesRef.current) })) {
+			// The writing stays, and is read again after the next stroke or on closing.
+			if (written.length) nameTimers.current.set(pageId, null);
+			return;
+		}
+		const { strokes } = pagesRef.current.find((p) => p.id === pageId) ?? page;
+		remember(pageId, { strokes, chapter: before });
+		if (written.length) setStrokes(pageId, strokes.filter((s) => !written.includes(s)), false);
+		else countSteps(pageId);
+	}, [saveName, remember, setStrokes, countSteps]);
+
+	const readName = useCallback((pageId: string): Promise<void> => {
+		const read = async () => {
+			clearTimeout(nameTimers.current.get(pageId) ?? undefined);
+			nameTimers.current.delete(pageId);
+			const page = pagesRef.current.find((p) => p.id === pageId);
+			const written = nameInk(page?.unread ?? []);
+			if (!page || !written.length) return;
+			const text = await readHandwriting(written).catch(() => "");
+			// The pen went on: after its next pause all of it is read.
+			if (nameTimers.current.has(pageId) || !pagesRef.current.some((p) => p.id === pageId)) return;
+			const { title } = chapterName(pagesRef.current, page);
+			const { before, under, after } = splitName(title, written);
+			if (/[\p{L}\p{N}]/u.test(text)) await setName(pageId, [before, text, after].filter(Boolean).join(" ").slice(0, 80).trim(), written);
+			else if (!title || under) setNotice("The chapter name is hard to read. Write it again, or tap it to type.");
+			// A line under the printed name, or a sketch beside it, is no writing. It must not count as part of the next word.
+			else changePages((prev) => prev.map((p) => p.id === pageId ? { ...p, unread: p.unread.filter((s) => !written.includes(s)) } : p));
+		};
+		const done = read().finally(() => { if (reading.current.get(pageId) === done) reading.current.delete(pageId); });
+		reading.current.set(pageId, done);
+		return done;
+	}, [setName, changePages]);
+
+	const awaitPause = useCallback((pageId: string) => {
+		clearTimeout(nameTimers.current.get(pageId) ?? undefined);
+		nameTimers.current.set(pageId, setTimeout(() => void readName(pageId), NAME_DELAY_MS));
+	}, [readName]);
+
+	// Done and Transcribe must await the last stroke, even inside the debounce
+	// interval. Never dismiss the sheet or read stale pictures after a failure.
+	useEffect(() => {
+		if (!embedded) return;
+		window.prepareNotebook = async () => {
+			if (addingRef.current) throw new Error("Please wait for the page to finish saving.");
+			if (photoPending.current) throw new Error("Please wait for the photo to finish saving.");
+			for (const id of [...nameTimers.current.keys()]) await readName(id);
+			await Promise.all(reading.current.values());
+			await naming.current;
+			for (const id of failedSaves.current) {
+				if (!saveTimers.current.has(id) && !saving.current.has(id)) void savePage(id);
+			}
+			await flushSaves();
+			if (failedSaves.current.size || saveTimers.current.size) throw new Error("Your writing has not been saved. Check the connection and try again.");
+			const changed = pagesRef.current.filter(p => p.hasContent && p.version > p.sentVersion);
+			const selected = changed.length ? changed : pagesRef.current.filter(p => p.id === page?.id && p.hasContent);
+			return { pageIds: selected.map(p => p.id), changed: changed.length };
+		};
+		return () => { delete window.prepareNotebook; };
+	}, [embedded, page?.id, flushSaves, savePage, readName]);
+
+	const stepping = useRef(false);
+	const step = async (from: Map<string, Step[]>, to: Map<string, Step[]>) => {
+		const last = page && from.get(page.id)?.at(-1);
+		if (!page || !last || stepping.current) return;
+		const now: Step = { strokes: page.strokes, ...(last.chapter ? { chapter: chapterName(pages, page) } : {}) };
+		if (last.chapter) {
+			stepping.current = true;
+			const saved = await saveName(page.id, last.chapter);
+			stepping.current = false;
+			if (!saved) return;
+		}
+		from.get(page.id)!.pop();
+		to.set(page.id, [...(to.get(page.id) ?? []), now]);
+		setStrokes(page.id, last.strokes, false);
 	};
 
-	// Save the blank page before opening it. Its position then survives a reload
-	// even if the learner writes on the facing page first.
-	const addPage = async (chapter: ChapterTarget) => {
-		const chatId = loadedChat.current;
-		if (!chatId || addingRef.current) return;
-		addingRef.current = true;
-		setAdding(true);
-		setNotice(null);
-		try {
-			const res = await api("/api/companion/page", {
-				method: "PUT",
-				body: JSON.stringify({ chatId, pageId: newPageId(), chapter, baseVersion: 0, kind: "ink",
-					hasContent: false, full: true, parts: [], pictures: [] }),
-			});
-			const result = await res.json() as { page?: ServerPage; error?: string };
-			if (chatId !== loadedChat.current) return;
-			if (!res.ok || !result.page?.chapter) {
-				setNotice(result.error ?? "Could not create the page. Reopen the notebook and try again.");
-				return;
-			}
-			const fresh: Page = { ...result.page, sheet: true, dirty: false, strokes: [] };
-			setPages(prev => [...prev, fresh]);
-			choose(fresh);
-		} catch {
-			if (chatId === loadedChat.current) setNotice("Could not save the new page. Check your connection.");
-		} finally {
-			addingRef.current = false;
-			setAdding(false);
-		}
+	// ─── the pen on a page ─────────────────────────────────────────────────
+	const onInk = (leaf: Page, strokes: Stroke[], recordUndo: boolean) => {
+		setSelected(leaf.id);
+		const { added, removed } = diffStrokes(leaf.strokes, strokes);
+		setStrokes(leaf.id, strokes, recordUndo);
+		if (leaf.nameLine && (added.some(onNameLine) || removed.some((s) => leaf.unread.includes(s)))) awaitPause(leaf.id);
+	};
+	/** The pen went down or up. A name is read only once it rests. */
+	const onPen = (leaf: Page, down: boolean) => {
+		if (!nameTimers.current.has(leaf.id) && !reading.current.has(leaf.id)) return;
+		if (!down) { awaitPause(leaf.id); return; }
+		clearTimeout(nameTimers.current.get(leaf.id) ?? undefined);
+		nameTimers.current.set(leaf.id, null);
+	};
+	/** A tap on a printed name, or on the label of an empty line, asks for the name in a dialog of the app. */
+	const onTap = (leaf: Page, x: number, y: number, finger: boolean): boolean => {
+		if (finger) setSelected(leaf.id);
+		const box = nameBox(chapterName(pages, leaf).title);
+		// While a name is being written, the pen's dots belong to it.
+		if (!leaf.nameLine || nameTimers.current.has(leaf.id) || (!finger && leaf.unread.length > 0)) return false;
+		if (x < box.x0 - 30 || x > box.x1 + 30 || y > box.y1 + 30) return false;
+		setSelected(leaf.id);
+		// The dialog stops this page. The pen's dot has to be gone from the screen first.
+		setTimeout(() => {
+			const page = pagesRef.current.find((p) => p.id === leaf.id);
+			if (!page) return;
+			const { title } = chapterName(pagesRef.current, page);
+			const name = window.prompt(NAME_LABEL, title)?.replace(/\s+/g, " ").trim().slice(0, 80);
+			if (name === undefined || (name === title && (!title || !page.unread.length))) return;
+			void setName(page.id, name, page.unread);
+		}, 50);
+		return true;
+	};
+	const clearing = useRef(false);
+	/** The eraser on a printed name clears it. */
+	const onErase = (leaf: Page, points: ReadonlyArray<readonly [number, number, number]>) => {
+		const { title } = chapterName(pages, leaf);
+		if (!title || !leaf.nameLine || leaf.unread.length || clearing.current) return;
+		const box = nameBox(title);
+		if (!points.some(([x, y]) => x > box.x0 && x < box.x1 && y > box.y0 && y < box.y1)) return;
+		clearing.current = true;
+		void setName(leaf.id, "", []).finally(() => { clearing.current = false; });
 	};
 
 	const deletePage = async () => {
 		if (!page || !loadedChat.current) return;
 		const chatId = loadedChat.current;
-		if (!confirm(`Delete page ${number} from ${page.chapter?.title ?? "Earlier notes"}?${page.chapter && group.length === 1 ? " This removes the empty chapter too." : ""} Pages already sent with an answer stay in that answer.`)) return;
+		if (!confirm(`Delete page ${number} from ${page.chapter ? page.chapter.title || "Untitled" : "Earlier notes"}?${page.chapter && group.length === 1 ? " This removes the empty chapter too." : ""} Pages already sent with an answer stay in that answer.`)) return;
 		await flushSaves();
 		if (chatId !== loadedChat.current) return;
 		try {
@@ -479,7 +676,10 @@ export function NotebookApp() {
 		undo.current.delete(page.id);
 		redo.current.delete(page.id);
 		if (page.photoUrl) URL.revokeObjectURL(page.photoUrl);
-		setPages(prev => prev.filter(p => p.id !== page.id));
+		clearTimeout(nameTimers.current.get(page.id) ?? undefined);
+		nameTimers.current.delete(page.id);
+		setHeld(null);
+		changePages(prev => prev.filter(p => p.id !== page.id));
 		setSelected(group[current + 1]?.id ?? group[current - 1]?.id ?? null);
 	};
 
@@ -512,7 +712,7 @@ export function NotebookApp() {
 			redo.current.delete(p.id);
 			if (p.photoUrl) URL.revokeObjectURL(p.photoUrl);
 		}
-		setPages((prev) => prev.filter((p) => p.id === last.id));
+		changePages((prev) => prev.filter((p) => p.id === last.id));
 		setSelected(last.id);
 	};
 
@@ -534,8 +734,8 @@ export function NotebookApp() {
 			}
 			const { page: saved } = await res.json() as { page: ServerPage };
 			if (chatId !== loadedChat.current) return;
-			const photo = { ...saved, strokes: [], dirty: false, photoUrl: URL.createObjectURL(file) };
-			setPages(prev => [...prev, photo]);
+			const photo: Page = { ...saved, strokes: [], dirty: false, nameLine: false, unread: [], photoUrl: URL.createObjectURL(file) };
+			changePages(prev => [...prev, photo]);
 			choose(photo);
 			setNotice(null);
 		} catch {
@@ -581,7 +781,9 @@ export function NotebookApp() {
 	};
 
 	// ─── render ────────────────────────────────────────────────────────────
-	if (embedded && connection === "unpaired") return <Centered>Reconnect this device in Learning Harness.</Centered>;
+	// Nothing is known before the first effect. "Not paired" would flash up here.
+	if (connection === "connecting" && !embedded && !token) return <div className={`${styles.shell} h-dvh`} />;
+	if (embedded && connection === "unpaired") return <div className={`${styles.shell} h-dvh`}><Centered>Reconnect this device in Learning Harness.</Centered></div>;
 	if (connection === "unpaired" || (!embedded && !token)) {
 		return (
 			<Centered>
@@ -608,7 +810,12 @@ export function NotebookApp() {
 	const glyphColor = color === COLORS[0]!.value ? "var(--foreground)" : color;
 
 	const sheetOpen = hasSession && page?.kind === "ink";
-	const addToChapter = () => { if (page?.chapter) void addPage(page.chapter.id); };
+	const addToChapter = async () => {
+		// A name on its way to the desktop may still move this page to another chapter.
+		await naming.current;
+		const chapter = pagesRef.current.find(p => p.id === page?.id)?.chapter;
+		if (chapter) await addPage(chapter.id);
+	};
 	const renderPage = (leaf: Page) => leaf.kind === "photo" ? (
 		// eslint-disable-next-line @next/next/no-img-element -- blob URL
 		<img src={leaf.photoUrl} alt={`Photo page ${leaf.chapter?.number ?? number}`} className={leaf.chapter ? "absolute inset-0 size-full object-contain" : "mx-auto w-full max-w-[1400px] rounded-sm bg-white"} />
@@ -625,17 +832,22 @@ export function NotebookApp() {
 			width={tool === "highlighter" ? 26 : width}
 			fingerDraws={fingerDraws}
 			keyboard={keyboard}
-			onChange={(strokes, recordUndo) => { setSelected(leaf.id); setStrokes(leaf.id, strokes, recordUndo); }}
+			onChange={(strokes, recordUndo) => onInk(leaf, strokes, recordUndo)}
+			onPen={down => onPen(leaf, down)}
+			onTap={(x, y, finger) => onTap(leaf, x, y, finger)}
+			onErase={points => onErase(leaf, points)}
 			avoid={pill}
 			onCrowded={setCrowded}
-		/>
+		>
+			{leaf.nameLine && <NameLine name={chapterName(pages, leaf).title} color={CHAPTER_COLORS[leaf.chapter!.color]} written={leaf.unread} />}
+		</InkSurface>
 	);
 
 	return (
-		<div className="flex h-dvh flex-col select-none [-webkit-touch-callout:none]" style={{ paddingTop: "env(safe-area-inset-top)", "--keyboard": `${keyboard}px` } as CSSProperties}>
+		<div className={`${styles.shell} flex h-dvh flex-col select-none [-webkit-touch-callout:none]`} style={{ "--keyboard": `${keyboard}px` } as CSSProperties}>
 			{/* The one bar: session status · pager · Answer and menu. The paper gets everything else. */}
-			<header className="relative z-30 flex h-11 shrink-0 items-center justify-between border-b border-border bg-background px-1 font-ui sm:px-3">
-				<div className={`min-w-0 flex-1 items-center gap-2 ${page ? "hidden sm:flex" : "flex"}`}>
+			<header className={`${styles.bar} relative z-30 flex h-11 shrink-0 items-center justify-between border-b border-border bg-background px-1 font-ui sm:px-3`}>
+				<div className={`${styles.status} min-w-0 flex-1 items-center gap-2 ${page ? "hidden sm:flex" : "flex"}`}>
 					<span className={`size-2 shrink-0 rounded-full ${connection === "ok" ? "bg-success" : connection === "offline" ? "bg-error" : "bg-warning"}`} />
 					<span className="min-w-0 truncate text-sm text-muted-foreground">
 						{connection === "offline" ? "Can't reach your computer" : state?.title ?? (embedded ? "Opening notebook…" : "No session open on the desktop")}
@@ -651,27 +863,29 @@ export function NotebookApp() {
 					</span>
 				</div>
 
-				<div className="flex items-center">
+				<div className={`${styles.pager} flex items-center`}>
 					{hasSession && page && (
 						<>
 							<BarButton label="Contents" onClick={() => { close(); setSelected(null); }}>
 								<BookOpenText className="size-5" />
 							</BarButton>
-							<BarButton label="Previous page" disabled={current <= 0} onClick={() => choose(group[current - 1]!)}>
+							<BarButton label="Previous page" disabled={place <= 0} onClick={() => choose(book[place - 1]!)}>
 								<ChevronLeft className="size-5" />
 							</BarButton>
-							<span className="flex items-center justify-center gap-1 text-sm tabular-nums">
+							<span className={`${styles.number} flex items-center justify-center gap-1 text-sm tabular-nums`}>
 								{number}/{group.at(-1)?.chapter?.number ?? group.length}
 								{changed(page) && <span className="size-2 rounded-full bg-blue-400" />}
 							</span>
-							<BarButton label="Next page" disabled={current >= group.length - 1} onClick={() => choose(group[current + 1]!)}>
+							<BarButton label="Next page" disabled={place >= book.length - 1} onClick={() => choose(book[place + 1]!)}>
 								<ChevronRight className="size-5" />
 							</BarButton>
 							{page.chapter && <>
-								<BarButton label={spread ? "Single page" : "Facing pages"} onClick={() => { close(); setSingle(spread); }}>
-									{spread ? <File className="size-5" /> : <BookOpen className="size-5" />}
-								</BarButton>
-								<BarButton label="New page" disabled={adding} onClick={() => { close(); addToChapter(); }}>
+								<span className={styles.outside}>
+									<BarButton label={spread ? "Single page" : "Facing pages"} onClick={() => { close(); setSingle(spread); }}>
+										{spread ? <File className="size-5" /> : <BookOpen className="size-5" />}
+									</BarButton>
+								</span>
+								<BarButton label="New page" disabled={adding} onClick={() => { close(); void addToChapter(); }}>
 									<Plus className="size-5" />
 								</BarButton>
 							</>}
@@ -680,7 +894,7 @@ export function NotebookApp() {
 				</div>
 
 				{/* The menu button is outermost so it never moves when Answer comes and goes. */}
-				<div className="flex items-center justify-end gap-1 sm:flex-1">
+				<div className={`${styles.menu} flex items-center justify-end gap-1 sm:flex-1`}>
 					{canAnswer && (
 						<button
 							type="button"
@@ -695,11 +909,14 @@ export function NotebookApp() {
 							<Ellipsis className="size-5" />
 						</BarButton>
 						{open === "more" && (
-							<div className="absolute top-full right-0 mt-1 w-60 rounded-2xl border border-border bg-popover p-1 text-[15px] shadow-xl">
+							<div className="dark absolute top-full right-0 mt-1 w-60 rounded-2xl border border-border bg-popover p-1 text-[15px] text-foreground shadow-xl">
 								<MenuItem icon={<Hand className="size-[18px]" />} checked={fingerDraws} onClick={() => { setFingerDraws((f) => !f); close(); }}>
 									<span className="flex-1">Finger drawing</span>
 									{fingerDraws && <Check className="size-[18px]" />}
 								</MenuItem>
+								{page?.chapter && <div className={styles.inside}>
+									<MenuItem icon={spread ? <File className="size-[18px]" /> : <BookOpen className="size-[18px]" />} onClick={() => { close(); setSingle(spread); }}>{spread ? "Single page" : "Facing pages"}</MenuItem>
+								</div>}
 								<MenuItem icon={<Maximize className="size-[18px]" />} disabled={!sheetOpen || (!page.chapter && page.strokes.length === 0)} onClick={() => { close(); setFitRequest((n) => n + 1); }}>Show everything</MenuItem>
 								<MenuItem icon={<Camera className="size-[18px]" />} onClick={() => { close(); photoInput.current?.click(); }}>Add photo</MenuItem>
 								{!pages.some(p => p.chapter) && <MenuItem icon={<Layers className="size-[18px]" />} destructive disabled={pages.length < 2} onClick={() => { close(); void keepLastPage(); }}>Keep only last page</MenuItem>}
@@ -713,8 +930,8 @@ export function NotebookApp() {
 
 			<div className="relative min-h-0 flex-1">
 				{/* The page: an ink sheet fills the screen and moves itself; a photo scrolls. */}
-				<main className={`absolute inset-0 ${sheetOpen ? "overflow-hidden bg-white" : "overflow-y-auto bg-neutral-800 px-2 pt-2 pb-24"}`}>
-					{!hasSession ? (
+				<main className={`${styles.page} absolute inset-0 ${sheetOpen ? "overflow-hidden bg-white" : "overflow-y-auto bg-neutral-800 px-2 pt-2 pb-24"}`}>
+					{!hasSession || (adding && !pages.length && readsHandwriting()) ? (
 						<Centered>
 							<p className="text-sm text-muted-foreground">{embedded ? (connection === "offline" ? "Check Tailscale and keep Learning Harness open on Windows." : "Opening notebook…") : "Open a session on the desktop. Its notebook will appear here."}</p>
 						</Centered>
@@ -722,13 +939,13 @@ export function NotebookApp() {
 						<Contents key={state?.chatId} pages={pages} title={state?.title ?? "Notebook"} busy={adding}
 							onCreate={chapter => void addPage(chapter)} onOpen={choose} changed={changed} />
 					) : page.chapter ? (
-						<Book group={group} active={page} spread={spread} choose={choose} render={renderPage} add={addToChapter} changed={changed} />
+						<Book leaves={pair.map(id => pages.find(p => p.id === id))} active={page} last={group.at(-1)!} choose={choose} render={renderPage} add={() => void addToChapter()} changed={changed} />
 					) : renderPage(page)}
 				</main>
 
-				{notice && (
-					<p role="status" className="pointer-events-none absolute top-2 left-1/2 z-10 max-w-[90%] -translate-x-1/2 rounded-full border border-border bg-popover px-4 py-2 text-center font-ui text-sm shadow-lg">
-						{notice}
+				{(notice || connection === "offline") && (
+					<p role="status" className={`${notice ? "" : styles.inside} dark pointer-events-none absolute top-2 left-1/2 z-10 max-w-[90%] -translate-x-1/2 rounded-full border border-border bg-popover px-4 py-2 text-center font-ui text-sm text-foreground shadow-lg`}>
+						{notice ?? "Can't reach your computer"}
 					</p>
 				)}
 
@@ -737,7 +954,7 @@ export function NotebookApp() {
 				{hasSession && page?.kind === "ink" && (
 					<div
 						ref={pill}
-						className={`pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-border bg-popover/95 px-1.5 py-1 shadow-xl backdrop-blur transition-opacity duration-200 ${crowded ? "opacity-20" : "[&_button]:pointer-events-auto"}`}
+						className={`dark pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 text-foreground items-center gap-0.5 rounded-full border border-border bg-popover/95 px-1.5 py-1 shadow-xl backdrop-blur transition-opacity duration-200 ${crowded ? "opacity-20" : "[&_button]:pointer-events-auto"}`}
 						style={{ bottom: "calc(max(env(safe-area-inset-bottom), var(--keyboard)) + 12px)" }}
 					>
 						{/* Hangs off the pill's left end, so the tools stay put when it comes and goes. */}
@@ -789,10 +1006,10 @@ export function NotebookApp() {
 							)}
 						</div>
 						<span className="mx-1 h-6 w-px bg-border" />
-						<ToolButton label="Undo" disabled={!stacks?.undo} onClick={() => { close(); step(undo.current, redo.current); }}>
+						<ToolButton label="Undo" disabled={!stacks?.undo} onClick={() => { close(); void step(undo.current, redo.current); }}>
 							<Undo2 className="size-5" />
 						</ToolButton>
-						<ToolButton label="Redo" disabled={!stacks?.redo} onClick={() => { close(); step(redo.current, undo.current); }}>
+						<ToolButton label="Redo" disabled={!stacks?.redo} onClick={() => { close(); void step(redo.current, undo.current); }}>
 							<Redo2 className="size-5" />
 						</ToolButton>
 					</div>
@@ -911,7 +1128,7 @@ function MenuItem({
 /** The writing surface (see sheet.ts for how it draws and
  *  what each pointer does). This component only carries props to the engine. */
 function InkSurface({
-	fixed, pageId, views, fitRequest, strokes, tool, color, width, fingerDraws, keyboard, onChange, avoid, onCrowded,
+	fixed, pageId, views, fitRequest, strokes, tool, color, width, fingerDraws, keyboard, onChange, onPen, onTap, onErase, avoid, onCrowded, children,
 }: {
 	fixed: boolean;
 	pageId: string;
@@ -926,21 +1143,29 @@ function InkSurface({
 	fingerDraws: boolean;
 	keyboard: number;
 	onChange: (strokes: Stroke[], recordUndo: boolean) => void;
+	/** The drawing pointer went down (true) or up. */
+	onPen: (down: boolean) => void;
+	onTap: NonNullable<SheetHost["onTap"]>;
+	onErase: NonNullable<SheetHost["onErase"]>;
 	/** Floating chrome over the page; `onCrowded` says when a stroke runs close to it. */
 	avoid: React.RefObject<HTMLElement | null>;
 	onCrowded: (crowded: boolean) => void;
+	/** Printed on the paper, in logical units. */
+	children?: ReactNode;
 }) {
 	const wrap = useRef<HTMLDivElement>(null);
 	const tiles = useRef<HTMLDivElement>(null);
 	const live = useRef<HTMLCanvasElement>(null);
+	const print = useRef<HTMLDivElement>(null);
 	const sheet = useRef<Sheet | null>(null);
 	const fitted = useRef(fitRequest);
 	const crowded = useRef(false);
-	const latest = useRef({ onChange, onCrowded });
+	const latest = useRef({ onChange, onPen, onTap, onErase, onCrowded });
 
-	useEffect(() => { latest.current = { onChange, onCrowded }; }, [onChange, onCrowded]);
+	useEffect(() => { latest.current = { onChange, onPen, onTap, onErase, onCrowded }; });
 
-	useEffect(() => {
+	// Before the browser paints, here and for the strokes: ink and printed text change places in one frame.
+	useLayoutEffect(() => {
 		const crowd = (at: { clientX: number; clientY: number } | null) => {
 			const r = at && avoid.current?.getBoundingClientRect();
 			const near = !!r && !!at && at.clientX > r.left - CROWD_MARGIN && at.clientX < r.right + CROWD_MARGIN && at.clientY > r.top - CROWD_MARGIN && at.clientY < r.bottom + CROWD_MARGIN;
@@ -948,16 +1173,25 @@ function InkSurface({
 			crowded.current = near;
 			latest.current.onCrowded(near);
 		};
+		let down = false;
 		const remembered = views.current;
 		const engine = new Sheet({
 			fixed,
 			wrap: wrap.current!,
 			tiles: tiles.current!,
 			live: live.current!,
+			print: print.current,
 			view: remembered.get(pageId) ?? null,
 			onStrokes: (next, recordUndo) => latest.current.onChange(next, recordUndo),
 			onView: (view) => { remembered.set(pageId, view); },
-			onPointer: crowd,
+			onPointer: (at) => {
+				crowd(at);
+				if (down === !!at) return;
+				down = !!at;
+				latest.current.onPen(down);
+			},
+			onTap: (x, y, finger) => latest.current.onTap(x, y, finger),
+			onErase: (points) => latest.current.onErase(points),
 		});
 		sheet.current = engine;
 		return () => {
@@ -968,7 +1202,7 @@ function InkSurface({
 		};
 	}, [fixed, pageId, views, avoid]);
 
-	useEffect(() => { sheet.current?.setStrokes(strokes); }, [strokes]);
+	useLayoutEffect(() => { sheet.current?.setStrokes(strokes); }, [strokes]);
 	useEffect(() => { sheet.current?.setBrush({ tool, color, width, fingerDraws }); }, [tool, color, width, fingerDraws]);
 	useEffect(() => { sheet.current?.setKeyboard(keyboard); }, [keyboard]);
 	useEffect(() => {
@@ -978,9 +1212,12 @@ function InkSurface({
 	}, [fitRequest]);
 
 	return (
-		<div ref={wrap} className="absolute inset-0 overflow-hidden bg-white" style={{ touchAction: "none" }}>
-			<div ref={tiles} className="pointer-events-none absolute inset-0" />
-			<canvas ref={live} className="pointer-events-none absolute inset-0 size-full" />
-		</div>
+		<>
+			<div ref={wrap} className={`${styles.sheet} absolute inset-0 overflow-hidden bg-white`} style={{ touchAction: "none" }}>
+				<div ref={tiles} className="pointer-events-none absolute inset-0" />
+				<canvas ref={live} className="pointer-events-none absolute inset-0 size-full" />
+			</div>
+			<div ref={print} className="pointer-events-none absolute top-0 left-0 origin-top-left">{children}</div>
+		</>
 	);
 }

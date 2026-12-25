@@ -43,6 +43,7 @@ export function mobileNotebookLesson(req: Request, config: CompanionConfig): str
 		case "GET /api/companion/page":
 		case "PUT /api/companion/page":
 		case "DELETE /api/companion/page":
+		case "PUT /api/companion/chapter":
 		case "POST /api/companion/transcribe":
 			return id;
 		default: return null;

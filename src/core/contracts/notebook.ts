@@ -56,6 +56,7 @@ const CHAPTER_COLORS = ["Blue", "Green", "Amber", "Rose", "Violet", "Teal"] as c
 
 export interface Chapter {
 	id: string;
+	/** Empty until the learner names the chapter. */
 	title: string;
 	color: typeof CHAPTER_COLORS[number];
 }
@@ -67,7 +68,7 @@ export function isChapterTarget(value: unknown): value is ChapterTarget {
 	if (typeof value === "string") return isNotebookPageId(value);
 	if (!value || typeof value !== "object") return false;
 	const { title, color } = value as Partial<Chapter>;
-	return typeof title === "string" && title.trim().length > 0 && title.length <= 80 &&
+	return typeof title === "string" && (title === "" || title.trim().length > 0) && title.length <= 80 &&
 		color !== undefined && CHAPTER_COLORS.includes(color);
 }
 
@@ -103,6 +104,8 @@ export interface NotebookAttachment {
 	pageId: string;
 	/** 1-based position in the notebook when it was sent (labels only). */
 	pageNumber: number;
+	/** The name of the page's chapter (labels only: the picture does not show it). */
+	chapter?: string;
 	kind: NotebookPageKind;
 	version: number;
 	/** `<pageId>-v<version>.<ext>` (a photo or pre-sheet page),
@@ -200,14 +203,13 @@ export function changedPageAttachments(notebook: NotebookRecord | null): Noteboo
 	const out: NotebookAttachment[] = [];
 	notebook.pages.forEach((page, i) => {
 		if (!page.hasContent) return;
+		const place = { pageId: page.id, pageNumber: i + 1, ...(page.chapter?.title ? { chapter: page.chapter.title } : {}), kind: page.kind };
 		if (page.pictures) {
 			const of = page.pictures.length;
 			page.pictures.forEach((picture, k) => {
 				if (picture.version <= picture.sentVersion) return;
 				out.push({
-					pageId: page.id,
-					pageNumber: i + 1,
-					kind: page.kind,
+					...place,
 					version: picture.version,
 					file: picture.file,
 					mimeType: "image/png",
@@ -220,9 +222,7 @@ export function changedPageAttachments(notebook: NotebookRecord | null): Noteboo
 			for (const part of partsInReadingOrder(page.parts.filter(isGridPicture))) {
 				if (part.version <= part.sentVersion) continue;
 				out.push({
-					pageId: page.id,
-					pageNumber: i + 1,
-					kind: page.kind,
+					...place,
 					version: part.version,
 					file: notebookPartFileName(page.id, part.col, part.row, part.version),
 					mimeType: "image/png",
@@ -233,9 +233,7 @@ export function changedPageAttachments(notebook: NotebookRecord | null): Noteboo
 		}
 		if (page.version <= page.sentVersion) return;
 		out.push({
-			pageId: page.id,
-			pageNumber: i + 1,
-			kind: page.kind,
+			...place,
 			version: page.version,
 			file: notebookFileName(page.id, page.version, page.ext),
 			mimeType: page.ext === "png" ? "image/png" : "image/jpeg",
@@ -255,6 +253,7 @@ export function validNotebookAttachments(value: unknown): NotebookAttachment[] {
 		((a as NotebookAttachment).kind === "ink" || (a as NotebookAttachment).kind === "photo") &&
 		((a as NotebookAttachment).mimeType === "image/png" || (a as NotebookAttachment).mimeType === "image/jpeg") &&
 		Number.isSafeInteger((a as NotebookAttachment).pageNumber) &&
+		((a as NotebookAttachment).chapter === undefined || typeof (a as NotebookAttachment).chapter === "string") &&
 		Number.isSafeInteger((a as NotebookAttachment).version) &&
 		((a as NotebookAttachment).picture === undefined || (
 			Number.isSafeInteger((a as NotebookAttachment).picture?.index) &&
@@ -271,14 +270,15 @@ export function validNotebookAttachments(value: unknown): NotebookAttachment[] {
 
 /** The model-facing label that precedes each image. */
 export function notebookPageLabel(a: NotebookAttachment): string {
-	if (a.kind === "photo") return `The learner's notebook — page ${a.pageNumber} (photo of paper notes), new or changed since their last answer:`;
+	const chapter = a.chapter ? `, chapter "${a.chapter}"` : "";
+	if (a.kind === "photo") return `The learner's notebook${chapter} — page ${a.pageNumber} (photo of paper notes), new or changed since their last answer:`;
 	if (a.picture) {
-		return `The learner's iPad notebook — page ${a.pageNumber}, picture ${a.picture.index} of ${a.picture.of} (handwriting/sketch), new or changed since their last answer. This page is a large sheet, sent as ${a.picture.of} pictures in reading order (top to bottom, then left to right). Where a cut had to pass through writing, the next picture repeats that strip:`;
+		return `The learner's iPad notebook${chapter} — page ${a.pageNumber}, picture ${a.picture.index} of ${a.picture.of} (handwriting/sketch), new or changed since their last answer. This page is a large sheet, sent as ${a.picture.of} pictures in reading order (top to bottom, then left to right). Where a cut had to pass through writing, the next picture repeats that strip:`;
 	}
 	if (a.part) {
-		return `The learner's iPad notebook — page ${a.pageNumber}, part column ${a.part.col} / row ${a.part.row} of an endless sheet (handwriting/sketch), new or changed since their last answer. Parts form a grid (columns run right, rows run down) and overlap a little, so writing near an edge can appear in two parts:`;
+		return `The learner's iPad notebook${chapter} — page ${a.pageNumber}, part column ${a.part.col} / row ${a.part.row} of an endless sheet (handwriting/sketch), new or changed since their last answer. Parts form a grid (columns run right, rows run down) and overlap a little, so writing near an edge can appear in two parts:`;
 	}
-	return `The learner's iPad notebook — page ${a.pageNumber} (handwriting/sketch), new or changed since their last answer:`;
+	return `The learner's iPad notebook${chapter} — page ${a.pageNumber} (handwriting/sketch), new or changed since their last answer:`;
 }
 
 /** How a person names an attachment: "page 2", "page 2 · picture 1 of 3",

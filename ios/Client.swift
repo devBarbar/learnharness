@@ -266,7 +266,7 @@ struct Client {
     // only a native tap can request transcription or submit an answer.
     func notebook(_ id: String, message: [String: Any]) async throws -> [String: Any] {
         guard let resource = message["resource"] as? String, let method = message["method"] as? String,
-              ["GET state", "GET page", "GET file", "PUT page", "DELETE page"].contains(method + " " + resource),
+              ["GET state", "GET page", "GET file", "PUT page", "DELETE page", "PUT chapter"].contains(method + " " + resource),
               let query = message["query"] as? [String: String], let body = message["body"] as? String else {
             throw Failure(error: "Unsupported notebook request.")
         }

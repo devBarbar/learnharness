@@ -25,7 +25,8 @@ export const viewport: Viewport = {
 
 export default function CompanionLayout({ children }: { children: React.ReactNode }) {
 	return (
-		<html lang="en" className={`dark ${ui.variable} ${prose.variable}`}>
+		// The iPad app marks this element before React starts (see book.module.css).
+		<html lang="en" className={`dark ${ui.variable} ${prose.variable}`} suppressHydrationWarning>
 			<body className="min-h-dvh overscroll-none bg-background text-foreground antialiased">{children}</body>
 		</html>
 	);
