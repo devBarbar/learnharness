@@ -96,10 +96,10 @@
 :global([data-line]) .book { align-items: start; padding: 0; background: none }
 :global([data-line]) .leaf {
 	width: min(100cqw, 100cqh * 8 / 11);
-	padding: 0;
 	border-radius: 0;
 	box-shadow: none;
 }
+:global([data-line]) .leaf:has(> button:only-child), :global([data-line]) .leaf:empty { padding: 0 }
 :global([data-line]) .leaf:has(+ .leaf), :global([data-line]) .leaf + .leaf { width: min(50cqw, 100cqh * 8 / 11) }
 :global([data-line]) .leaf .sheet { background: none }
 :global([data-line]) .mark { position: absolute; inset: 0 0 auto; z-index: 1; height: 3px }
