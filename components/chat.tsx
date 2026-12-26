@@ -1514,6 +1514,17 @@ export function Chat({
 		void syncTurns();
 		return () => statsRequest.current?.abort();
 	}, [syncTurns]);
+	// Graph stages and side answers can finish after the main turn settles.
+	// Refresh just the meter, coalescing bursts of background updates.
+	const usageRefresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const scheduleUsage = () => {
+		clearTimeout(usageRefresh.current);
+		usageRefresh.current = setTimeout(syncTurns, 800);
+	};
+	useServerEvent("activity-changed", scheduleUsage);
+	useServerEvent("side-chats-changed", event => { if (event.chatId === chatId) scheduleUsage(); });
+	useServerEvent("jobs-changed", event => { if (event.chatId === chatId) scheduleUsage(); });
+	useEffect(() => () => clearTimeout(usageRefresh.current), [chatId]);
 	// After the learner's own turn ends the log has a fresh entry — and the
 	// Post-turn settle (the SLIMMED watch — push-architecture S3,
 	// 2026-10-02): our own stream just ended. Two instant LOCAL actions

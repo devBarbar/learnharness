@@ -45,7 +45,7 @@ Abort terminates the child and active stream. Cancelling a queued tool request p
 
 Tokens come from CLI stream usage, including cache counts. A best-effort local CLI query may report an effective context budget; it can be lower than the nominal model window because of CLI auto-compaction. Missing metadata leaves the maximum unknown, not guessed.
 
-Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness does not import successful CLI result-line dollar totals; internal zero rates are placeholders, not free inference. Check actual charges and entitlements independently. See [accounting](compaction-accounting.md).
+Menus say **CLI billing**. **Usage** and **Session stats** estimate equivalent API costs from token counts. Open **Model prices and assumptions** to check which API model represents each CLI alias. LearnHarness leaves actual CLI charges to the provider and ignores CLI result-line dollar totals. See [accounting](compaction-accounting.md).
 
 | Symptom | Check |
 | --- | --- |

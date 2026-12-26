@@ -7,7 +7,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { DefaultSources } from "./lesson-sources";
 import { DeleteGroupDialog, DeleteSessionDialog, folderDeleteCopy, type GroupDeletionTarget } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, Course, ThemeMode } from "@/src/core";
-import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { ChartColumnIcon, DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -1071,6 +1071,11 @@ function SessionsSidebar() {
 					    New session — quiet, bottom-pinned, opens the centered
 					    dialog (also mod+, in the keyboard registry). */}
 					<div className="px-3 pb-3 pt-1">
+						<Link href="/usage" aria-current={pathname === "/usage" ? "page" : undefined}
+							className="flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground">
+							<ChartColumnIcon className="size-3" />
+							Usage
+						</Link>
 						<Hint label="Settings" action="open-settings" side="right">
 							<button
 								type="button"

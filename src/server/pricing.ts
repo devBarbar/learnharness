@@ -10,7 +10,7 @@ import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import type { CallUsage, ChatRecord, JobRecord, TurnUsage } from "../core/contracts.ts";
 import { isSubscriptionModel, sessionCost as foldSessionCost, turnCost as foldTurnCost, jobCost as foldJobCost } from "../core/prices.ts";
 
-function catalogModel(id: string) {
+export function catalogModel(id: string) {
 	const colon = id.indexOf(":");
 	// Native CLI routing determines billing. Adapter zero-rate placeholders
 	// must never become an apparent $0 estimate or subscription classification.
@@ -19,7 +19,10 @@ function catalogModel(id: string) {
 }
 
 export function callCost(call: Partial<CallUsage>, modelId: string): number | null {
-	const model = catalogModel(modelId);
+	return priceBreakdown(call, catalogModel(modelId))?.total ?? null;
+}
+
+export function priceBreakdown(call: Partial<CallUsage>, model: ReturnType<typeof catalogModel>) {
 	if (!model || call.inputTokens === undefined || call.outputTokens === undefined) return null;
 	const input = call.inputTokens;
 	const output = call.outputTokens;
@@ -36,8 +39,8 @@ export function callCost(call: Partial<CallUsage>, modelId: string): number | nu
 		totalTokens: input + output + cacheRead + cacheWrite,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
-	const total = calculateCost(model, usage).total;
-	return Number.isFinite(total) && total >= 0 ? total : null;
+	const cost = calculateCost(model, usage);
+	return Number.isFinite(cost.total) && cost.total >= 0 ? cost : null;
 }
 
 export function turnCost(turn: TurnUsage): number | null {

@@ -138,3 +138,16 @@ export const jobStore: JobStore = {
 	findJobByToolCallId,
 	deleteJobsForChat,
 };
+
+/** One pass across all sessions without loading every result into memory. */
+export function* savedJobsForUsage() {
+	const dir = fs.lstatSync(JOBS_DIR, { throwIfNoEntry: false });
+	if (!dir) return;
+	if (!dir.isDirectory()) throw new Error("Invalid jobs directory");
+	for (const entry of fs.readdirSync(/* turbopackIgnore: true */ JOBS_DIR, { withFileTypes: true })) {
+		if (!entry.name.endsWith(".json")) continue;
+		const id = entry.name.slice(0, -5);
+		const job = entry.isFile() ? getJob(id) : null;
+		yield job?.id === id && typeof job.chatId === "string" ? job : null;
+	}
+}

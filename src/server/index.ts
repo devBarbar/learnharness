@@ -86,3 +86,4 @@ export { mobileGet, mobilePost } from "./companion/mobile-api.ts";
 export { speechSpeak, speechList, speechPiece, speechPreview } from "./speech/api.ts";
 
 export { readGoals, changeGoals } from "./performance.ts";
+export { usageReport, sessionPricing } from "./usage.ts";

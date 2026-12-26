@@ -1,6 +1,13 @@
 {
 	"versions": [
 		{
+			"version": "1.12",
+			"date": "2026-12-26",
+			"points": [
+				"See estimated API costs and token usage by model, activity, folder and session, even when using a subscription."
+			]
+		},
+		{
 			"version": "1.11",
 			"date": "2026-12-26",
 			"app": true,

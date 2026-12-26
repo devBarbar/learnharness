@@ -41,17 +41,13 @@ For supported Anthropic routes, Short/Long map to five minutes/one hour, with ca
 
 ## Spending
 
-The server uses Pi AI's catalog and public `calculateCost`; the browser receives derived estimates, not a separate rate table. Catalog updates can reprice history without mutating saved usage.
+Open **Usage** above Settings to see the last 30 calendar days, including today on the host. Choose 7 or 90 days to change the window. Switch between **Cost** and **Tokens**, or open **Folders** to explore nested folders and individual sessions. Folder totals follow current placements. Unfiled sessions have their own group.
 
-| Route | Meaning |
-| --- | --- |
-| API providers | Dollar estimates when catalog model and required usage detail are available. |
-| Built-in subscription connections | Labelled plan usage through explicit logical provider IDs, not API dollars. |
-| [Claude Code](claude-code.md) | CLI tokens retained; dollar costs unpriced. CLI result-line dollar totals are not imported; routing/billing belongs to the CLI. |
-| [Antigravity](antigravity-acp.md) | Native ACP prompt usage retained; dollar costs unpriced. Antigravity manages subscription allowances. |
-| [Custom/local endpoints](custom-providers.md) | Tokens retained; unknown/unpriced costs, not $0. No rate editor. |
+The dashboard covers saved chat turns, background jobs and knowledge graph extraction and audit calls, including imported notes. Jobs count on their start date. The meter below the composer shows the whole session across all dates, including its jobs and graph work. Its details keep the original connection labels and direct API turn costs separate.
 
-Mixed sessions sum known API estimates and retain subscription/CLI labels. Unpriced turns remain unpriced, not free. Summarizer spending counts under the same rules but does not populate the conversation meter.
+**Model prices and assumptions** shows the API model and rates used for each connection. Claude Code saves an alias such as `opus`, so its version is an assumption. ChatGPT and supported subscription models use corresponding API catalog IDs. Unknown models, including custom endpoints and Antigravity, retain recorded tokens and show missing prices. Unreadable records, including session files larger than 32 MiB, are flagged. Deleted records no longer contribute.
+
+The server prices each call with Pi AI’s catalog and `calculateCost`. Catalog updates can change past estimates without rewriting usage. The estimate assumes similar caching on the API. It excludes subscription fees, server hosting and external services such as search and transcription.
 
 Saved input counts are Pi-normalized **fresh input**, disjoint from cache buckets; do not subtract cached reads again. Old records missing a cache-write retention split, or tier-priced multi-call jobs missing per-call detail, stay unpriced where that detail could change the result. They are not reconstructed from aggregates. Flat-rate historical jobs can remain priceable with sufficient counts.
 

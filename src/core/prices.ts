@@ -5,6 +5,14 @@ import { NATIVE_SUBSCRIPTIONS } from "./contracts/subscriptions.ts";
 
 export type CallPricer = (usage: Partial<CallUsage>, model: string) => number | null;
 export interface SessionPricing {
+	/** Hypothetical API usage, kept separate from direct API calls. */
+	apiEstimate?: {
+		cost: number | null;
+		unpriced: number;
+		turns: Record<string, number | null>;
+		jobs: number | null;
+		graph: number | null;
+	};
 	cost: number;
 	unpriced: number;
 	subscription?: number;

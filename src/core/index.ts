@@ -136,3 +136,4 @@ export { checkpointRequest, type CardProgress, type SessionProgress } from "./se
 export { changelog, currentVersion, formatChangelogDate, type ChangelogVersion } from "./changelog.ts";
 
 export * from "./shared-preferences.ts";
+export * from "./api-usage.ts";

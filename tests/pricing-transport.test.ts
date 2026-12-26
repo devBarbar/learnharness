@@ -25,7 +25,11 @@ test("chat GET supplies derived Pi costs without persisting dollars or changing 
 	assert.equal(response.status, 200);
 	const body = await response.json();
 	assert.deepEqual(body.messages, chatStore.getChat(record.id)!.messages);
-	assert.deepEqual(body.pricing, sessionCost(chatStore.getChat(record.id)!));
+	const { apiEstimate, ...originalPricing } = body.pricing;
+	assert.deepEqual(originalPricing, sessionCost(chatStore.getChat(record.id)!));
+	assert.equal(apiEstimate.cost, 0.037);
+	assert.equal(apiEstimate.unpriced, 2);
+	assert.deepEqual(apiEstimate.turns, { api: 0.037, plan: null, unknown: null });
 	assert.equal(body.pricing.cost, 0.037);
 	assert.equal(body.pricing.subscription, 1);
 	assert.equal(body.pricing.unpriced, 1);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
@@ -103,6 +104,8 @@ export function StatsBar({
 	const pricedCount = turns.length - unpriced - subscription;
 	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
 	const cliBilled = turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`));
+	const estimate = pricing?.apiEstimate;
+	const estimateLabel = estimate?.cost == null ? "—" : formatUsd(estimate.cost);
 	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers);
 
 	return (
@@ -140,7 +143,7 @@ export function StatsBar({
 					{contextLabel}
 				</span>
 				<span aria-hidden>·</span>
-				<span data-testid="stats-cost">{costLabel}</span>
+				<span data-testid="stats-cost">{estimate ? `API ≈ ${estimateLabel}${estimate.unpriced ? " (partial)" : ""}` : costLabel}</span>
 			</button>
 				{portal && createPortal(
 					<div
@@ -163,9 +166,18 @@ export function StatsBar({
 								<p>Window reported by {selectedModel.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? "Antigravity" : "Claude Code"}{selectedModel.startsWith(`${CLAUDE_CODE_PROVIDER}:`) ? "; may be lower for auto-compaction." : "."}</p>
 							)}
 							<div className="flex justify-between gap-2">
-								<span>{subscription ? "Usage" : "Total cost"}</span>
+								<span>{estimate ? "Chat connections" : subscription ? "Usage" : "Total cost"}</span>
 								<span className="tabular-nums text-card-foreground">{costLabel}</span>
 							</div>
+							{estimate && <>
+								<div className="flex justify-between gap-2 text-card-foreground">
+									<span>API estimate · all time</span><span>{estimateLabel}</span>
+								</div>
+								{estimate.jobs !== null && <div className="flex justify-between"><span>Background jobs</span><span>{formatUsd(estimate.jobs)}</span></div>}
+								{estimate.graph !== null && <div className="flex justify-between"><span>Knowledge graph</span><span>{formatUsd(estimate.graph)}</span></div>}
+								{estimate.unpriced > 0 && <span>{estimate.unpriced} usage entries excluded</span>}
+								<Link className="underline underline-offset-2" href="/usage">View usage and rates</Link>
+							</>}
 							{cacheHitRate !== null && (
 								<div data-testid="stats-cache-hit-rate" className="flex justify-between gap-2">
 									<span>Cache hit rate</span>
@@ -173,7 +185,7 @@ export function StatsBar({
 								</div>
 							)}
 							{providers.includes("ChatGPT") && <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" className="underline underline-offset-2">Manage ChatGPT usage</a>}
-							{unpriced > 0 && (
+							{!estimate && unpriced > 0 && (
 								<div className="flex justify-between gap-2">
 									<span>Unpriced turns</span>
 									<span className="tabular-nums text-card-foreground">{unpriced}</span>
@@ -183,11 +195,13 @@ export function StatsBar({
 						{turns.length > 0 && (
 							<>
 								<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									Turns
+									{estimate ? "Turns · API estimate" : "Turns"}
 								</div>
 								<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
 									{turns.map((turn, i) => {
-										const c = pricing?.turnCosts[turn.id] ?? null;
+										const c = estimate ? estimate.turns[turn.id] : pricing?.turnCosts[turn.id];
+										const cli = turn.model.startsWith(CLAUDE_CODE_PROVIDER + ":") || turn.model.startsWith(ANTIGRAVITY_PROVIDER + ":");
+										const route = cli ? "CLI" : subscriptionLabel(turn.model);
 										return (
 											<li key={`${turn.messageId}-${i}`} className="flex items-center justify-between gap-2">
 												<span className="truncate text-muted-foreground">
@@ -195,7 +209,7 @@ export function StatsBar({
 												</span>
 												<span className="flex shrink-0 items-center gap-2 tabular-nums text-card-foreground">
 													<span className="text-muted-foreground">{turn.steps.length} steps</span>
-													<span>{(turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) ? "CLI" : subscriptionLabel(turn.model) ?? (c === null ? "—" : formatUsd(c))}</span>
+													<span>{!estimate && route ? route : c == null ? "—" : formatUsd(c)}</span>
 												</span>
 											</li>
 										);
