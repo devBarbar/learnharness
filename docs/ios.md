@@ -17,6 +17,10 @@ Open the gear and choose **All settings**. On a phone or narrow iPad, use the se
 
 Actions that require the desktop, including browser sign-in on the host, opening local folders and restarting the app, still use the desktop. Provider keys stay on the Mac. Community plugins that use custom backend operations outside the settings interface may require desktop setup.
 
+## Usage
+
+On iPhone or iPad with TestFlight 1.11 or later, open the gear, choose **All settings**, then select **Usage** from the section menu or sidebar. Reopen All settings after the Mac updates. Switch between **Cost** and **Tokens** and choose 7, 30 or 90 days. Under **Folders** or **Sessions**, tap a session title to expand its lifetime estimate. Use the refresh button for recent activity. [API estimates](compaction-accounting.md#spending) include supported subscription and CLI calls.
+
 ## Study
 
 New sessions get [their name and folder from the tutor](getting-started.md#names-and-folders). What you change yourself stays. To add a folder of your own, tap **New folder** in **Library**. Tap the folder name to expand or collapse it. The number includes sessions in subfolders. Use the folder’s **…** menu to rename it or create a subfolder. Search matches session titles and folder paths, including collapsed folders.

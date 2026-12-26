@@ -33,7 +33,7 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, SparklesIcon, TabletIcon, Volume2Icon, WaypointsIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, ChartColumnIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, SparklesIcon, TabletIcon, Volume2Icon, WaypointsIcon, type LucideIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { PluginIdentityIcon } from "@/components/plugin-icon";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
@@ -80,7 +80,7 @@ const SECTIONS = [
 	{ id: "general", label: "General", icon: SettingsIcon },
 	{ id: "whats-new", label: "What’s new", icon: SparklesIcon },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
+type SectionId = (typeof SECTIONS)[number]["id"] | "usage" | "plugins" | "core-plugins" | `plugin:${string}`;
 
 /** `open(section?, row?)` — the optional ROW deep-links into the Keys
  *  section with that row unfolded (zero-keys wave: the dictation error's
@@ -113,9 +113,11 @@ const WriteOrderContext = createContext<RefObject<SettingsWriteOrder> | null>(nu
  *  `open(section)` lands the dialog on a specific section (the first-run
  *  setup flow deep-links to Keys when no provider key exists yet). */
 export function SettingsDialogProvider({
-	children,
+	children, usage,
 }: {
 	children: React.ReactNode;
+	/** Paired iOS settings have no desktop sidebar. */
+	usage?: ReactNode;
 }) {
 	const interactions = useInteractionLayers();
 	const layerId = useId();
@@ -149,7 +151,7 @@ export function SettingsDialogProvider({
 		<ChatGPTUIProvider><NativeSubscriptionUIProvider><WriteOrderContext.Provider value={writeOrder}><DialogContext.Provider value={{ open }}>
 			{children}
 			{show && (
-				<SettingsDialog onClose={close} initialSection={landOn} initialRow={landOnRow} navigationRequest={navigationRequest} layerId={layerId} />
+				<SettingsDialog usage={usage} onClose={close} initialSection={landOn} initialRow={landOnRow} navigationRequest={navigationRequest} layerId={layerId} />
 			)}
 		</DialogContext.Provider></WriteOrderContext.Provider></NativeSubscriptionUIProvider></ChatGPTUIProvider>
 	);
@@ -160,12 +162,14 @@ export function useSettingsDialog() {
 }
 
 function SettingsDialog({
+	usage,
 	onClose,
 	initialSection,
 	initialRow,
 	navigationRequest,
 	layerId,
 }: {
+	usage?: ReactNode;
 	onClose: () => CloseOutcome;
 	initialSection: SectionId;
 	navigationRequest: number;
@@ -175,7 +179,7 @@ function SettingsDialog({
 }) {
 	// Keep the original visual frame and plain dim backdrop. The shared
 	// untransformed boundary also contains this modal's portaled menus.
-	return <SettingsDialogBody onClose={onClose} initialSection={initialSection}
+	return <SettingsDialogBody usage={usage} onClose={onClose} initialSection={initialSection}
 		initialRow={initialRow} navigationRequest={navigationRequest}
 		renderFrame={frame => <HostDialog open layerId={layerId} ownerId={null}
 			onClose={onClose} frame={frame} aria-label="Settings"
@@ -188,12 +192,14 @@ function SettingsDialog({
 /** The dialog without the portal/backdrop — the SSR-testable frame
  *  (portals render nothing under renderToStaticMarkup). */
 export function SettingsDialogBody({
+	usage,
 	onClose,
 	initialSection = "keys",
 	initialRow = null,
 	navigationRequest = 0,
 	renderFrame,
 }: {
+	usage?: ReactNode;
 	onClose: () => void;
 	/** The runtime supplies the shared modal shell; standalone SSR retains the frame. */
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
@@ -271,6 +277,7 @@ export function SettingsDialogBody({
 	const selected = missingPlugin ? management : active;
 	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
 		...SECTIONS,
+		...(usage ? [{ id: "usage" as const, label: "Usage", icon: ChartColumnIcon }] : []),
 		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
 		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
 		...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: info.manifest?.name ?? info.id, plugin: info })),
@@ -459,9 +466,9 @@ export function SettingsDialogBody({
 					data-testid="settings-nav"
 					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-2"
 				>
-					{navSections.map((s, index) => (
+					{navSections.map(s => (
 						<div key={s.id} className="shrink-0">
-							{index === SECTIONS.length && <hr className="my-2 border-border" />}
+							{s.id === "core-plugins" && <hr className="my-2 border-border" />}
 							<button
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
@@ -502,7 +509,8 @@ export function SettingsDialogBody({
 							{error}
 						</p>
 					)}
-					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
+					{selected === "usage" && usage ? usage
+						: selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
 						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
 							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
 								: record === undefined ? (

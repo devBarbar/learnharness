@@ -1,6 +1,13 @@
 {
 	"versions": [
 		{
+			"version": "1.13",
+			"date": "2026-12-26",
+			"points": [
+				"See API cost estimates and token usage on iPhone and iPad under All settings → Usage."
+			]
+		},
+		{
 			"version": "1.12",
 			"date": "2026-12-26",
 			"points": [

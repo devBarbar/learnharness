@@ -1,6 +1,7 @@
 "use client";
 import { useEffect } from "react";
 import { InteractionLayersProvider } from "@/components/interaction-layers";
+import { UsagePage } from "@/components/usage-page";
 import { PluginWidgets } from "@/components/plugins";
 import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog";
 
@@ -14,7 +15,7 @@ function OpenSettings() {
 
 export default function MobileSettings() {
 	return <InteractionLayersProvider>
-		<SettingsDialogProvider>
+		<SettingsDialogProvider usage={<UsagePage embedded />}>
 			<OpenSettings />
 			<PluginWidgets />
 		</SettingsDialogProvider>

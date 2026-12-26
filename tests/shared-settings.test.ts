@@ -31,6 +31,9 @@ test("settings access is restricted by method, resource and plugin operation", (
 	for (const path of ["/", "/api/chats", "/api/stt/token", "/api/sources", "/api/companion/file", "/api/plugins/flashcards/documents/markdown"]) {
 		for (const method of ["GET", "POST", "DELETE", "PUT"]) assert.equal(settingsResource(method, path), false);
 	}
+	assert.ok(settingsResource("GET", "/api/usage"));
+	for (const method of ["POST", "PUT", "DELETE", "PATCH"]) assert.equal(settingsResource(method, "/api/usage"), false);
+	for (const path of ["/usage", "/api/usage/other", "/api/chats/one", "/chat/one"]) assert.equal(settingsResource("GET", path), false);
 	assert.ok(settingsResource("PUT", "/api/settings/appearance"));
 	assert.ok(settingsResource("PATCH", "/api/settings/preferences"));
 	assert.ok(settingsResource("POST", "/api/companion/admin/mobile"));

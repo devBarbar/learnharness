@@ -32,7 +32,7 @@ export function settingsSessionAuthorized(request: Request, id: string, config: 
 export function settingsResource(method: string, path: string) {
 	switch (method) {
 		case "GET":
-			return ["/icon.svg", "/plugin-loader.js", "/fonts/cmunbx.ttf", "/api/events", "/api/settings", "/api/settings/prompts",
+			return ["/icon.svg", "/plugin-loader.js", "/fonts/cmunbx.ttf", "/api/events", "/api/usage", "/api/settings", "/api/settings/prompts",
 				"/api/search", "/api/keys", "/api/models", "/api/subscriptions", "/api/claude-code", "/api/antigravity",
 				"/api/custom-provider", "/api/stt/local", "/api/stt/custom-key", "/api/themes", "/api/companion/admin/status",
 				"/api/plugins", "/api/plugin-catalog"].includes(path)

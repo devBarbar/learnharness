@@ -1,13 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ChevronRightIcon, FolderIcon, RefreshCwIcon } from "lucide-react";
 import {
 	addApiTotals, emptyApiTotals, groupUsage, usageAmount, usageBuckets, usageDays, usageFolderPaths,
 	type ApiTotals, type UsageReport, type UsageRow,
 } from "@/src/core";
-import { SidebarToggle } from "@/components/sidebar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { formatTokens, formatUsd } from "@/components/usage-format";
 
@@ -25,9 +24,9 @@ function display(t: ApiTotals, metric: Metric) {
 	return format(amount(t, metric), metric);
 }
 
-export function UsagePage() {
+export function UsagePage({ embedded = false, sidebar }: { embedded?: boolean; sidebar?: ReactNode }) {
 	const [report, setReport] = useState<UsageReport>();
-	const [error, setError] = useState(false);
+	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(true);
 	const pending = useRef<AbortController | null>(null);
 	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -38,15 +37,22 @@ export function UsagePage() {
 		setLoading(true);
 		try {
 			const res = await fetch("/api/usage", { cache: "no-store", signal: request.signal });
+			if (res.status === 403 && embedded) {
+				if (!request.signal.aborted) {
+					setReport(undefined);
+					setError("Reopen All settings to reconnect.");
+				}
+				return;
+			}
 			if (!res.ok) throw new Error();
 			const next = await res.json();
-			if (!request.signal.aborted) { setReport(next); setError(false); }
+			if (!request.signal.aborted) { setReport(next); setError(""); }
 		} catch {
-			if (!request.signal.aborted) setError(true);
+			if (!request.signal.aborted) setError("Couldn’t refresh usage.");
 		} finally {
 			if (!request.signal.aborted) setLoading(false);
 		}
-	}, []);
+	}, [embedded]);
 	function schedule() {
 		clearTimeout(timer.current);
 		timer.current = setTimeout(refresh, 800);
@@ -69,30 +75,33 @@ export function UsagePage() {
 		};
 	}, [refresh]);
 
+	const Container = embedded ? "section" : "main";
 	return (
-		<main className="h-dvh overflow-y-auto">
-			<header className="lh-drag sticky top-0 z-10 flex items-center gap-3 border-b bg-background px-4 py-2">
-				<SidebarToggle />
+		<Container className={embedded ? "px-5 py-4" : "h-dvh overflow-y-auto"}>
+			<header className={embedded ? "mb-4 flex items-center gap-3" : "lh-drag sticky top-0 z-10 flex items-center gap-3 border-b bg-background px-4 py-2"}>
+				{sidebar}
 				<h1 className="flex-1 text-sm font-medium">Usage</h1>
 				<button type="button" className={control + " lh-no-drag"} aria-label="Refresh usage" onClick={refresh} disabled={loading}>
 					<RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
 				</button>
 			</header>
-			<div className="mx-auto max-w-5xl px-4 py-7 text-xs tabular-nums sm:px-8">
-				{error && <p role="alert" className="mb-4 text-error">Couldn’t refresh usage. <button className="underline" onClick={refresh}>Retry</button></p>}
+			<div className={embedded ? "text-xs tabular-nums" : "mx-auto max-w-5xl px-4 py-7 text-xs tabular-nums sm:px-8"}>
+				{error && <p role="alert" className="mb-4 text-error">{error} <button className="underline" onClick={refresh}>Retry</button></p>}
 				{!report && loading && <p role="status">Reading saved usage…</p>}
-				{report && <UsageDashboard report={report} />}
+				{report && <UsageDashboard report={report} embedded={embedded} />}
 			</div>
-		</main>
+		</Container>
 	);
 }
 
-export function UsageDashboard({ report }: { report: UsageReport }) {
+export function UsageDashboard({ report, embedded = false }: { report: UsageReport; embedded?: boolean }) {
+	const [expanded, setExpanded] = useState<string>();
 	const [period, setPeriod] = useState(30);
 	const [metric, setMetric] = useState<Metric>("dollars");
 	const [tab, setTab] = useState<Tab>("Models");
 	const [path, setPath] = useState<string[]>([]);
 	const days = usageDays(report.today, period);
+	const lifetime = useMemo(() => embedded ? groupUsage(report.rows, row => row.source) : null, [embedded, report]);
 	const paths = useMemo(() => usageFolderPaths(report), [report]);
 	const folders = new Map(report.folders.map(f => [f.id, f.name]));
 	const rows = report.rows.filter(row => row.day >= days[0]! && row.day <= report.today);
@@ -149,7 +158,7 @@ export function UsageDashboard({ report }: { report: UsageReport }) {
 					</div>)}
 				</div>
 				<nav aria-label="Usage breakdown" className="mb-3 flex flex-wrap gap-1">
-					{tabs.map(t => <button key={t} className={control} aria-pressed={t === tab} onClick={() => { setTab(t); setPath([]); }}>{t}</button>)}
+					{tabs.map(t => <button key={t} className={control} aria-pressed={t === tab} onClick={() => { setTab(t); setPath([]); setExpanded(undefined); }}>{t}</button>)}
 				</nav>
 				{tab === "Folders" && path.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-2">
 					<button className="text-muted-foreground hover:underline" onClick={() => setPath([])}>All folders</button>
@@ -162,6 +171,9 @@ export function UsageDashboard({ report }: { report: UsageReport }) {
 					const share = denominator ? amount(t, metric) / denominator : 0;
 					const source = report.sources[id];
 					const folder = tab === "Folders" && id.startsWith("folder:");
+					const session = (tab === "Sessions" || tab === "Folders") && !folder && source?.session;
+					const allTime = session && lifetime?.get(id);
+					const open = expanded === id;
 					const index = models.findIndex(([model]) => model === id);
 					const color = colors[tab === "Models" ? Math.min(index, colors.length - 1) : 0];
 					return <div key={id} className="grid grid-cols-[minmax(0,1fr)_6rem_3.5rem] items-center gap-2 border-t py-3 sm:grid-cols-[minmax(0,1.4fr)_1fr_6rem_4rem]">
@@ -169,12 +181,22 @@ export function UsageDashboard({ report }: { report: UsageReport }) {
 							{folder ? <button className="flex w-full items-center gap-2 text-left hover:underline" onClick={() => setPath([...path, id.slice(7)])}>
 								<FolderIcon className="size-4 shrink-0 text-muted-foreground" />{folderName(id.slice(7))}<ChevronRightIcon className="size-3 shrink-0" />
 							</button> : tab === "Models" ? <span title={id}>{name(id)}</span> : tab === "Activity" ? id :
-								source?.session ? <Link className="hover:underline" href={"/chat/" + encodeURIComponent(id)}>{source.title}</Link> : source?.title}
+								allTime ? <button className="flex w-full items-center gap-1 text-left" aria-expanded={open}
+									onClick={() => setExpanded(open ? undefined : id)}>
+									{source.title}<ChevronRightIcon className={open ? "size-3 shrink-0 rotate-90" : "size-3 shrink-0"} />
+								</button> : source?.session && !embedded ? <Link className="hover:underline" href={"/chat/" + encodeURIComponent(id)}>{source.title}</Link> : source?.title}
 							{t.unpriced > 0 && <div className="mt-1 text-warning">{t.unpriced} unpriced</div>}
 						</div>
 						<div className="hidden h-1.5 rounded-full bg-accent sm:block"><div className="h-full rounded-full" style={{ backgroundColor: color, width: (100 * share) + "%" }} /></div>
 						<span className="text-right">{display(t, metric)}</span>
 						<span className="text-right text-muted-foreground">{denominator && (metric === "tokens" || t.priced) ? (100 * share).toFixed(1) + "%" : "—"}</span>
+						{allTime && open && <div className="col-span-full rounded-lg bg-card p-3">
+							<div className="flex flex-wrap justify-between gap-2">
+								<span>API estimate · all time</span><strong>{display(allTime, "dollars")}</strong>
+							</div>
+							<div className="mt-1 text-muted-foreground">{amount(allTime, "tokens").toLocaleString("en-US")} tokens</div>
+							{allTime.unpriced > 0 && <div className="mt-1 text-warning">{allTime.unpriced} unpriced</div>}
+						</div>}
 					</div>;
 				})}
 				<RateDetails rows={rows} report={report} />

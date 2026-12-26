@@ -52,6 +52,14 @@ test("usage defaults to 30 days, drills into only one folder level at a time and
 		assert.doesNotMatch(host.textContent!, /Loose session/);
 		await click("Sessions");
 		assert.match(host.textContent!, /Loose session/);
+		// The iOS settings WebView cannot navigate to the desktop chat.
+		await act(async () => root.render(<UsageDashboard embedded report={report} />));
+		assert.equal(host.querySelector('a[href^="/chat/"]'), null);
+		await click("Loose session");
+		assert.match(host.textContent!, /API estimate · all time\$101\.00/);
+		assert.equal(total(), "$10.00");
+		await click("Loose session");
+		assert.doesNotMatch(host.textContent!, /API estimate · all time/);
 		const missing = { ...row("b", 0), unpriced: 1, priced: 0 };
 		await act(async () => root.render(<UsageDashboard report={{ ...report, rows: [missing] }} />));
 		assert.equal(total(), "—");

@@ -52,6 +52,15 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		assert.ok(!html.includes("settings-dialog"));
 	});
 
+	it("paired settings offer Usage on the phone picker and tablet sidebar", () => {
+		const { document } = parseHTML(renderToStaticMarkup(
+			<SettingsDialogBody onClose={() => {}} usage={<p>Usage report</p>} initialSection="usage" />,
+		));
+		assert.equal(document.querySelector('option[value="usage"]')?.textContent, "Usage");
+		assert.equal(document.querySelector('[data-testid="settings-nav-usage"]')?.getAttribute("aria-current"), "true");
+		assert.match(document.querySelector('[data-testid="settings-content"]')!.textContent!, /Usage report/);
+	});
+
 	it("built-in navigation uses the agreed decorative Lucide icons without changing labels or selection", () => {
 		const { document } = parseHTML(renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />));
 		const expected = [
