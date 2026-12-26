@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { SettingsRow, Toggle } from "./controls.tsx";
+import { currentVersion } from "@/src/core";
 
 /** Observational snapshot from electron/main.cjs; never updater permission. */
 export type UpdateState = {
@@ -12,8 +13,10 @@ export type UpdateState = {
 	revision: number;
 };
 
+/** The LearnHarness release this app is built on. The updater and its
+ * status lines count in these numbers; the row itself shows this app's
+ * own version from changelog.json. */
 export const APP_VERSION = process.env.LH_VERSION ?? "";
-const HOMEPAGE = process.env.LH_HOMEPAGE ?? "";
 export const MANUAL_UPDATE_HINT = "Checking downloads available updates. Downloaded updates install when you quit the app.";
 export const AUTO_UPDATE_HINT = "Check at startup and every 24 hours. Turning this off does not stop updates already in progress or ready to install.";
 const UPDATE_ERROR = "Couldn’t check for updates. Try again later.";
@@ -60,13 +63,16 @@ export function updateStatusText(state: UpdateState | null): string | null {
 export function UpdateSettings({
 	autoUpdate,
 	onAutoUpdateChange,
-	version = APP_VERSION,
-	homepage = HOMEPAGE,
+	version = currentVersion,
+	base = APP_VERSION,
+	onShowChangelog,
 }: {
 	autoUpdate: boolean;
 	onAutoUpdateChange: (on: boolean) => void;
 	version?: string;
-	homepage?: string;
+	base?: string;
+	/** Opens What’s new. Without it the row offers no link. */
+	onShowChangelog?: () => void;
 }) {
 	const { state, failed } = useUpdateState();
 	const [checkFailed, setCheckFailed] = useState(false);
@@ -75,7 +81,6 @@ export function UpdateSettings({
 	const busy = state?.status === "checking" || state?.status === "downloading";
 	const status = state?.status === "downloaded" ? updateStatusText(state)
 		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state);
-	const releaseNotes = version && homepage ? `${homepage}/releases/tag/v${version}` : null;
 	const check = () => {
 		setCheckFailed(false);
 		void window.lh?.checkForUpdates?.().catch(() => setCheckFailed(true));
@@ -90,7 +95,8 @@ export function UpdateSettings({
 					<>
 						{status && <span className="block" role="status" data-testid="update-status">{status}</span>}
 						{active && <span className="block">{MANUAL_UPDATE_HINT}</span>}
-						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">Release notes</a>}
+						{base && <span className="block" data-testid="base-version">Built on LearnHarness {base}</span>}
+						{onShowChangelog && <button type="button" onClick={onShowChangelog} className="cursor-pointer underline-offset-2 hover:text-foreground hover:underline" data-testid="show-changelog">What’s new</button>}
 					</>
 				}
 			>

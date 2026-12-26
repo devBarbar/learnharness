@@ -33,6 +33,7 @@ import { deleteIdleSessions } from "../chats.ts";
 import { refreshConnectionCatalog } from "../model-catalog.ts";
 import { parseTutorChoice, tutorCatalog, tutorSelection } from "./mobile-models.ts";
 import { mobileSpeech } from "./mobile-speech.ts";
+import { changelog } from "../../core/changelog.ts";
 
 function lesson(id: unknown) {
 	return typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? stores.chatStore.getChat(id) : null;
@@ -54,6 +55,7 @@ export async function mobileGet(req: Request) {
 		return researchPaper(params.get("courseId") ?? "", params.get("paperId") ?? "", params);
 	}
 	if (params.get("view") === "goals") return readGoals();
+	if (params.get("view") === "changelog") return mobileJson({ versions: changelog });
 	if (params.get("view") === "readiness") return sessionReport(params.get("id"), undefined, "readiness");
 	if (params.get("view") === "session-progress") return sessionReport(params.get("id"));
 	if (params.get("view") === "study") return mobileJson(await todayHistory());

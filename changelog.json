@@ -1,0 +1,117 @@
+{
+	"versions": [
+		{
+			"version": "1.10",
+			"date": "2026-12-26",
+			"app": true,
+			"points": [
+				"What’s new: see what each version added, in Settings on Mac, iPad and iPhone.",
+				"The app has its own version numbers, also in TestFlight."
+			]
+		},
+		{
+			"version": "1.9",
+			"date": "2026-12-26",
+			"points": [
+				"The tutor explains new ideas through analogies you already know, without giving away your independent checks."
+			]
+		},
+		{
+			"version": "1.8",
+			"date": "2026-12-25",
+			"app": true,
+			"points": [
+				"Demos, figures and diagrams show on iPad and iPhone.",
+				"The notebook page fills the iPad screen.",
+				"Write a chapter’s name on the page and it becomes printed text.",
+				"Progress shows learning gains per ten answers and per hour, and you can compare teaching methods.",
+				"A short pen touch draws a dot."
+			]
+		},
+		{
+			"version": "1.7",
+			"date": "2026-12-24",
+			"app": true,
+			"points": [
+				"Progress shows everything you learned as a night sky.",
+				"The tutor names new sessions and files them by subject.",
+				"Set an exam date for a session; checks adapt to it.",
+				"The plan shows how ready you are on each topic.",
+				"Dictation keeps running while you write in the iPad notebook."
+			]
+		},
+		{
+			"version": "1.6",
+			"date": "2026-12-23",
+			"app": true,
+			"points": [
+				"Propose, test and connect your own ideas before the tutor grades.",
+				"Each new topic is checked before coaching starts, separate from feedback.",
+				"Checks, coaching and progress are tracked per session."
+			]
+		},
+		{
+			"version": "1.5",
+			"date": "2026-12-22",
+			"app": true,
+			"points": [
+				"Choose the tutor model per session on iPhone and iPad.",
+				"Listen to tutor replies, read in the reply’s language.",
+				"Dictate flashcard answers and have them graded.",
+				"Performance goals open from the desktop sidebar and remember files and folders.",
+				"The notebook has named chapters and facing pages."
+			]
+		},
+		{
+			"version": "1.4",
+			"date": "2026-12-21",
+			"app": true,
+			"points": [
+				"Performance goals with coaching, independent practice and delayed retries.",
+				"Lessons continue after graded feedback and show the tutor’s score for written answers.",
+				"iPhone and iPad say when the tutor failed, including a needed Claude sign-in."
+			]
+		},
+		{
+			"version": "1.3",
+			"date": "2026-12-20",
+			"app": true,
+			"points": [
+				"The MacBook serves one shared library to all devices.",
+				"Recall questions in lessons adapt to how well you remember each topic."
+			]
+		},
+		{
+			"version": "1.2",
+			"date": "2026-12-19",
+			"app": true,
+			"points": [
+				"Research courses: learn from papers you approve, checked against the original text.",
+				"One continuing session and one adaptive map per course.",
+				"Generate flashcards from sessions, learned material or files on iPhone and iPad.",
+				"Folder defaults and lesson sources are shared across devices.",
+				"Delete sessions and research courses on iPhone and iPad."
+			]
+		},
+		{
+			"version": "1.1",
+			"date": "2026-12-15",
+			"app": true,
+			"points": [
+				"Lessons on iPhone and iPad show formatted text, math and the live plan.",
+				"Answer by hand in the session notebook.",
+				"Spaced reasoning reviews on all devices.",
+				"Feedback separates understanding, retention, independence and transfer.",
+				"Session titles and folders sync across devices."
+			]
+		},
+		{
+			"version": "1.0",
+			"date": "2026-12-14",
+			"app": true,
+			"points": [
+				"First iPhone and iPad app: lessons and flashcard review from the paired computer."
+			]
+		}
+	]
+}

@@ -133,3 +133,4 @@ export { weakestRequest, type PlanReadiness, type TopicReadiness, type Readiness
 export type { Sky, SkyIdea, SkyLesson, SkySubject, SkyTopic } from "./sky.ts";
 export * from "./sky-view.ts";
 export { checkpointRequest, type CardProgress, type SessionProgress } from "./session-progress.ts";
+export { changelog, currentVersion, formatChangelogDate, type ChangelogVersion } from "./changelog.ts";

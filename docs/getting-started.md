@@ -136,4 +136,8 @@ API-key files sit beside `data`, not inside it. They are plaintext with restrict
 
 Click the context/cost row beneath the composer for Session stats. Dollar figures estimate known API costs; subscription, CLI, and custom-endpoint usage are not treated as free. See [context, caching, and costs](compaction-accounting.md) for the details.
 
+## What’s new
+
+**Settings → What’s new** lists what each version added, newest first. **Settings → General** shows the version you are running and the LearnHarness release it is built on. On iPhone and iPad, tap the gear and then **What’s new**. The app loads the same list from the Mac, so a version that only changed the Mac appears there too. When a version needs a newer app than the one installed, a line under it asks you to install the newest build from TestFlight.
+
 Packaged apps support updates under **Settings → General**. Development builds do not run the updater. Report problems through [GitHub Issues](https://github.com/amosblomqvist/learnharness/issues), with reproduction steps and the app/OS version rather than private learning records or keys.

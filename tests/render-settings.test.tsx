@@ -63,6 +63,7 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 			["keyboard", "Keyboard", "keyboard"],
 			["companion", "iPad companion", "tablet"],
 			["general", "General", "settings"],
+			["whats-new", "What’s new", "sparkles"],
 			["core-plugins", "Core plugins", "plug"],
 			["plugins", "Community plugins", "puzzle"],
 		];

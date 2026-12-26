@@ -15,6 +15,7 @@ import { UpdateSettings, updateStatusText, MANUAL_UPDATE_HINT, AUTO_UPDATE_HINT,
 import UpdateBanner from "../components/update-banner.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import nextConfig from "../next.config.ts";
+import { changelog, currentVersion, formatChangelogDate } from "../src/core/changelog.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element,
@@ -24,7 +25,7 @@ after(restoreModalDom);
 const originalFetch = globalThis.fetch;
 const roots: { root: Root; host: HTMLElement }[] = [];
 const state = (over: Partial<UpdateState> = {}): UpdateState => ({ status: "idle", version: null, revision: 0, ...over });
-const props = { autoUpdate: true, onAutoUpdateChange: () => {}, version: "0.3.7", homepage: "https://github.com/amosblomqvist/learnharness" };
+const props = { autoUpdate: true, onAutoUpdateChange: () => {}, version: "2.4", base: "0.3.7" };
 const q = (host: ParentNode, id: string) => host.querySelector<HTMLElement>(`[data-testid='${id}']`);
 
 function deferred<T>() {
@@ -98,10 +99,12 @@ describe("version and contextual copy", () => {
 });
 
 describe("General update rows", () => {
-	it("browser/SSR shows version and installed-version release notes, without inactive controls or claims", () => {
+	it("browser/SSR shows this app's version and the LearnHarness release under it, without inactive controls or claims", () => {
 		const html = renderToStaticMarkup(<UpdateSettings {...props} />);
-		assert.ok(html.includes("Version 0.3.7"));
-		assert.ok(html.includes(`${props.homepage}/releases/tag/v0.3.7`));
+		assert.ok(html.includes("Version 2.4"));
+		assert.ok(html.includes("Built on LearnHarness 0.3.7"));
+		assert.ok(!html.includes("show-changelog"), "no link without a place to open");
+		assert.ok(!html.includes("releases/tag"));
 		assert.ok(!html.includes("update-check")); assert.ok(!html.includes("row-auto-update"));
 		assert.ok(!html.includes(MANUAL_UPDATE_HINT)); assert.ok(!html.includes("update-status"));
 	});
@@ -252,6 +255,20 @@ describe("Settings integration", () => {
 		await click(q(host, "toggle-auto-update"));
 		assert.deepEqual(puts, [{ autoUpdate: false, futureSibling: "keep" }]);
 		assert.equal(q(host, "toggle-auto-update")!.getAttribute("aria-checked"), "false");
+	});
+
+	it("General shows the newest changelog version and its link opens What’s new", async () => {
+		bridge();
+		globalThis.fetch = async () => Response.json({ settings: { version: 1 } });
+		const host = await mount(<SettingsDialogBody initialSection="general" onClose={() => {}} />);
+		assert.ok(q(host, "row-version")!.textContent!.includes(`Version ${currentVersion}`));
+		await click(q(host, "show-changelog"));
+		assert.equal(q(host, "settings-nav-whats-new")!.getAttribute("aria-current"), "true");
+		assert.equal(q(host, "row-version"), null);
+		const shown = [...host.querySelectorAll("[data-testid^='changelog-']")];
+		assert.deepEqual(shown.map(item => item.querySelector("h3 span")!.textContent), changelog.map(entry => `Version ${entry.version}`));
+		assert.equal(shown[0]!.querySelectorAll("ul li").length, changelog[0]!.points.length);
+		assert.equal(shown[0]!.querySelector("time")!.textContent, formatChangelogDate(changelog[0]!.date));
 	});
 
 	it("the shell's navigation request opens General, but opening alone never checks", async () => {

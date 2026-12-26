@@ -179,6 +179,11 @@ struct Home: View {
                         Slider(value: $readSize, in: 0.85...1.5, step: 0.05)
                         Toggle("Confidence summary on Today", isOn: $showConfidence)
                     }
+                    Section("About") {
+                        NavigationLink { ChangelogScreen(client: client) } label: {
+                            LabeledContent("What’s new", value: ChangelogScreen.installed)
+                        }
+                    }
                     Section("Paired computer") {
                         Label(Client.host, systemImage: "desktopcomputer")
                         Button("Disconnect", role: .destructive) { signingOut = true }

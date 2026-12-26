@@ -12,6 +12,19 @@ From the Mac's synced main checkout run `bash scripts/deploy-mac.sh`. This build
 - Check `launchctl print gui/$(id -u)/dev.barbar.learningharness.server` and `~/Library/Logs/learningharness.log`. Check the local page at http://127.0.0.1:3180 and verify a remote request to /api/mobile without a token returns 403.
 - Back up the Mac data and sources together. To roll back, stop the agent before restoring a snapshot. Reconcile any newer changes first.
 
+### Version numbers and What’s new
+
+`changelog.json` in the repository root is the list the apps show under **What’s new**. Its newest entry is the version of the release: the Mac shows it in Settings and `ios/testflight.sh` gives it to the TestFlight build. `package.json` keeps the number of the LearnHarness release this app is built on.
+
+Before each release, add one entry at the top in the same commit as the change:
+
+- `version`: the next number. Count the second part up by one, so 1.10 follows 1.9.
+- `date`: the release day as `YYYY-MM-DD`.
+- `points`: one short sentence for each thing the learner can now do or will notice. Leave out internal work.
+- `app`: set it to `true` when the change needs a new TestFlight build, which is any change under `ios/`. Leave it out otherwise.
+
+A release with `app` goes to both the Mac and TestFlight. A release without it only needs the Mac, and paired devices show the new entry at once. `npm test` checks the order and form of the file.
+
 ### Deploying a reviewed revision
 
 Before deploying, compare `git rev-parse 'HEAD^{tree}'` with the reviewed tree and confirm the commit matches remote main. Record the current launch agent’s working directory and retain that release with its `.ready` file. Check free space on the data volume with `df -h ~/.local/share/learnharness`. Allow room for another full release, temporary build files and continued writes to the live library. The script builds again in the final release directory. After startup verify the agent’s working directory, the endpoints above and the effective prompts in the local `/api/settings/prompts` response against the reviewed files. Enabled overrides take precedence.

@@ -30,12 +30,18 @@ TEAM=$(read_field "$MANIFEST" teamId)
 CERT=$(read_field "$MANIFEST" codeSignIdentity)
 PROFILE=$(node -p 'require(process.argv[1]).targets["dev.barbar.learnharness"].name' "$MANIFEST")
 BUILD=${BUILD_NUMBER:-$(date -u +%y%m%d%H%M)}
+# TestFlight shows the number of the newest version in the changelog.
+VERSION=1.0
+if [[ -f ../changelog.json ]]; then
+  VERSION=$(node -p 'require(process.argv[1]).versions[0].version' "$PWD/../changelog.json")
+fi
+[[ "$VERSION" =~ ^[1-9][0-9]*\.[0-9]+$ ]] || { echo "changelog.json needs a version like 1.10 at the top."; exit 2; }
 OUT="$CACHE/releases/$BUILD"
 mkdir -p "$OUT"
 xcodebuild -project LearningHarness.xcodeproj -scheme LearningHarness -destination 'generic/platform=iOS' \
   -configuration Release -derivedDataPath "$CACHE/DerivedData" -archivePath "$OUT/App.xcarchive" \
   LEARNING_HOST="$LEARNING_HOST" LEARNING_PORT="$LEARNING_PORT" LEARNING_PAIRING_ID="$LEARNING_PAIRING_ID" \
-  CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual \
+  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_IDENTITY="$CERT" PROVISIONING_PROFILE_SPECIFIER="$PROFILE" archive
 cat > "$OUT/Export.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
