@@ -43,7 +43,8 @@ import {
 	DEFAULT_SPEECH_INSTRUCTIONS, SPEECH_INSTRUCTIONS_MAX, SPEECH_SPEED_MAX, SPEECH_SPEED_MIN,
 	isSpeechVoice, type SpeechVoice,
 } from "./speech.ts";
-import type { KeyAction } from "./keyboard.ts";
+import { validReading, validKeymap, type ReadingSettings } from "./shared-preferences.ts";
+import type { KeyAction, KeymapOverrides } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
@@ -575,6 +576,8 @@ export interface CompactionSettings {
 export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
+	reading?: ReadingSettings;
+	keyboard?: KeymapOverrides;
 	dictation?: DictationSettings;
 	speech?: SpeechSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
@@ -988,6 +991,8 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	const out: UserSettings = {
 		version: typeof r.version === "number" && Number.isInteger(r.version) && r.version >= 1 ? r.version : CURRENT_SETTINGS_VERSION,
 	};
+	if (validReading(r.reading)) out.reading = r.reading;
+	if (validKeymap(r.keyboard)) out.keyboard = r.keyboard;
 	if (r.general !== null && typeof r.general === "object" && !Array.isArray(r.general)) {
 		out.general = sanitizeGeneral(r.general as Record<string, unknown>);
 	}
@@ -1040,7 +1045,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	// 2026-09-28) — a fossil copy on disk must never resurrect through
 	// reads (and any later write flushes it from the file for good).
 	for (const [key, value] of Object.entries(r)) {
-		if (key === "chat") continue;
+		if (key === "chat" || key === "reading" || key === "keyboard") continue;
 		if (!(key in out)) out[key] = value;
 	}
 	return out;

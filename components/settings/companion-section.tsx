@@ -109,7 +109,7 @@ export function CompanionSection() {
 			{status.enabled && (
 				<SettingsGroup label="iPhone and iPad app">
 					<p className="text-xs text-muted-foreground">
-						Pair the native app to read all sessions, use your tutor and review flashcards.
+						Paired devices can read all sessions and change settings, including providers, plugins and pairing.
 						Keep this computer awake and connected to Tailscale.
 					</p>
 					<SettingsRow label={code || "Mobile access"} hint={code ? "Enter once in the app within five minutes." : "One code per device. Notebook pairing stays unchanged."}>

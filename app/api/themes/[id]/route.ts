@@ -5,7 +5,7 @@
  * every color override stays exactly as it was.
  */
 
-import { isBuiltinThemeId } from "@/src/core";
+import { emit, isBuiltinThemeId } from "@/src/core";
 import { readSettingsRecord, themeStore, writeSettingsRecord } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,7 @@ export async function DELETE(_request: Request, ctx: { params: Promise<{ id: str
 	const theme = themeStore.readTheme(id);
 	if (!theme) return Response.json({ error: `unknown theme "${id}"` }, { status: 404 });
 	themeStore.deleteTheme(id);
+	emit("settings-changed", { resource: "themes" });
 	const record = readSettingsRecord();
 	if (record?.appearance?.theme === id) {
 		writeSettingsRecord({ ...record, appearance: { ...record.appearance, theme: "default" } });

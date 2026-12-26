@@ -1,3 +1,4 @@
+import { emit } from "../core/events.ts";
 /**
  * The auth/keys composition (auth-keys wave, 2026-09-19): the server-side
  * key manager behind GET/PUT/DELETE /api/keys.
@@ -228,6 +229,7 @@ export function saveKey(id: string, value: string): { ok: true; status: AuthKeyS
 		record.fillGap.add(id);
 	}
 	// validateKeyShape guarantees catalog membership, so the row exists.
+	emit("settings-changed", { resource: "keys" });
 	return { ok: true, status: keyStatuses().find((s) => s.id === id)! };
 }
 
@@ -244,6 +246,7 @@ export function deleteKey(id: string): AuthKeyStatus {
 		delete process.env[id];
 		record.fillGap.delete(id);
 	}
+	emit("settings-changed", { resource: "keys" });
 	return keyStatuses().find((s) => s.id === id)!;
 }
 

@@ -105,6 +105,8 @@ struct Home: View {
     @State private var studyError: String?
     @State private var selection: [String] = []
     @State private var showSettings = false
+    @StateObject private var preferences = PreferenceSync()
+    @State private var sizeDraft: Double?
     @AppStorage("showConfidence") private var showConfidence = true
     @AppStorage("paperStyle") private var paperStyle = "system"
     @AppStorage("readSize") private var readSize = 1.0
@@ -150,6 +152,14 @@ struct Home: View {
         .tint(Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark ? .systemTeal : UIColor(red: 0.02, green: 0.42, blue: 0.42, alpha: 1)
         }))
+        .environmentObject(preferences)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await preferences.refresh(client)
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         .preferredColorScheme(paperStyle == "system" ? nil : paperStyle == "dark" ? .dark : .light)
         .task(id: phase == .active && path.isEmpty) {
             guard phase == .active && path.isEmpty else { return }
@@ -169,16 +179,32 @@ struct Home: View {
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 Form {
+                    Section {
+                        NavigationLink {
+                            SharedSettingsScreen(client: client)
+                        } label: {
+                            Label("All settings", systemImage: "slider.horizontal.3")
+                        }
+                    }
                     Section("Reading") {
-                        Picker("Appearance", selection: $paperStyle) {
+                        Picker("Appearance", selection: Binding(get: { paperStyle }, set: { preferences.save(client, ["reading": ["paperStyle": $0]]) })) {
                             Text("System").tag("system")
                             Text("Light").tag("light")
                             Text("Dark").tag("dark")
                         }
-                        Text("Lesson text \(Int((readSize * 100).rounded()))%")
-                        Slider(value: $readSize, in: 0.85...1.5, step: 0.05)
-                        Toggle("Confidence summary on Today", isOn: $showConfidence)
-                    }
+                        Text("Lesson text \(Int(((sizeDraft ?? readSize) * 100).rounded()))%")
+                        Slider(value: Binding(get: { sizeDraft ?? readSize }, set: { sizeDraft = $0 }),
+                               in: 0.85...1.5, step: 0.05) { editing in
+                            if !editing, let value = sizeDraft {
+                                preferences.save(client, ["reading": ["readSize": min(1.5, max(0.85, value))]])
+                            }
+                        }
+                        .onChange(of: preferences.saving) { _, busy in if !busy { sizeDraft = nil } }
+                        Toggle("Confidence summary on Today", isOn: Binding(get: { showConfidence }, set: {
+                            preferences.save(client, ["reading": ["showConfidence": $0]])
+                        }))
+                        if let issue = preferences.error { Text(issue).foregroundStyle(.red) }
+                    }.disabled(preferences.saving)
                     Section("About") {
                         NavigationLink { ChangelogScreen(client: client) } label: {
                             LabeledContent("What’s new", value: ChangelogScreen.installed)
@@ -194,6 +220,7 @@ struct Home: View {
                             }
                     }
                 }.navigationTitle("Study settings")
+                    .task { await preferences.refresh(client) }
                     .toolbar { Button("Done") { showSettings = false } }
             }
         }

@@ -37,7 +37,7 @@ const key = Symbol.for("learnharness.mobile.pairing");
 const pairing = ((globalThis as unknown as Record<symbol, MobilePairing>)[key] ??= new MobilePairing());
 
 export async function mobileAdmin(req: Request) {
-	if (isRemoteRequest(req.headers, new URL(req.url).host)) return mobileError("Desktop only.", 403);
+	if (isRemoteRequest(req.headers, new URL(req.url).host) && !req.headers.has("x-lh-settings-origin")) return mobileError("Desktop only.", 403);
 	const body = await req.json().catch(() => null);
 	const config = companionStore.readConfig();
 	if (body?.revoke === true) {

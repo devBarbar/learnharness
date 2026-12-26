@@ -1,3 +1,4 @@
+import { emit } from "@/src/core";
 /**
  * PUT/DELETE /api/settings/prompts/[...segment] — the override TEXT for
  * one prompt segment (settings-storage wave, 2026-09-19).
@@ -57,6 +58,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ segment: st
 		);
 	}
 	promptOverrides.writeOverride(path, body.text);
+	emit("settings-changed", { resource: "prompts" });
 	return Response.json({ path, text: body.text });
 }
 
@@ -76,5 +78,6 @@ export async function DELETE(_request: Request, ctx: { params: Promise<{ segment
 	promptOverrides.deleteOverride(path);
 	// switchCleared tells the caller their on-switch went off WITH the file
 	// (additive; the GET view derives the same truth from record+file).
+	emit("settings-changed", { resource: "prompts" });
 	return Response.json({ path, deleted: true, switchCleared: hadSwitch });
 }

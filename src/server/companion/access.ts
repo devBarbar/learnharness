@@ -5,7 +5,7 @@
  *   Unchanged — the existing desktop capability check applies to /api.
  * - REMOTE: anything that arrived through `tailscale serve` (or any other
  *   non-loopback route). Native mobile routes use mobileAuthorized separately.
- *   Other remote requests may load ONLY the companion page,
+ *   Paired settings sessions use settings-access.ts. Other remote requests may load ONLY the companion page,
  *   its static assets and the companion API — and the API additionally
  *   needs the companion switched on, the pairing token, and the Tailscale
  *   identity header of the computer's owner.
@@ -76,7 +76,7 @@ export function isRemoteRequest(headers: Headers, urlHost?: string): boolean {
 	return !headers.get("host") && !urlHost;
 }
 
-/** The companion API surface the iPad may call (admin routes are desktop-only). */
+/** The companion API surface the iPad may call (admin routes require desktop or settings access). */
 export function isCompanionApiPath(pathname: string): boolean {
 	return pathname.startsWith("/api/companion/") && !pathname.startsWith("/api/companion/admin/");
 }

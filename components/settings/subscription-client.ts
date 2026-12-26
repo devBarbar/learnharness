@@ -28,6 +28,7 @@ function onChange(hub: Hub, listener: () => void): () => void {
  * same-origin action URL enters app JS; provider URLs remain in the owner.
  * Electron dev has no tabs: its narrow main-process opener performs this step. */
 async function withBrowser<T>(action: () => Promise<Reply<T>>): Promise<T> {
+	if (window.location?.pathname === "/mobile-settings") throw new Error("Complete browser sign-in on the Mac.");
 	const external = window.lh?.subscriptionTransport === "web" ? window.lh.openSubscriptionBrowser : undefined;
 	const tab = external ? null : window.open("about:blank", "_blank");
 	if (!external && !tab) throw new Error("Allow a sign-in tab to open, then try again.");

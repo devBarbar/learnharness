@@ -29,6 +29,9 @@ export function desktopAPIAuthorized(
  * origins or add CORS grants here. A public deployment needs its own access gate. */
 export function subscriptionRequestOrigin(request: Request): string | undefined {
 	try {
+		// Set only by Proxy after checking the paired settings session.
+		const settingsOrigin = request.headers.get("x-lh-settings-origin");
+		if (settingsOrigin && request.headers.has("tailscale-user-login")) return settingsOrigin;
 		const url = new URL(request.url);
 		const host = request.headers.get("host") ?? url.host;
 		const addressed = new URL(`${url.protocol}//${host}`);

@@ -109,7 +109,7 @@ export function UpdateSettings({
 					</Button>
 				))}
 			</SettingsRow>
-			{active && (
+			{(active || (typeof window !== "undefined" && window.location?.pathname === "/mobile-settings")) && (
 				<SettingsRow label="Automatic updates" hint={AUTO_UPDATE_HINT} testid="row-auto-update">
 					<Toggle checked={autoUpdate} label="auto update" onChange={onAutoUpdateChange} />
 				</SettingsRow>

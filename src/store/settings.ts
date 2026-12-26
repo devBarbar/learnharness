@@ -1,3 +1,4 @@
+import { emit } from "../core/events.ts";
 /**
  * Server-side persistence for THE user settings record (settings-storage
  * wave, 2026-09-19): data/settings.json (config.SETTINGS_FILE), under the
@@ -139,6 +140,7 @@ export function writeSettings(raw: unknown): UserSettings {
 	}
 	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
 	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
+	emit("settings-changed", { resource: "record" });
 	return settings;
 }
 

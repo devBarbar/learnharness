@@ -192,6 +192,19 @@ struct Client {
         return try JSONDecoder().decode(type, from: data)
     }
 
+    func preferences(_ patch: [String: Any]?) async throws -> SharedPreferences {
+        var request = URLRequest(url: try Self.url("/api/settings/preferences"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue(token, forHTTPHeaderField: "X-LearnHarness-Mobile")
+        if let patch {
+            request.httpMethod = "PATCH"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: patch)
+        }
+        let (data, response) = try await perform(request)
+        try check(data, response)
+        return try JSONDecoder().decode(SharedPreferences.self, from: data)
+    }
+
     func previewCardFile<T: Decodable>(_ type: T.Type, file: URL) async throws -> T {
         try await upload(type, file: file, query: [:])
     }

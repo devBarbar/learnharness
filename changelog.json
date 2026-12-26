@@ -1,6 +1,14 @@
 {
 	"versions": [
 		{
+			"version": "1.11",
+			"date": "2026-12-26",
+			"app": true,
+			"points": [
+				"Change settings on Mac, Windows, iPad or iPhone and see your changes on your other devices."
+			]
+		},
+		{
 			"version": "1.10",
 			"date": "2026-12-26",
 			"app": true,

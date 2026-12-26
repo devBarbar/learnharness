@@ -56,7 +56,15 @@ function Preview({ theme }: { theme: Theme }) {
 
 /** Save a JSON file through a transient object URL (browser + Electron). */
 function downloadJson(filename: string, data: unknown) {
-	const url = URL.createObjectURL(new Blob([`${JSON.stringify(data, null, "\t")}\n`], { type: "application/json" }));
+	const blob = new Blob([`${JSON.stringify(data, null, "\t")}\n`], { type: "application/json" });
+	if (window.location.pathname === "/mobile-settings" && navigator.share) {
+		const files = [new File([blob], filename, { type: blob.type })];
+		if (navigator.canShare?.({ files })) {
+			void navigator.share({ files }).catch(() => {});
+			return;
+		}
+	}
+	const url = URL.createObjectURL(blob);
 	const a = document.createElement("a");
 	a.href = url;
 	a.download = filename;

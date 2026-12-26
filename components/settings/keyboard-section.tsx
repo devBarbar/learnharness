@@ -1,7 +1,7 @@
 "use client";
 /**
  * The Keyboard section (thin settings wave): view / rebind / reset over
- * core/keyboard.ts's registry. The overrides persist in localStorage
+ * core/keyboard.ts's registry. The server shares overrides. Dispatch reads a local cache
  * (lh:keymap, overrides-only, merged over DEFAULT_BINDINGS), so rebinding
  * is INSTANT — the dispatcher reads the map per keydown, no reload.
  *
@@ -16,7 +16,7 @@
  * Existing core-to-core rebinding behavior is unchanged.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
 import {
@@ -54,7 +54,7 @@ export function nextOverrides(
 	return next;
 }
 
-export function KeyboardSection() {
+export function KeyboardSection({ onSave }: { onSave?: (keyboard: KeymapOverrides) => Promise<void> } = {}) {
 	const controller = useOptionalInteractionLayers();
 	const rootRef = useRef<HTMLDivElement>(null);
 	const [overrides, setOverrides] = useState<KeymapOverrides>({});
@@ -63,18 +63,44 @@ export function KeyboardSection() {
 	const [nonce, setNonce] = useState(0);
 	const revision = useKeymapRevision();
 	const { candidates, rows: pluginRows } = usePluginShortcutRows();
-	const beginRebind = (id: KeymapAction) => { setRebindError(null); setRebinding(id); };
+	const [saving, setSaving] = useState(false);
+	const [saveError, setSaveError] = useState(false);
+	const [chord, setChord] = useState("");
+	const persist = useCallback(async (keyboard: KeymapOverrides) => {
+		setSaving(true);
+		setSaveError(false);
+		try {
+			if (onSave) await onSave(keyboard);
+			saveOverrides(keyboard);
+		} catch { setSaveError(true); }
+		finally { setSaving(false); }
+	}, [onSave]);
+	const beginRebind = (id: KeymapAction) => { setChord(""); setRebindError(null); setRebinding(id); };
 
 	// localStorage is read post-mount (SSR-safe); `nonce` re-reads after writes.
 	useEffect(() => {
 		setOverrides(loadOverrides());
 	}, [nonce, revision]);
 
+	const assign = useCallback((rebinding: KeymapAction, binding: string) => {
+		const next = nextOverrides(loadOverrides(), rebinding, binding);
+		if (rebinding.startsWith("plugin:")) {
+			if (!isPluginShortcutBinding(binding)) { setRebindError("Use a Mod/Alt chord or function key. Escape, Tab and Enter are reserved."); return; }
+			const row = resolvePluginShortcuts(candidates, next, coreShortcutBindings(next)).find(row => row.id === rebinding);
+			if (!row || row.status !== "active") { setRebindError(row?.reason ?? "This plugin action is no longer available."); return; }
+		}
+		setRebindError(null);
+		persist(next);
+		setRebinding(null);
+		setNonce((n) => n + 1);
+	}, [candidates, persist]);
+
 	// The capture listener — only while a rebind is armed.
 	useEffect(() => {
 		if (!rebinding) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
+			if ((e.target as HTMLInputElement | null)?.name === "shortcut" && e.key !== "Escape") return;
 			if (rebinding.startsWith("plugin:") && (e.repeat || e.isComposing || e.keyCode === 229)) return;
 			if (e.key === "Escape") controller?.claimEscape(e);
 			e.preventDefault();
@@ -89,35 +115,37 @@ export function KeyboardSection() {
 			if (e.key === "Control" || e.key === "Meta" || e.key === "Alt" || e.key === "Shift") return;
 			const binding = eventBinding(e);
 			if (!binding) return;
-			const next = nextOverrides(loadOverrides(), rebinding, binding);
-			if (rebinding.startsWith("plugin:")) {
-				if (!isPluginShortcutBinding(binding)) { setRebindError("Use a Mod/Alt chord or function key. Escape, Tab and Enter are reserved."); return; }
-				const row = resolvePluginShortcuts(candidates, next, coreShortcutBindings(next)).find(row => row.id === rebinding);
-				if (!row || row.status !== "active") { setRebindError(row?.reason ?? "This plugin action is no longer available."); return; }
-			}
-			setRebindError(null);
-			saveOverrides(next);
-			setRebinding(null);
-			setNonce((n) => n + 1);
+			assign(rebinding, binding);
 		};
 		window.addEventListener("keydown", onKey, true);
 		return () => window.removeEventListener("keydown", onKey, true);
-	}, [rebinding, controller, candidates]);
+	}, [rebinding, controller, assign]);
 
 	function resetOne(id: KeyAction) {
-		saveOverrides(nextOverrides(loadOverrides(), id, null));
+		persist(nextOverrides(loadOverrides(), id, null));
 		setNonce((n) => n + 1);
 	}
 
 	function resetAll() {
-		saveOverrides({});
+		persist({});
 		setNonce((n) => n + 1);
 	}
 
 	const overridden = (id: KeyAction) => overrides[id] !== undefined;
 
 	return (
-		<>
+		<fieldset disabled={saving} className="contents">
+			{saveError && <p role="alert">Could not save settings. Try again.</p>}
+			{rebinding && <form className="sticky top-0 z-10 flex gap-2 bg-card py-2 pointer-fine:hidden" onSubmit={event => {
+				event.preventDefault();
+				const binding = chord.toLowerCase().trim();
+				if (/^(mod\+)?(alt\+)?(shift\+)?([a-z0-9]+|[^\s])$/.test(binding)) assign(rebinding, binding);
+				else setRebindError("Use a shortcut like mod+shift+k.");
+			}}>
+				<input className="min-w-0 flex-1 rounded border p-2" name="shortcut" aria-label="Shortcut" placeholder="mod+shift+k"
+					autoCapitalize="none" autoCorrect="off" maxLength={100} value={chord} onChange={event => setChord(event.target.value)} />
+				<button type="submit">Save</button>
+			</form>}
 			{rebindError && rebinding && <p role="alert" className="text-xs text-destructive">{rebindError}</p>}
 			{SCOPES.map(({ scope, label }) => {
 				const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
@@ -185,14 +213,14 @@ export function KeyboardSection() {
 						<kbd className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-ui text-xs">{rebinding === row.id ? "Press keys…" : row.binding ? formatBinding(row.binding) : "Unbound"}</kbd>
 						{rebinding === row.id ? <button type="button" onClick={() => { setRebinding(null); setRebindError(null); }} className="text-xs text-muted-foreground">Cancel</button> : <>
 							<button type="button" data-testid={`kbd-rebind-${row.id}`} onClick={() => beginRebind(row.id)} className="text-xs text-muted-foreground hover:underline">Rebind</button>
-							{row.binding && <button type="button" data-testid={`kbd-clear-${row.id}`} onClick={() => { saveOverrides(nextOverrides(loadOverrides(), row.id, "")); setNonce(n => n + 1); }} className="text-xs text-muted-foreground hover:underline">Clear</button>}
-							{overrides[row.id] !== undefined && <button type="button" data-testid={`kbd-reset-${row.id}`} onClick={() => { saveOverrides(nextOverrides(loadOverrides(), row.id, null)); setNonce(n => n + 1); }} className="text-xs text-muted-foreground hover:underline">Reset</button>}
+							{row.binding && <button type="button" data-testid={`kbd-clear-${row.id}`} onClick={() => { persist(nextOverrides(loadOverrides(), row.id, "")); setNonce(n => n + 1); }} className="text-xs text-muted-foreground hover:underline">Clear</button>}
+							{overrides[row.id] !== undefined && <button type="button" data-testid={`kbd-reset-${row.id}`} onClick={() => { persist(nextOverrides(loadOverrides(), row.id, null)); setNonce(n => n + 1); }} className="text-xs text-muted-foreground hover:underline">Reset</button>}
 						</>}
 					</span>
 				</SettingsRow>)}</div>
 			</div>)}
 			<div className="mt-1 flex items-center justify-between">
-				<span className="text-xs text-muted-foreground/70">Stored on this device (lh:keymap) — overrides only.</span>
+				<span className="text-xs text-muted-foreground/70">Desktop shortcuts</span>
 				<button
 					type="button"
 					onClick={resetAll}
@@ -202,6 +230,6 @@ export function KeyboardSection() {
 					Reset all to defaults
 				</button>
 			</div>
-		</>
+		</fieldset>
 	);
 }

@@ -39,6 +39,9 @@ The core event vocabulary plus the namespaced plugin extension channel.
 
 ```ts
 export interface ServerEvents {
+    "settings-changed": {
+        resource: "record" | "keys" | "prompts" | "themes" | "plugins";
+    };
     "turn-started": {
         chatId: string;
     };
@@ -79,6 +82,8 @@ export interface ServerEvents {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- ["settings-changed"](#serverevents-settings-changed)
+- ["settings-changed".resource](#serverevents-settings-changedresource)
 - ["turn-started"](#serverevents-turn-started)
 - ["turn-started".chatId](#serverevents-turn-startedchatid)
 - ["turn-settled"](#serverevents-turn-settled)
@@ -105,6 +110,20 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+
+### ServerEvents "settings-changed"
+
+```ts
+"settings-changed": {
+    resource: "record" | "keys" | "prompts" | "themes" | "plugins";
+};
+```
+
+### ServerEvents "settings-changed".resource
+
+```ts
+resource: "record" | "keys" | "prompts" | "themes" | "plugins";
+```
 
 ### ServerEvents "turn-started"
 

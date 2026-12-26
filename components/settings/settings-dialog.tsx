@@ -59,6 +59,7 @@ import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
+import { ReadingPreferences, savePreference, useSharedSettings } from "./shared-settings";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { CompanionSection } from "./companion-section.tsx";
 import { SpeechSection } from "./speech-section.tsx";
@@ -68,16 +69,13 @@ import { usePlugins } from "@/components/plugins";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 
-/** Owner (2026-09-20): hints earn their place — mechanics-explaining
- *  prose is out; only the keyboard note stays (storage location is a
- *  real question users ask). */
 const SECTIONS = [
 	{ id: "keys", label: "Providers", icon: KeyIcon },
 	{ id: "agent", label: "Agent", icon: BotIcon },
 	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
 	{ id: "speech", label: "Read aloud", icon: Volume2Icon },
-	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
+	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon },
 	{ id: "companion", label: "iPad companion", icon: TabletIcon },
 	{ id: "general", label: "General", icon: SettingsIcon },
 	{ id: "whats-new", label: "What’s new", icon: SparklesIcon },
@@ -122,6 +120,7 @@ export function SettingsDialogProvider({
 	const interactions = useInteractionLayers();
 	const layerId = useId();
 	const writeOrder = useRef(newWriteOrder());
+	useSharedSettings(writeOrder);
 	const [show, setShow] = useState(false);
 	const [landOn, setLandOn] = useState<SectionId>("keys");
 	const [landOnRow, setLandOnRow] = useState<string | null>(null);
@@ -294,10 +293,11 @@ export function SettingsDialogBody({
 	useEffect(() => {
 		const authority = writeOrder.current;
 		const acknowledgedAtRead = authority.acknowledged;
+		const recordAtRead = authority.record;
 		let alive = true;
 		const applyLoaded = (loaded: UserSettings | null, fileAccessError: string | null = null) => {
 			if (!alive) return;
-			const unchanged = authority.acknowledged === acknowledgedAtRead;
+			const unchanged = authority.acknowledged === acknowledgedAtRead && authority.record === recordAtRead;
 			if (unchanged && loaded) {
 				authority.record = loaded;
 				authority.fileAccessError = fileAccessError;
@@ -450,6 +450,10 @@ export function SettingsDialogBody({
 			<div className="flex min-h-0 flex-1">
 				{/* Left nav — mono labels and theme-inherited decorative icons,
 					    active = bg-accent. */}
+				<select aria-label="Settings section" className="mobile-section-picker hidden" value={selected}
+					onChange={event => { setActive(event.target.value as SectionId); contentRef.current?.scrollTo(0, 0); }}>
+					{navSections.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+				</select>
 				<nav
 					aria-label="Settings sections"
 					data-testid="settings-nav"
@@ -516,6 +520,7 @@ export function SettingsDialogBody({
 									title="General"
 									testid="section-general"
 								>
+									<ReadingPreferences reading={record.reading} />
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>
@@ -603,10 +608,9 @@ export function SettingsDialogBody({
 							{active === "keyboard" && (
 								<SettingsSection
 									title="Keyboard"
-									hint="Stored on this device"
 									testid="section-keyboard"
 								>
-									<KeyboardSection />
+									<KeyboardSection onSave={async keyboard => { await savePreference({ keyboard }); }} />
 								</SettingsSection>
 							)}
 							{active === "companion" && (

@@ -14,7 +14,8 @@ struct Conversation: View {
     @State private var showCourse = false
     @State private var choosingTutor = false
     @StateObject private var audio = TutorAudio()
-    @AppStorage("readTutorReplies") private var autoRead = false
+    @EnvironmentObject private var preferences: PreferenceSync
+    private var autoRead: Bool { preferences.autoRead }
     @State private var passage: URL?
     @State private var demo: Session.Entry?
     private var german: Bool {
@@ -211,10 +212,11 @@ struct Conversation: View {
                             Label("Tutor model", systemImage: "cpu")
                             Text(session.tutorModel?.label ?? "Choose a model")
                         }.disabled(session.busy || sending || composing)
-                        Toggle(isOn: $autoRead) {
+                        Toggle(isOn: Binding(get: { autoRead }, set: { preferences.save(client, ["autoRead": $0]) })) {
                             Label("Read new replies aloud", systemImage: "speaker.wave.2")
                             Text("Uses desktop speech settings. API charges may apply.")
-                        }
+                        }.disabled(preferences.saving)
+                        if let issue = preferences.error { Text(issue).foregroundStyle(.red) }
                         if let sources = session.lessonSources, !sources.isEmpty {
                             Button { typing = false; showingSources = true } label: {
                                 Label("Session sources (\(sources.count))", systemImage: "paperclip")

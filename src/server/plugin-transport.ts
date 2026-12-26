@@ -1,3 +1,4 @@
+import { pluginSettingsOperation } from "./companion/settings-access.ts";
 import { isPluginHostError } from "./plugin-host.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { isRemoteRequest } from "./companion/access.ts";
@@ -61,6 +62,7 @@ export function createPluginTransport(deps: { getHost(): Promise<PluginTransport
 		call: (id: string, request: Request) => guarded(async () => {
 			const body = await objectBody(request);
 			if (typeof body.operation !== "string" || !body.operation.trim()) throw new InputError("operation must be a nonempty string");
+			if (request.headers.has("x-lh-settings-origin") && !pluginSettingsOperation(id, body.operation)) return json({ error: "Desktop only." }, 403);
 			const host = await deps.getHost();
 			return json({ result: (await host.call(id, body.operation, body.input)) ?? null });
 		}),

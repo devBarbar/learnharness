@@ -8,6 +8,7 @@ import {
 	mobileNotebookLesson,
 	remotePathAllowed,
 } from "./src/server/companion/access.ts";
+import { SETTINGS_COOKIE, SETTINGS_SECONDS, openSettingsSession, settingsResource, settingsSessionAuthorized } from "./src/server/companion/settings-access.ts";
 import { companionStore } from "./src/store/companion.ts";
 
 function refuse(status: number, error: string) {
@@ -27,12 +28,35 @@ function refuse(status: number, error: string) {
  * independent and both require the owner's Tailscale identity. */
 export function proxy(request: NextRequest) {
 	const { pathname } = request.nextUrl;
-	if (pathname === "/api/mobile" || pathname === "/api/mobile/pair") {
+	if (request.headers.has("x-lh-settings-origin")) return refuse(403, "Invalid request.");
+	if (pathname === "/mobile-settings") {
+		const id = request.method === "GET" && openSettingsSession(request.headers, companionStore.readConfig());
+		if (!id) return refuse(403, "Pair this device again.");
+		const headers = new Headers(request.headers);
+		headers.delete("x-learnharness-mobile");
+		const response = NextResponse.next({ request: { headers } });
+		response.cookies.set(SETTINGS_COOKIE, id, { httpOnly: true, secure: true, sameSite: "strict", path: "/", maxAge: SETTINGS_SECONDS });
+		response.headers.set("Cache-Control", "private, no-store");
+		response.headers.set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; form-action 'none'");
+		return response;
+	}
+	if (pathname === "/api/mobile" || (pathname === "/api/settings/preferences" && request.headers.has("x-learnharness-mobile")) || pathname === "/api/mobile/pair") {
 		return mobileAuthorized(request.headers, companionStore.readConfig(), pathname.endsWith("/pair"))
 			? NextResponse.next()
 			: refuse(403, "Pair this device in Settings → iPad companion using your own Tailscale account.");
 	}
 	if (isRemoteRequest(request.headers, request.nextUrl.host)) {
+		const id = request.cookies.get(SETTINGS_COOKIE)?.value;
+		if (id && settingsResource(request.method, pathname)) {
+			const config = companionStore.readConfig();
+			if (!settingsSessionAuthorized(request, id, config)) return refuse(403, "Reopen Settings to reconnect.");
+			const headers = new Headers(request.headers);
+			headers.delete("cookie");
+			headers.set("x-lh-settings-origin", new URL(config.url!).origin);
+			const response = NextResponse.next({ request: { headers } });
+			response.headers.set("Cache-Control", "private, no-store");
+			return response;
+		}
 		if (!remotePathAllowed(pathname)) return refuse(404, "Not found.");
 		if (isCompanionApiPath(pathname) && request.headers.has("x-learnharness-mobile")) {
 			return mobileNotebookLesson(request, companionStore.readConfig())

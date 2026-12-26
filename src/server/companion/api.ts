@@ -72,7 +72,7 @@ function targetChat(req: Request, requested: unknown): { chatId: string } | Resp
 	return { chatId };
 }
 
-// ─── admin (desktop only: proxy.ts keeps remote callers out) ───────────────
+// ─── admin (desktop or owner-paired Settings session, checked in proxy.ts) ───────────────
 
 export async function companionAdminStatus(): Promise<Response> {
 	return json(await companionStatus());

@@ -1,0 +1,42 @@
+html.mobile-settings {
+	--font-jetbrains: ui-monospace, Menlo, monospace;
+	--font-sans3: system-ui, sans-serif;
+	-webkit-text-size-adjust: 100%;
+}
+.mobile-settings [data-testid="settings-dialog"] {
+	width: 100%;
+	height: 100dvh;
+	max-width: none;
+	max-height: none;
+	border: none;
+	border-radius: 0;
+}
+.mobile-settings [data-testid="settings-dialog"] > header { display: none; }
+.mobile-settings [data-testid="settings-nav"] button { min-height: 44px; }
+.mobile-settings .settings-row { flex-wrap: wrap; gap: .6rem; min-height: 44px; }
+.mobile-settings .settings-row > * { max-width: 100%; }
+.mobile-settings .settings-row > span:first-child { flex: 1 1 9rem; }
+.mobile-settings :is(input:not([type="range"]),textarea,select) { font-size: 16px; }
+.mobile-settings :is(input,textarea,select,button) { touch-action: manipulation; }
+.mobile-settings [data-testid="settings-content"] { overflow-wrap: anywhere; }
+.mobile-settings [data-testid="settings-content"] :is(button:not([role="switch"]), input:not([type="range"])) { min-height: 36px; }
+.mobile-settings [data-testid="group-colors"] .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.mobile-settings [data-testid="row-theme"] .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+@media (max-width: 760px) {
+	.mobile-settings [data-testid="settings-dialog"] > div { flex-direction: column; }
+	.mobile-settings [data-testid="settings-nav"] { display: none; }
+	.mobile-settings .mobile-section-picker {
+		display: block;
+		flex: none;
+		margin: .75rem 1rem;
+		padding: .65rem;
+		background-color: var(--background);
+		border: 1px solid var(--border);
+		border-radius: .6rem;
+		font-weight: 600;
+	}
+	.mobile-settings [data-testid="settings-content"] section { padding: .5rem 1rem 2rem; }
+	.mobile-settings [data-testid="settings-content"] :is(.flex, input, button, select) { max-width: 100%; }
+	.mobile-settings [data-testid="settings-content"] .settings-row > .flex { flex-wrap: wrap; }
+	.mobile-settings [role="dialog"]:not([data-testid="settings-dialog"]) { max-width: 96vw; }
+}
