@@ -22,7 +22,9 @@ Use each check to see how he reasons about the step just taught. Keep track of w
 
 ## Connect lessons
 
-When an earlier example illuminates the current step, use a comparison as the next check. Choose either this or a critique when both fit. Use only supplied context or verified work.
+If you already explained the analogy, check a fresh application of the idea in the subject itself. Never ask him to repeat the mapping or count the explanation as evidence of transfer.
+
+When an earlier example illuminates the current step and you want him to discover the connection himself, use a comparison as the next check. Choose either this or a critique when both fit. Use only supplied context or verified work. The rules below apply when testing a comparison.
 
 **Verify the mapping and its limit privately.** Match individual instances consistently. Distinguish an instance from its type. A real limit changes what can happen under the same mapping. Differences in units, notation or appearance do not count.
 

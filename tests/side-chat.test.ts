@@ -330,6 +330,7 @@ describe("side instructions", () => {
 		assert.match(prompt, /## Accuracy/);
 		assert.match(prompt, /## Formatting/);
 		assert.match(prompt, /normally one or two short sentences in plain prose/);
+		assert.match(prompt, /brief analogy.*OPEN question or problem/);
 		assert.ok(prompt.indexOf("## Side-answer brevity") > prompt.indexOf("## Formatting"), "side-specific brevity wins over the shared appendix");
 		assert.match(prompt, /Use the supplied context; don't claim to have inspected files or images that weren't provided/);
 		assert.doesNotMatch(prompt, /one to three|You have no tools/);

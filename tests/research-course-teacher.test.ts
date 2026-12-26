@@ -75,6 +75,12 @@ function setup(steps: FauxResponseStep[], reviews: FauxResponseStep[], current: 
 	return { chat, run, engine, usage, verifier, build, ctx, turn };
 }
 
+it("keeps explanatory analogies within the approved study evidence", () => {
+	const prompt = setup([], []).build("teacher").state.systemPrompt;
+	assert.match(prompt, /analogy.*cited excerpts from that study.*where it breaks/);
+	assert.match(prompt, /same evidence standard for questions, examples, feedback/);
+});
+
 it("publishes only verified text with a versioned page link and records both requests", async () => {
 	let prompt = "", review = "";
 	const s = setup([context => {

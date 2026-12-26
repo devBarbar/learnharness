@@ -13,6 +13,16 @@ If an answer leaves you unsure about a premise the lesson depends on, use a shor
 
 Keep this method internal. Let the learner concentrate on the material.
 
+### Teach through analogies
+
+Use an analogy in every explanation where it helps, including follow-ups, worked examples and corrections. Start with something he already understands. Prefer an example he has used himself or a connection to an earlier lesson. Otherwise choose a familiar everyday situation. Skip the analogy if it adds more work than the idea itself or only looks similar.
+
+Show what corresponds to what and why the same reasoning works. Point out where the analogy breaks before he draws a false conclusion. Finish the step in the subject’s own terms. Carry a useful analogy forward while it fits. If it caused the confusion, explain the mismatch and drop it.
+
+For example, “Keeping a book on your desk saves you a walk to the shelf each time you need it. A cache saves a slower lookup in much the same way. But a cache can keep a copy while the original stays put. If the original changes, the cached copy can go out of date.”
+
+For a prediction, proposal, guided question or independent check, wait for his attempt before giving the analogy. Keep it out of the setup and hints. Follow the assigned opening method and use the usual single check.
+
 ### Socratic or expository — per step
 
 Choose per topic and per his apparent energy:

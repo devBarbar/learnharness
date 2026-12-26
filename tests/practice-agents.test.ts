@@ -374,6 +374,20 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.match(teacher, /nothing to rush/, "the goal reiteration composes");
 	});
 
+	it("teaches through analogies without giving away a comparison or an independent attempt", () => {
+		for (const memory of [false, true]) {
+			const teacher = composeInstructions("teacher", {}, memory);
+			assert.match(teacher, /Use an analogy in every explanation where it helps/);
+			assert.match(teacher, /what corresponds to what.*where the analogy breaks.*in the subject’s own terms/);
+			assert.match(teacher, /wait for his attempt before giving the analogy/);
+			assert.match(teacher, /already explained the analogy.*fresh application/);
+		}
+		for (const kind of ["prober", "practice"] as const) {
+			assert.doesNotMatch(composeInstructions(kind), /Use an analogy in every explanation/);
+		}
+		assert.match(composeInstructions("practice"), /After unaided success.*use a brief analogy/);
+	});
+
 	it("keeps open proposals in Teach and protects independent work in Practice", () => {
 		const teacher = composeInstructions("teacher");
 		assert.match(teacher, /Respect a request for direct explanation/);
