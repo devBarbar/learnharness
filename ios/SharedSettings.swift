@@ -9,6 +9,7 @@ struct SharedPreferences: Decodable {
     }
     let reading: Reading
     let autoRead: Bool
+    let expandWhy: Bool?
 }
 
 @MainActor
@@ -52,6 +53,7 @@ final class PreferenceSync: ObservableObject {
             defaults.set(result.reading.paperStyle ?? "system", forKey: "paperStyle")
             defaults.set(result.reading.readSize ?? 1, forKey: "readSize")
             defaults.set(result.reading.showConfidence ?? true, forKey: "showConfidence")
+            defaults.set(result.expandWhy ?? false, forKey: "expandWhy")
             autoRead = result.autoRead
             error = nil
         } catch {

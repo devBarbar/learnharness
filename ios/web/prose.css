@@ -7,6 +7,12 @@ main { display: flex; flex-direction: column; gap: 22px; }
 .figure { font-size: .9em; text-align: center; }
 .feedback, .solution, .question, .problem { border-radius: 16px; padding: 1em; background: rgba(96,129,159,.09); }
 .feedback, .solution { border-left: 3px solid var(--accent); background: rgba(35,172,184,.08); }
+.feedback[data-disclosure] { padding-block: 0; }
+.feedback button { display: flex; align-items: center; gap: .55em; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--accent); font: 600 .86em -apple-system, sans-serif; }
+.feedback button::before { content: ""; width: .45em; height: .45em; border-right: 2px solid; border-bottom: 2px solid; transform: rotate(-45deg); }
+.feedback button[aria-expanded=true]::before { transform: rotate(45deg); }
+.feedback button:active { opacity: .6; }
+.feedback[data-disclosure] > div { padding-bottom: 1em; }
 .assistant { line-height: 1.57; }
 .user { border-bottom-right-radius: 5px !important; }
 section { min-width: 0; }

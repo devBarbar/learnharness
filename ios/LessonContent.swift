@@ -9,7 +9,8 @@ struct ContentHeight: PreferenceKey {
 struct Prose: View {
     let entries: [Session.Entry]
     @State private var height: CGFloat = 1
-    // What the lesson scrolls along with. A demo that grows while in use changes only the height.
+    @AppStorage("expandWhy") private var expandWhy = false
+    // Follow new messages, but keep the reading position during local interactions.
     @State private var followed: CGFloat = 1
     @State private var failed = false
 
@@ -30,7 +31,8 @@ struct Prose: View {
         if failed {
             Text(entries.map(\.text).joined(separator: "\n\n")).textSelection(.enabled)
         } else {
-            LessonContent(document: .prose(entries), onListen: onListen, onDemo: onDemo, onPassage: onPassage, onHeight: { next, follow in
+            LessonContent(document: .prose(entries), expandFeedback: UIDevice.current.userInterfaceIdiom == .phone ? expandWhy : nil,
+                          onListen: onListen, onDemo: onDemo, onPassage: onPassage, onHeight: { next, follow in
                 height = next
                 if follow { followed = next }
             }, onError: { failed = true })
@@ -76,6 +78,7 @@ struct LessonContent: UIViewRepresentable {
 
     let document: Document
     var compact = false
+    var expandFeedback: Bool?
     var onStudy: (() -> Void)?
     var onListen: ((String) -> Void)?
     var onDemo: ((String) -> Void)?
@@ -110,7 +113,7 @@ struct LessonContent: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
-        let changed = coordinator.parent.document != document || coordinator.parent.size != size
+        let changed = coordinator.parent.document != document || coordinator.parent.size != size || coordinator.parent.expandFeedback != expandFeedback
         coordinator.parent = self
         if changed { coordinator.render(view) }
     }
@@ -165,8 +168,9 @@ struct LessonContent: UIViewRepresentable {
         func render(_ view: WKWebView) {
             guard ready else { return }
             do {
-                let arguments: [String: Any] = ["content": try parent.document.payload(), "size": Double(parent.size), "compact": parent.compact]
-                view.callAsyncJavaScript("window.render(content, size, compact)", arguments: arguments, in: nil, in: .page) { [weak self] result in
+                let arguments: [String: Any] = ["content": try parent.document.payload(), "size": Double(parent.size), "compact": parent.compact,
+                                                "expandFeedback": parent.expandFeedback as Any? ?? NSNull()]
+                view.callAsyncJavaScript("window.render(content, size, compact, expandFeedback)", arguments: arguments, in: nil, in: .page) { [weak self] result in
                     if case .failure = result { self?.parent.onError() }
                 }
             } catch { parent.onError() }
@@ -193,7 +197,7 @@ struct LessonContent: UIViewRepresentable {
             }
             let resized = message.body as? [String: Any]
             guard let height = (resized?["height"] ?? message.body) as? Double, height.isFinite else { return }
-            parent.onHeight(max(1, CGFloat(height)), resized?["demo"] as? Bool != true)
+            parent.onHeight(max(1, CGFloat(height)), resized?["preservePosition"] as? Bool != true)
         }
     }
 }

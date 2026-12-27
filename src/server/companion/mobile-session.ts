@@ -48,7 +48,8 @@ export function mobileMath(text: string) {
 	}).join("");
 }
 
-type MobileItem = { role: string; text: string; image?: string; speechKey?: string; demo?: { id: string; html: string } };
+type FeedbackDetail = { id: string; kind: "why" | "answer" };
+type MobileItem = { role: string; text: string; feedback?: FeedbackDetail; image?: string; speechKey?: string; demo?: { id: string; html: string } };
 
 /** A finished demo or figure. The builder's notes and the job stay on the desktop. */
 function artifactItem(chat: ChatRecord, id: string, kind: string, result: unknown): MobileItem | undefined {
@@ -74,11 +75,11 @@ function artifactItem(chat: ChatRecord, id: string, kind: string, result: unknow
 export function mobileSession(chat: ChatRecord, tutorTexts?: Map<string, string>) {
 	const readOnly = isCourseHistory(chat.course);
 	const items: MobileItem[] = [];
-	function add(role: string, text: unknown) {
+	function add(role: string, text: unknown, feedback?: FeedbackDetail) {
 		if (typeof text !== "string" || !text.trim()) return;
 		const key = role === "assistant" ? speechKey(text) : undefined;
 		if (key) tutorTexts?.set(key, text);
-		items.push({ role, text: mobileMath(text), ...(key ? { speechKey: key } : {}) });
+		items.push({ role, text: mobileMath(text), ...(feedback ? { feedback } : {}), ...(key ? { speechKey: key } : {}) });
 	}
 	const problem = activeProblemOf(chat.messages);
 	const current = pending(chat);
@@ -121,7 +122,10 @@ export function mobileSession(chat: ChatRecord, tutorTexts?: Map<string, string>
 					const labels = answer.options?.filter(o => answer.correctIndices?.includes(o.index)).map(o => o.label);
 					add("feedback", answer.correct ? "Correct" : labels?.length ? "Correct answer: " + labels.join(", ") : "Incorrect");
 				}
-				add("feedback", answer.explanation ?? answer.committed);
+				add("feedback", answer.explanation ?? answer.committed, {
+					id: `${part.sourceMessageId}:${part.sourceContentIndex}`,
+					kind: answer.explanation != null ? "why" : "answer",
+				});
 			}
 		}
 	}

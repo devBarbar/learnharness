@@ -84,7 +84,24 @@ test("a mobile quiz is graded on the host and hidden feedback appears only after
 	assert.equal(input.answer.confidence, 90);
 	chat.messages.push(newAnswerResult("one", "probe", input.answer));
 	assert.equal(mobileInput(chat, req), undefined);
-	assert.match(JSON.stringify(mobileSession(chat)), /hidden feedback/);
+	assert.deepEqual(mobileSession(chat).items.slice(-2), [
+		{ role: "feedback", text: "Correct" },
+		{ role: "feedback", text: "hidden feedback", feedback: { id: "msg:0", kind: "why" } },
+	]);
+});
+
+test("only the submitted model answer folds, including when a score arrives later", () => {
+	const chat = lesson("explain", { type: "check", nodeId: "a", question: "Explain it", correctAnswer: "Model text" });
+	assert.doesNotMatch(JSON.stringify(mobileSession(chat)), /Model text/);
+	const input = mobileInput(chat, { revision: revision(chat), action: "answer", target: "one", text: "My attempt" });
+	assert.ok(input?.type === "answer");
+	const result = newAnswerResult("one", "explain", input.answer);
+	chat.messages.push(result);
+	const expected = { role: "feedback", text: "Model text", feedback: { id: "msg:0", kind: "answer" } };
+	assert.deepEqual(mobileSession(chat).items.at(-1), expected);
+	chat.messages.push({ role: "toolResult", id: "grade", toolCallId: "g", toolName: "grade_recall", isError: false,
+		timestamp: result.timestamp + 1, content: [], details: { answerId: result.id, grade: "partial", scorePercent: 50 } });
+	assert.deepEqual(mobileSession(chat).items.slice(-2), [{ role: "feedback", text: "Tutor score 50%" }, expected]);
 });
 
 test("confidence history excludes predictions, never equates plan ids with graph ids and ignores ambiguous anchors", () => {

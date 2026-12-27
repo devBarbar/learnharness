@@ -1,9 +1,11 @@
-import { patchPreferences, type UserSettings } from "@/src/core";
+import { patchPreferences, resolveExpandByDefault, type UserSettings } from "@/src/core";
 import { readSettingsSnapshot, writeSettingsRecord } from "@/src/server";
 
 function preferences(record: UserSettings | null) {
-	return Response.json({ reading: record?.reading ?? {}, autoRead: record?.speech?.autoRead ?? false, keyboard: record?.keyboard },
-		{ headers: { "Cache-Control": "no-store" } });
+	return Response.json({
+		reading: record?.reading ?? {}, autoRead: record?.speech?.autoRead ?? false, keyboard: record?.keyboard,
+		expandWhy: resolveExpandByDefault(record?.appearance?.expandByDefault).why,
+	}, { headers: { "Cache-Control": "no-store" } });
 }
 
 export function GET() {

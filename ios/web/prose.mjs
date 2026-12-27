@@ -2,13 +2,13 @@ import { markdown } from "./markdown.mjs";
 import { INITIAL_DEMO_BRIDGE_STATE, reduceDemoBridgeState } from "../../src/core/demo-bridge.ts";
 
 const root = document.querySelector("main");
-let reported, rendered = 0;
-// The lesson follows new content to its end. It stays put when a demo grows under the learner's finger.
-const measure = demo => {
+let reported, rendered = 0, preservePosition = false;
+// The lesson follows new content to its end. Local interactions resize the page in place.
+const measure = (preserve = preservePosition) => {
 	const height = Math.ceil(root.getBoundingClientRect().height);
 	if (height === reported) return;
 	reported = height;
-	window.webkit.messageHandlers.height.postMessage(demo === true ? { height, demo } : height);
+	window.webkit.messageHandlers.height.postMessage(preserve ? { height, preservePosition: true } : height);
 };
 new ResizeObserver(() => measure()).observe(root);
 
@@ -47,24 +47,61 @@ function demoFrame(demo, title) {
 	return [frame, problem, enlarge];
 }
 
+// A score can arrive later and shift the answer to a different transcript index.
+const overrides = new Map();
+let feedbackDefault;
+function feedbackToggle(section, feedback, text) {
+	const why = feedback.kind === "why";
+	const button = document.createElement("button");
+	button.type = "button";
+	const body = document.createElement("div");
+	function show(open) {
+		button.textContent = why ? (open ? "Hide why" : "Why") : (open ? "Hide model answer" : "Model answer");
+		button.setAttribute("aria-expanded", String(open));
+		if (open && !body.hasChildNodes()) body.innerHTML = markdown(text);
+		body.hidden = !open;
+	}
+	show(overrides.get(feedback.id) ?? feedbackDefault);
+	button.addEventListener("click", () => {
+		const open = body.hidden;
+		overrides.set(feedback.id, open);
+		show(open);
+		preservePosition = true;
+		measure();
+	});
+	section.dataset.disclosure = feedback.kind;
+	section.append(button, body);
+}
+
 // Keep unchanged transcript nodes when a new message arrives.
-window.render = (entries, size) => {
+window.render = (entries, size, _compact, expandFeedback) => {
+	preservePosition = feedbackDefault !== undefined && feedbackDefault !== expandFeedback;
+	if (feedbackDefault !== expandFeedback) overrides.clear();
+	feedbackDefault = expandFeedback;
 	document.documentElement.style.fontSize = size + "px";
 	rendered = performance.now();
-	entries.forEach(({ role, text, image, speechKey, demo }, index) => {
+	entries.forEach(({ role, text, image, speechKey, demo, feedback }, index) => {
 		const old = root.children[index];
-		if (old?.source === text && old.figure === image && old.className === role && old.speechKey === speechKey && old.demo === demo?.id) return;
+		const detail = typeof expandFeedback === "boolean" ? feedback : undefined;
+		if (old?.source === text && old.figure === image && old.className === role && old.speechKey === speechKey && old.demo === demo?.id &&
+			old.feedbackId === detail?.id && (!detail || (old.dataset.disclosure === detail.kind && old.expandFeedback === expandFeedback))) return;
 		const section = document.createElement("section");
 		section.className = role;
 		section.source = text;
 		section.figure = image;
 		section.demo = demo?.id;
+		if (old) old.replaceWith(section);
+		else root.append(section);
+		if (detail) {
+			section.feedbackId = detail.id;
+			section.expandFeedback = expandFeedback;
+			feedbackToggle(section, detail, text);
+			return;
+		}
 		if (role === "demo" && demo) {
 			const title = document.createElement("header");
 			title.textContent = text;
 			section.append(title, ...demoFrame(demo, text));
-			if (old) old.replaceWith(section);
-			else root.append(section);
 			return;
 		}
 		if (role === "figure" && /^data:image\/(?:(?:png|jpeg);base64|svg\+xml;charset=utf-8),/.test(image)) {
@@ -94,8 +131,6 @@ window.render = (entries, size) => {
 			});
 			section.append(button);
 		}
-		if (old) old.replaceWith(section);
-		else root.append(section);
 	});
 	while (root.children.length > entries.length) root.lastChild.remove();
 	measure();

@@ -40,11 +40,15 @@ struct Session: Decodable {
     struct CourseBinding: Decodable { let courseId: String; let lessonId: String? }
     let course: CourseBinding?
     let readOnly: Bool?
+    struct FeedbackDetail: Codable, Equatable {
+        let id, kind: String
+    }
     struct Entry: Codable, Equatable {
         let role, text: String
         var image: String? = nil
         var speechKey: String? = nil
         var demo: Demo? = nil
+        var feedback: FeedbackDetail? = nil
     }
     struct Demo: Codable, Equatable, Identifiable {
         let id: String

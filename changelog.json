@@ -1,6 +1,14 @@
 {
 	"versions": [
 		{
+			"version": "1.14",
+			"date": "2026-12-27",
+			"app": true,
+			"points": [
+				"On iPhone, tap to show or hide quiz explanations and model answers."
+			]
+		},
+		{
 			"version": "1.13",
 			"date": "2026-12-26",
 			"points": [
