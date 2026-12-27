@@ -364,6 +364,36 @@ test("flashcard totals leave out archived ideas and deleted cards", () => {
 	assert.deepEqual(cards, { active: 3, rated: 2, again: 1, reviews: 11 });
 });
 
+test("the teaching guide compares both openings without changing the session", async () => {
+	const session = sessionProgress(chat, [], 0);
+	const requests: string[] = [];
+	const f = await mountPluginChrome({ activate() {} }, <SessionEvidenceButton chatId={chat.id} />, {
+		pathname: "/", fetch: async (_url, init) => {
+			requests.push(init?.method ?? "GET");
+			return Response.json({ ...session, teaching: { ...session.teaching, mode: "guided" } });
+		},
+	});
+	try {
+		const progress = document.querySelector("dialog")!;
+		progress.showModal = () => { progress.open = true; };
+		await f.click(document.querySelector<HTMLButtonElement>('button[aria-label="Session progress"]')!);
+		const guide = progress.querySelector<HTMLDialogElement>('dialog[aria-label="Compare teaching styles"]')!;
+		guide.showModal = () => { guide.open = true; };
+		guide.close = () => { guide.open = false; };
+		await f.click(progress.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!);
+		assert.ok(guide.open);
+		assert.match(guide.textContent!, /Current setting · Guided questions/);
+		assert.equal(guide.querySelectorAll("blockquote").length, 2);
+		for (const text of ["Worked examples", "Guided questions", "Usual tutoring", "Compare both", "24 hours"]) {
+			assert.ok(guide.textContent!.includes(text));
+		}
+		await f.click(guide.querySelector("button")!);
+		assert.ok(progress.open && !guide.open);
+		assert.equal(progress.querySelector('[aria-pressed="true"]')?.textContent, "Guided questions");
+		assert.deepEqual(requests, ["GET"]);
+	} finally { await f.close(); }
+});
+
 test("a session shows its saved checks and starts the next one in place", async () => {
 	const session = sessionProgress(chat, [cold, guided, apply], 9 * day);
 	let started = 0;

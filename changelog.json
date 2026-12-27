@@ -1,6 +1,14 @@
 {
 	"versions": [
 		{
+			"version": "1.15",
+			"date": "2026-12-27",
+			"app": true,
+			"points": [
+				"Compare teaching styles with examples in session progress."
+			]
+		},
+		{
 			"version": "1.14",
 			"date": "2026-12-27",
 			"app": true,

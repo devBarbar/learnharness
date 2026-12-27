@@ -276,26 +276,117 @@ struct ProgressDetails: View {
 
 let progressGuide = "After coaching, try a fresh problem. Your results set the next gap. With a target date, the final check falls on the day before. Scores are tutor estimates. Change requires a starting check before practice and fresh attempts without recorded help. Other study may affect results."
 
+private enum TeachingMode: String, CaseIterable {
+    case usual, compare, example, guided
+
+    var title: String {
+        switch self {
+        case .usual: "Usual tutoring"
+        case .compare: "Compare both"
+        case .example: "Worked examples"
+        case .guided: "Guided questions"
+        }
+    }
+
+    static func title(for key: String) -> String { Self(rawValue: key)?.title ?? key }
+}
+
+private struct TeachingStyles: View {
+    let mode: String
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(spacing: 12) {
+                    Text("Current setting · \(TeachingMode.title(for: mode))").font(.subheadline).foregroundStyle(.secondary)
+                    HStack(spacing: 16) {
+                        pencils(3, "€6")
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                        pencils(5, "?")
+                    }.accessibilityHidden(true).dynamicTypeSize(...DynamicTypeSize.large)
+                    Text("Three pencils cost €6. What do five cost?")
+                        .font(.system(.title2, design: .serif, weight: .bold)).multilineTextAlignment(.center)
+                }.frame(maxWidth: .infinity)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 600 : 300),
+                                              spacing: 14, alignment: .top)], spacing: 14) {
+                    style(.example, "book", .teal, "The tutor shows the steps.",
+                          "“€6 ÷ 3 gives €2 per pencil. Five pencils cost 5 × €2 = €10.”",
+                          "Choose this when you’re unsure how to start. You’ll try a different problem next.")
+                    style(.guided, "bubble.left.and.bubble.right", .indigo, "You work out the key step.",
+                          "“If three pencils cost €6, how could you find the price of just one?”",
+                          "Choose this when you want a nudge. The tutor waits for your answer before explaining.")
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("When does the setting apply?").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("It affects only the first coaching step after the tutor grades your first written answer on a new topic. Skipped or assisted attempts don’t qualify.")
+                }
+                Divider()
+                note("sparkles", TeachingMode.usual.title, "Let the tutor decide how to begin each topic. This is the default.")
+                note("shuffle", TeachingMode.compare.title, "The tutor alternates styles across eligible topics in this session. Only this setting adds topics to your comparison.")
+                note("clock", "Reading your results", "Session progress counts the first eligible unaided check per topic after a gap of at least 24 hours. Untested topics stay out of the score. Different starting points and topic difficulty can affect the comparison.")
+            }.frame(maxWidth: 760).padding(20).frame(maxWidth: .infinity)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Teaching styles").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func pencils(_ count: Int, _ price: String) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: -8) {
+                ForEach(0..<count, id: \.self) { _ in
+                    Image(systemName: "pencil").rotationEffect(.degrees(-45)).foregroundStyle(.orange)
+                }
+            }
+            Text(price).bold()
+        }.font(.title3)
+    }
+
+    private func style(_ key: TeachingMode, _ symbol: String, _ color: Color, _ lead: String, _ quote: String, _ use: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(key.title, systemImage: symbol).font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Text(lead).foregroundStyle(.secondary)
+            }
+            Text(quote).padding(.leading, 14)
+                .overlay(alignment: .leading) { Capsule().fill(color).frame(width: 3) }
+            Text(use).font(.subheadline)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func note(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                Text(detail)
+            }
+        } icon: { Image(systemName: symbol).foregroundStyle(.secondary) }
+    }
+}
+
 private struct TeachingExperiment: View {
     let report: SessionProgress.Teaching
+    let disabled: Bool
     let choose: (String) -> Void
-    private let modes = ["usual", "compare", "example", "guided"]
-    private let labels = ["usual": "Usual tutoring", "compare": "Compare both",
-                          "example": "Worked examples", "guided": "Guided questions"]
 
     var body: some View {
         Section("Teaching experiment") {
             Picker("Method", selection: Binding(get: { report.mode }, set: choose)) {
-                ForEach(modes, id: \.self) { mode in Text(labels[mode] ?? mode).tag(mode) }
-            }.pickerStyle(.menu)
-            Text("Compare both to alternate worked examples and guided questions after the first written check of each new topic. Keep either method for this session or return to usual tutoring.")
-                .font(.footnote).foregroundStyle(.secondary)
+                ForEach(TeachingMode.allCases, id: \.rawValue) { mode in Text(mode.title).tag(mode.rawValue) }
+            }.pickerStyle(.menu).disabled(disabled)
+            NavigationLink {
+                TeachingStyles(mode: report.mode)
+            } label: {
+                Label("Compare teaching styles", systemImage: "book")
+            }
             if report.mode == "compare" || !report.trials.isEmpty {
                 Text("Solved independently after 24+ hours").font(.subheadline.bold())
                 ForEach(report.rows, id: \.method) { row in
                     let result = row.scored > 0 ? "\(row.solved) of \(row.scored)" : "No results yet"
                     VStack(alignment: .leading, spacing: 6) {
-                        LabeledContent(labels[row.method] ?? row.method, value: "\(result) · \(row.total - row.scored) untested")
+                        LabeledContent(TeachingMode.title(for: row.method), value: "\(result) · \(row.total - row.scored) untested")
                             .font(.subheadline)
                         if row.scored > 0, let value = row.efficiency { LearningEfficiency(value: value, compact: true) }
                     }
@@ -307,7 +398,7 @@ private struct TeachingExperiment: View {
                         ForEach(report.trials) { trial in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(trial.title).font(.subheadline.bold())
-                                Text("\(labels[trial.method] ?? trial.method) · Started at \(trial.baseline)%")
+                                Text("\(TeachingMode.title(for: trial.method)) · Started at \(trial.baseline)%")
                                 if let result = trial.result {
                                     Text("\(result.score)% after \(result.hours) h · \(result.independent ? "Solved" : "Needs work")")
                                 } else { Text("No delayed result") }
@@ -342,9 +433,9 @@ struct LessonProgressSheet: View {
                         }
                     }.disabled(saving)
                     if let report = progress.teaching {
-                        TeachingExperiment(report: report) { mode in
+                        TeachingExperiment(report: report, disabled: saving || target != progress.targetDate) { mode in
                             Task { await save(progress, mode: mode) }
-                        }.disabled(saving || target != progress.targetDate)
+                        }
                     }
                     if saving { ProgressView("Saving…") }
                     if let saveError { Text(saveError).foregroundStyle(.red) }

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CalendarDays } from "lucide-react";
+import { TeachingStyles, teachingLabels as labels } from "./teaching-styles";
 import { LearningEfficiency } from "./learning-efficiency";
 import { studyDate, type SessionProgress, type TeachingMode } from "@/src/core";
 
@@ -23,18 +24,14 @@ export function SessionTarget({ value, change, disabled }: {
 	</div>;
 }
 
-const labels = {
-	usual: "Usual tutoring", compare: "Compare both", example: "Worked examples", guided: "Guided questions",
-} satisfies Record<TeachingMode, string>;
-
 function TeachingExperiment({ report, choose, disabled }: {
 	report: SessionProgress["teaching"]; choose: (mode: TeachingMode) => void; disabled: boolean;
 }) {
-	return <fieldset disabled={disabled} className="mt-4 min-w-0 border-t pt-2">
+	return <fieldset className="mt-4 min-w-0 border-t pt-2">
 		<legend className="pr-2 font-semibold">Teaching experiment</legend>
-		<p className="mb-2 text-xs text-muted-foreground">Compare both to alternate worked examples and guided questions after the first written check of each new topic. Keep either method for this session or return to usual tutoring.</p>
+		<TeachingStyles mode={report.mode} />
 		<div className="grid grid-cols-2 gap-1.5">
-			{(Object.keys(labels) as TeachingMode[]).map(mode => <button key={mode} type="button" aria-pressed={mode === report.mode}
+			{(Object.keys(labels) as TeachingMode[]).map(mode => <button key={mode} disabled={disabled} type="button" aria-pressed={mode === report.mode}
 				onClick={() => { if (mode !== report.mode) choose(mode); }}
 				className="rounded-lg border px-2 py-2 text-xs font-medium hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-60">
 				{labels[mode]}
