@@ -1,6 +1,14 @@
 {
 	"versions": [
 		{
+			"version": "1.16",
+			"date": "2026-12-27",
+			"app": true,
+			"points": [
+				"On iPad, drag the question anywhere on the notebook page to make room for your writing."
+			]
+		},
+		{
 			"version": "1.15",
 			"date": "2026-12-27",
 			"app": true,

@@ -14,7 +14,7 @@ struct Notebook: View {
     @State private var fillsScreen = Self.fills((UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.size)
     @State private var typing = false
     @State private var showingPrompt = false
-    @State private var promptHeight: CGFloat = 0
+    @State private var questionPosition = CGPoint(x: 0.5, y: 0)
     @State private var working: String?
     @State private var issue: String?
     @State private var web: WKWebView?
@@ -39,9 +39,12 @@ struct Notebook: View {
                 }
             }
             .background { if fillsScreen { Self.paper } }
-            .overlay(alignment: .top) { if fillsScreen { line } }
             // The keyboard lies over the page. Resizing the page would move it under the pen.
             .ignoresSafeArea(fillsScreen ? .all : .keyboard)
+            // Only the floating controls follow the keyboard. Leave the paper in place.
+            .overlay(alignment: .top) {
+                if fillsScreen { line.ignoresSafeArea(.container, edges: .top) }
+            }
             .background {
                 GeometryReader { window in
                     Color.clear.onChange(of: window.size) { _, size in fillsScreen = Self.fills(size) }
@@ -126,13 +129,10 @@ struct Notebook: View {
             .font(.callout).padding(.horizontal, 16).padding(.vertical, 10)
             .background(.white, in: RoundedRectangle(cornerRadius: 20)).shadow(color: .black.opacity(0.2), radius: 6, y: 2)
             if let prompt, showingPrompt {
-                ScrollView { Prose(prompt).padding() }
-                    .onPreferenceChange(ContentHeight.self) { promptHeight = $0 }
-                    .frame(maxWidth: 640, maxHeight: min(promptHeight + 32, 360))
-                    .background(.white, in: RoundedRectangle(cornerRadius: 16)).shadow(color: .black.opacity(0.25), radius: 14, y: 4)
+                QuestionCard(prompt: prompt, position: $questionPosition)
                     .padding(.horizontal, 16)
-                    // The text needs a moment to load. Until then there would be an empty card.
-                    .opacity(promptHeight > 1 ? 1 : 0)
+                    // Leave room for the pen toolbar and its upward-opening width choices.
+                    .padding(.bottom, 136)
             }
         }
     }
@@ -205,6 +205,66 @@ struct Notebook: View {
                 issue = "Couldn’t save the notebook. Check the connection and try again."
                 if !transcribing { confirmExit = true }
             }
+        }
+    }
+}
+
+/// Keep the same fraction of the available travel as the page or question changes size.
+private struct QuestionPlacement {
+    let travel: CGSize
+
+    init(space: CGSize, card: CGSize) {
+        travel = CGSize(width: max(0, space.width - card.width), height: max(0, space.height - card.height))
+    }
+
+    func moved(_ position: CGPoint, by drag: CGSize) -> CGPoint {
+        func fraction(_ start: CGFloat, _ delta: CGFloat, _ distance: CGFloat) -> CGFloat {
+            distance > 0 ? min(1, max(0, start + delta / distance)) : start
+        }
+        return CGPoint(x: fraction(position.x, drag.width, travel.width),
+                       y: fraction(position.y, drag.height, travel.height))
+    }
+}
+
+private struct QuestionCard: View {
+    let prompt: String
+    @Binding var position: CGPoint
+    @GestureState private var drag = CGSize.zero
+    @State private var textHeight: CGFloat = 1
+
+    var body: some View {
+        GeometryReader { area in
+            let card = CGSize(width: min(640, area.size.width),
+                              height: min(area.size.height, 404, textHeight + 44 + 16))
+            let placement = QuestionPlacement(space: area.size, card: card)
+            let current = placement.moved(position, by: drag)
+            VStack(spacing: 0) {
+                if textHeight > 1 {
+                    Capsule().fill(.secondary).frame(width: 40, height: 5)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(coordinateSpace: .global)
+                            .updating($drag) { value, state, _ in state = value.translation }
+                            .onEnded { position = placement.moved(position, by: $0.translation) })
+                        .accessibilityElement()
+                        .accessibilityLabel("Move question")
+                        .accessibilityAction(named: "Move to top") { position.y = 0 }
+                        .accessibilityAction(named: "Move to bottom") { position.y = 1 }
+                }
+                ScrollView {
+                    Prose(prompt)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+                        .padding(.horizontal, 16).padding(.bottom, 16)
+                }
+            }
+            .frame(width: card.width, height: card.height)
+            .background(.white, in: RoundedRectangle(cornerRadius: 16))
+            .shadow(color: .black.opacity(0.25), radius: 14, y: 4)
+            // Prose starts at one point while its local document loads.
+            .opacity(textHeight > 1 ? 1 : 0)
+            .allowsHitTesting(textHeight > 1)
+            .accessibilityHidden(textHeight <= 1)
+            .offset(x: current.x * placement.travel.width, y: current.y * placement.travel.height)
         }
     }
 }
