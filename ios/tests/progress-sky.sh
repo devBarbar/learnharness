@@ -35,7 +35,7 @@ console.log(JSON.stringify(readings));
 cd ios
 {
   echo 'import Foundation'
-  for model in SessionProgress RetentionHistory StudyHistory; do
+  for model in SessionProgress RetentionHistory NextStep StudyHistory; do
     sed -n "/^struct $model: /,/^}/p" Study.swift
   done
   echo 'enum SessionTargetPicker {'

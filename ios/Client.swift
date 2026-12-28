@@ -15,7 +15,6 @@ struct SessionFolder: Decodable, Identifiable {
 struct ReasoningQueue: Decodable {
     let due, fresh: Int
     let resume: Bool
-    let canDefer: Bool?
     let nextDate: String?
     let token: String?
 }
@@ -31,6 +30,10 @@ struct Receipt: Decodable { let ok: Bool }
 struct Failure: Decodable, LocalizedError {
     let error: String
     var errorDescription: String? { error }
+}
+/// No answer from the Mac. What was sent may still have arrived.
+struct Unreachable: LocalizedError {
+    var errorDescription: String? { "Can’t reach the MacBook. Check Tailscale and make sure the Mac is awake." }
 }
 
 struct Session: Decodable {
@@ -96,6 +99,10 @@ struct Session: Decodable {
         let id, question, kind, mode: String
         let context: String?
         let options: [Option]
+        /// When it was asked, in milliseconds. Only a check has it.
+        let check: Double?
+        /// The question this one continues after a check, and what was already written for it.
+        let resumes, draft: String?
     }
     let title, revision: String
     let metadata: String?
@@ -108,6 +115,41 @@ struct Session: Decodable {
     let starter: String?
     let busy, desktopOnly, failed: Bool
     let failureReason: String?
+    /// The tutor still owes an answer to the last message.
+    let canRetry: Bool?
+    /// Notebook pages that would go along with the next answer. Missing on an older desktop.
+    let pages: Int?
+    /// The question put aside for a check.
+    let aside: String?
+    /// The IDs of what this app sent lately. Missing on an older desktop.
+    let arrived: [String]?
+
+    /// What the next message answers. Nothing while the tutor works.
+    var slot: String? {
+        if busy || desktopOnly || readOnly == true { return nil }
+        return question.map { $0.resumes ?? $0.id } ?? problem?.id ?? "chat"
+    }
+    /// The question or problem on the screen.
+    var asked: String? { question?.id ?? problem?.id }
+    /// Everything since the learner's last message.
+    var reply: ArraySlice<Entry> { items[(items.lastIndex { $0.role == "user" }.map { $0 + 1 } ?? 0)...] }
+    var action: String { question != nil ? "answer" : problem != nil ? "thinking" : "text" }
+    /// Whether this can be sent now. Notebook pages answer a written question on their own.
+    func accepts(_ draft: Draft, pages: Int? = nil) -> Bool {
+        guard !busy, draft.text.utf16.count <= 32000 else { return false }
+        if let question, question.mode != "text" { return !draft.choices.isEmpty }
+        // An older desktop sends no page count and needs text.
+        let written = asked != nil && course == nil && self.pages != nil && (pages ?? self.pages ?? 0) > 0
+        return written || !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    /// Whether a draft that left this device without a reply was saved after all.
+    func received(_ draft: Draft) -> Bool { draft.sent.map { arrived?.contains($0) == true } ?? false }
+    /// What an answer still needs, when `accepts` says no.
+    func missing(_ draft: Draft) -> String {
+        if draft.text.utf16.count > 32000 { return "Shorten the text to 32,000 characters before sending." }
+        if let question, question.mode != "text" { return "Choose an answer on the card first." }
+        return asked == nil ? "Type a message first." : "Write or type your answer first."
+    }
 }
 
 struct Review: Decodable {
@@ -252,7 +294,7 @@ struct Client {
         do { (data, response) = try await Self.transport.data(for: request) }
         catch {
             try Task.checkCancellation()
-            throw Failure(error: "Can’t reach the MacBook. Check Tailscale and make sure the Mac is awake.")
+            throw Unreachable()
         }
         return (data, response)
     }

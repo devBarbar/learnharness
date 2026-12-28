@@ -14,7 +14,7 @@
  * floating pill. The question itself is read on the desktop.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
 import { BookOpen, BookOpenText, File, Camera, Check, ChevronLeft, ChevronRight, Ellipsis, Eraser, Hand, Highlighter, Layers, Maximize, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
 import {
 	diffStrokes,
@@ -139,6 +139,8 @@ const onResize = (changed: () => void) => {
 	window.addEventListener("resize", changed);
 	return () => window.removeEventListener("resize", changed);
 };
+/** What the app says is open: "" while nothing is, undefined if it never says. */
+const openQuestion = () => "notebookQuestion" in window ? window.notebookQuestion ?? "" : undefined;
 /** Two facing pages by default. Where the iPad app fills the screen (it then marks <html>), only on its side. */
 const roomForTwo = () => window.matchMedia(document.documentElement.hasAttribute("data-line") ? "(orientation: landscape)" : "(min-width: 740px)").matches;
 
@@ -183,6 +185,22 @@ export function NotebookApp() {
 	const pagesRef = useRef<Page[]>([]);
 	const undo = useRef(new Map<string, Step[]>());
 	const redo = useRef(new Map<string, Step[]>());
+	/** When the open check was asked. It starts on an empty page (see followQuestion). */
+	const [asked, setAsked] = useState({ check: 0 });
+	const [rested, setRested] = useState(0);
+	const checked = useRef(0);
+	/** The question new strokes belong to. It never changes under the pen, or before a check's own page is open. */
+	const strokesFor = useRef<string | undefined>(undefined);
+	const turning = useRef(false);
+	const penDown = useRef(false);
+	/** Called once the pen lifts. */
+	const lifted = useRef<Array<() => void>>([]);
+	useEffect(() => {
+		const read = () => setAsked({ check: window.notebookCheck ?? 0 });
+		read();
+		window.addEventListener("notebook-question", read);
+		return () => window.removeEventListener("notebook-question", read);
+	}, []);
 	/** Pages whose name is read after a pause (null: after the next stroke). */
 	const nameTimers = useRef(new Map<string, ReturnType<typeof setTimeout> | null>());
 	/** Names being read and saved right now, by page. */
@@ -199,6 +217,8 @@ export function NotebookApp() {
 	const dirtyParts = useRef(new Map<string, Set<string>>());
 	/** Per ink page: where ink changed since the last save (pictures there are drawn again). */
 	const dirtyInk = useRef(new Map<string, Rect[]>());
+	/** Per ink page: the question that was open when the unsaved strokes began. */
+	const dirtyFor = useRef(new Map<string, string | undefined>());
 	/** Per ink page: the pictures the desktop holds, as last saved from here. */
 	const savedPictures = useRef(new Map<string, Rect[]>());
 	/** Per ink page: where the sheet was last looked at. */
@@ -222,6 +242,13 @@ export function NotebookApp() {
 		document.addEventListener("keydown", onKey);
 		return () => { document.removeEventListener("pointerdown", onDown, true); document.removeEventListener("keydown", onKey); };
 	}, [open]);
+
+	// The app's question card lies over the page. It steps aside for the menu and for Contents.
+	const contents = pages.length > 0 && !pages.some(p => p.id === selected);
+	useEffect(() => {
+		document.documentElement.toggleAttribute("data-aside", contents || open === "more");
+		window.dispatchEvent(new Event("notebook-aside"));
+	}, [open, contents]);
 
 	const api = useCallback(async (path: string, init: RequestInit = {}): Promise<Response> => {
 		const bridge = nativeBridge();
@@ -259,6 +286,9 @@ export function NotebookApp() {
 				setNotice(result.error ?? "Could not create the page. Reopen the notebook and try again.");
 				return;
 			}
+			// Never turn the page under the pen.
+			if (penDown.current) await new Promise<void>(done => lifted.current.push(done));
+			if (chatId !== loadedChat.current) return;
 			const fresh: Page = { ...result.page, sheet: true, dirty: false, strokes: [], unread: [], nameLine: readsHandwriting() };
 			changePages(prev => [...prev, fresh]);
 			setOpen(null);
@@ -299,6 +329,7 @@ export function NotebookApp() {
 		redo.current.clear();
 		dirtyParts.current.clear();
 		dirtyInk.current.clear();
+		dirtyFor.current.clear();
 		savedPictures.current.clear();
 		failedSaves.current.clear();
 		views.current.clear();
@@ -382,6 +413,8 @@ export function NotebookApp() {
 		const inked = dirtyInk.current.get(pageId) ?? [];
 		dirtyParts.current.set(pageId, new Set());
 		dirtyInk.current.set(pageId, []);
+		const question = dirtyFor.current.get(pageId);
+		dirtyFor.current.delete(pageId);
 		const keys = new Set(touched);
 		if (full) for (const s of strokes) keys.add(partKey(homePart(s).col, homePart(s).row));
 		const settle = (saved: ServerPage | null) => changePages((prev) => prev.map((p) => p.id === pageId
@@ -390,6 +423,7 @@ export function NotebookApp() {
 		if (keys.size === 0 && inked.length === 0 && !full) { settle(null); return; }
 		const fail = (message: string) => {
 			failedSaves.current.add(pageId);
+			dirtyFor.current.set(pageId, question);
 			const waiting = dirtyParts.current.get(pageId) ?? new Set<string>();
 			for (const key of touched) waiting.add(key);
 			dirtyParts.current.set(pageId, waiting);
@@ -412,7 +446,7 @@ export function NotebookApp() {
 			});
 			const res = await api("/api/companion/page", {
 				method: "PUT",
-				body: JSON.stringify({ chatId, pageId, kind: "ink", baseVersion: page.version, hasContent: strokes.length > 0, full, parts, pictures }),
+				body: JSON.stringify({ chatId, pageId, kind: "ink", baseVersion: page.version, hasContent: strokes.length > 0, full, parts, pictures, question }),
 			});
 			if (!res.ok) {
 				const detail = await res.json().catch(() => null) as { error?: string } | null;
@@ -488,6 +522,7 @@ export function NotebookApp() {
 		}
 		dirtyParts.current.set(pageId, touched);
 		dirtyInk.current.set(pageId, inked);
+		if (!dirtyFor.current.has(pageId)) dirtyFor.current.set(pageId, strokesFor.current);
 		if (recordUndo) remember(pageId, { strokes: before });
 		changePages((prev) => prev.map((p) => {
 			if (p.id !== pageId) return p;
@@ -622,6 +657,9 @@ export function NotebookApp() {
 	};
 	/** The pen went down or up. A name is read only once it rests. */
 	const onPen = (leaf: Page, down: boolean) => {
+		penDown.current = down;
+		if (!down) for (const done of lifted.current.splice(0)) done();
+		if (!down && strokesFor.current !== openQuestion()) setRested(n => n + 1);
 		if (!nameTimers.current.has(leaf.id) && !reading.current.has(leaf.id)) return;
 		if (!down) { awaitPause(leaf.id); return; }
 		clearTimeout(nameTimers.current.get(leaf.id) ?? undefined);
@@ -780,6 +818,35 @@ export function NotebookApp() {
 		setTimeout(() => setNotice(null), 4000);
 	};
 
+	const addToChapter = async () => {
+		// A name on its way to the desktop may still move this page to another chapter.
+		await naming.current;
+		const chapter = pagesRef.current.find(p => p.id === page?.id)?.chapter;
+		if (chapter) await addPage(chapter.id);
+	};
+	// A check starts on an empty page: one picture holds a whole page, so older
+	// writing would go along with the answer. Once per check, and not on a page
+	// already used for it.
+	const followQuestion = useEffectEvent(() => {
+		const { check } = asked;
+		// Lifting the pen, and the new page, come back here.
+		if (penDown.current || turning.current || (check && !page)) return;
+		if (page && check && checked.current !== check) {
+			checked.current = check;
+			if ((page.strokes.length > 0 || page.hasContent) && Date.parse(page.updatedAt) < check) {
+				turning.current = true;
+				void addToChapter().finally(() => {
+					turning.current = false;
+					if (!penDown.current) strokesFor.current = openQuestion();
+					setRested(n => n + 1);
+				});
+				return;
+			}
+		}
+		strokesFor.current = openQuestion();
+	});
+	useEffect(() => followQuestion(), [asked, page?.id, rested]);
+
 	// ─── render ────────────────────────────────────────────────────────────
 	// Nothing is known before the first effect. "Not paired" would flash up here.
 	if (connection === "connecting" && !embedded && !token) return <div className={`${styles.shell} h-dvh`} />;
@@ -810,12 +877,6 @@ export function NotebookApp() {
 	const glyphColor = color === COLORS[0]!.value ? "var(--foreground)" : color;
 
 	const sheetOpen = hasSession && page?.kind === "ink";
-	const addToChapter = async () => {
-		// A name on its way to the desktop may still move this page to another chapter.
-		await naming.current;
-		const chapter = pagesRef.current.find(p => p.id === page?.id)?.chapter;
-		if (chapter) await addPage(chapter.id);
-	};
 	const renderPage = (leaf: Page) => leaf.kind === "photo" ? (
 		// eslint-disable-next-line @next/next/no-img-element -- blob URL
 		<img src={leaf.photoUrl} alt={`Photo page ${leaf.chapter?.number ?? number}`} className={leaf.chapter ? "absolute inset-0 size-full object-contain" : "mx-auto w-full max-w-[1400px] rounded-sm bg-white"} />
@@ -1174,6 +1235,11 @@ function InkSurface({
 			latest.current.onCrowded(near);
 		};
 		let down = false;
+		const press = (on: boolean) => {
+			if (down === on) return;
+			down = on;
+			latest.current.onPen(on);
+		};
 		const remembered = views.current;
 		const engine = new Sheet({
 			fixed,
@@ -1186,9 +1252,7 @@ function InkSurface({
 			onView: (view) => { remembered.set(pageId, view); },
 			onPointer: (at) => {
 				crowd(at);
-				if (down === !!at) return;
-				down = !!at;
-				latest.current.onPen(down);
+				press(!!at);
 			},
 			onTap: (x, y, finger) => latest.current.onTap(x, y, finger),
 			onErase: (points) => latest.current.onErase(points),
@@ -1197,8 +1261,9 @@ function InkSurface({
 		return () => {
 			engine.destroy();
 			sheet.current = null;
-			// A page switched away mid-stroke must not leave the tool pill faded.
+			// A page switched away mid-stroke must not leave the tool pill faded, or the pen down.
 			crowd(null);
+			press(false);
 		};
 	}, [fixed, pageId, views, avoid]);
 

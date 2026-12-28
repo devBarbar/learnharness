@@ -5,7 +5,6 @@ struct SharedPreferences: Decodable {
     struct Reading: Decodable {
         let paperStyle: String?
         let readSize: Double?
-        let showConfidence: Bool?
     }
     let reading: Reading
     let autoRead: Bool
@@ -25,7 +24,7 @@ final class PreferenceSync: ObservableObject {
         let defaults = UserDefaults.standard
         var reading: [String: Any] = [:]
         if !seeded {
-            for key in ["paperStyle", "readSize", "showConfidence"] {
+            for key in ["paperStyle", "readSize"] {
                 reading[key] = defaults.object(forKey: key)
             }
         }
@@ -52,7 +51,6 @@ final class PreferenceSync: ObservableObject {
             let defaults = UserDefaults.standard
             defaults.set(result.reading.paperStyle ?? "system", forKey: "paperStyle")
             defaults.set(result.reading.readSize ?? 1, forKey: "readSize")
-            defaults.set(result.reading.showConfidence ?? true, forKey: "showConfidence")
             defaults.set(result.expandWhy ?? false, forKey: "expandWhy")
             autoRead = result.autoRead
             error = nil

@@ -4,7 +4,7 @@ import { loadOverrides, saveOverrides, validKeymap, type ReadingSettings, type U
 import { useNotifyHub } from "../server-events";
 import { notifySettingsSaved } from "../settings-signal";
 import { useAppearance } from "./appearance";
-import { SettingsGroup, SettingsRow, Toggle } from "./controls";
+import { SettingsGroup, SettingsRow } from "./controls";
 
 export async function savePreference(patch: object) {
 	const res = await fetch("/api/settings/preferences", {
@@ -116,9 +116,6 @@ export function ReadingPreferences({ reading }: { reading?: ReadingSettings }) {
 				value={Math.round((reading?.readSize ?? 1) * 100)} onChange={e => void save({ readSize: Number(e.target.value) / 100 })}>
 				{Array.from({ length: 14 }, (_, i) => 85 + i * 5).map(n => <option key={n} value={n}>{n}%</option>)}
 			</select>
-		</SettingsRow>
-		<SettingsRow label="Confidence summary on Today">
-			<Toggle label="Confidence summary on Today" checked={reading?.showConfidence ?? true} disabled={busy} onChange={showConfidence => void save({ showConfidence })} />
 		</SettingsRow>
 		{error && <p role="alert">Could not save settings. Try again.</p>}
 	</SettingsGroup>;

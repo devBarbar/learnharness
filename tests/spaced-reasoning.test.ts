@@ -32,6 +32,12 @@ test("deleting an earlier assertion preserves in-progress and completed reviews 
 	assert.equal(reasoningQueue([survivor], nodes, taught, [attempt(2)], day(3)).nextDue, day(6));
 	const active = { ...attempt(2), result: undefined };
 	assert.equal(reasoningQueue([survivor], nodes, taught, [active], day(3)).first?.active, active.id);
+	const other = { ...chain, id: "arg_other", premises: ["n_a"] };
+	const queue = (last: ReasoningAttempt, now: number) => reasoningQueue([survivor, other], nodes, taught, [last], now).first;
+	// Left untouched since an earlier day: behind everything else, then the same session again.
+	assert.equal(queue(active, day(3))?.chain.id, other.id);
+	assert.equal(queue({ ...active, submitted: true }, day(3))?.active, active.id);
+	assert.equal(queue({ ...active, started: day(3) - 60_000 }, day(3) + 60_000)?.active, active.id);
 	assert.notEqual(reasoningKey(chain), reasoningKey({ ...chain, conclusion: "n_a", premises: ["n_b", "n_c"] }));
 });
 

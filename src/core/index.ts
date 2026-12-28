@@ -132,7 +132,9 @@ export type { TeachingMethod, TeachingMode } from "./teaching-method.ts";
 export { weakestRequest, type PlanReadiness, type TopicReadiness, type ReadinessLevel } from "./plan-readiness.ts";
 export type { Sky, SkyIdea, SkyLesson, SkySubject, SkyTopic } from "./sky.ts";
 export * from "./sky-view.ts";
-export { checkpointRequest, type CardProgress, type SessionProgress } from "./session-progress.ts";
+export { resumedQuestion, setAsideNote } from "./set-aside.ts";
+export type { NextStep } from "./next-step.ts";
+export type { CardProgress, SessionProgress } from "./session-progress.ts";
 export { changelog, currentVersion, formatChangelogDate, type ChangelogVersion } from "./changelog.ts";
 
 export * from "./shared-preferences.ts";

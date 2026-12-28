@@ -9,7 +9,7 @@ import { cuedCheck } from "./helpers/session-query-fixtures.ts";
 import { studyObservations } from "../src/core/study.ts";
 
 const min = 60_000;
-const start: Check = { chatId: "lesson", nodeId: "a", title: "Rates", answerId: "a", at: min, posed: min, grade: "independent" };
+const start: Check = { chatId: "lesson", nodeId: "a", title: "Rates", answerId: "a", at: min, posed: min, grade: "independent", confidence: 70 };
 const other: Check = { ...start, nodeId: "b", title: "Units", answerId: "b", at: 11 * min };
 const review: Check = { ...start, task: "why", answerId: "r", posed: 16 * min, at: 18 * min, confidence: 90 };
 
@@ -99,6 +99,8 @@ test("shared prediction moves a little and independent topic strength grows with
 	assert.ok(good.personal > 15 * min);
 	assert.ok(assisted.personal < 15 * min);
 	assert.ok(a(good).interval > a(weak).interval);
+	// Not rating an answer says nothing either way.
+	assert.equal(a(model({ ...review, confidence: undefined })).interval, a(model({ ...review, confidence: 50 })).interval);
 	assert.ok(a(assisted).interval < 15 * min);
 	assert.equal(a(good).next, "apply");
 	assert.equal(a(assisted).next, "why");

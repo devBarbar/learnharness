@@ -3,7 +3,8 @@ import SwiftUI
 struct Conversation: View {
     let client: Client
     let id: String
-    let openingGoal: String?
+    /// Set when the learner just created this session. It starts without a second Send.
+    let opening: Opening?
     let practice: Bool
     let canMove: Bool
     let editVersion: Int
@@ -32,15 +33,18 @@ struct Conversation: View {
     @State private var showingSources = false
     @State private var writing = false
     @State private var keepsKeyboard = false
-    @State private var changedPages = 0
     @State private var planFailed = false
     @State private var planReport: Session.Plan.Readiness?
     @State private var planReportFailed = false
     @State private var session: Session?
-    @State private var text = ""
-    @State private var choices: Set<String> = []
-    @State private var confidence = 50
+    @State private var composer = Composer()
+    /// Sent, but nobody knows yet whether it arrived.
+    @State private var unconfirmed: (slot: String, draft: Draft, note: String)?
     @State private var sending = false
+    /// Where the lesson scrolls to when something new appears.
+    @State private var target = "end"
+    @State private var arrivals = 0
+    @State private var titleWidth: CGFloat = 200
     @State private var composing = false
     @State private var voicePreview = ""
     @State private var confirmingSkip = false
@@ -56,25 +60,32 @@ struct Conversation: View {
         let explanation = german ? "Deine Antwort ist gespeichert. Wir können hier weitermachen." : "Your answer is saved. We can continue from here."
         let entries = retry ? Array(s.items.dropLast()) + [Session.Entry(role: "assistant", text: explanation)] : s.items
         let visible = s.course != nil && s.readOnly != true && s.plan != nil ? entries.filter { $0.role != "plan" } : entries
-        Prose(entries: visible, onListen: { key in
-            guard !composing else { return }
-            audio.listen(key, client: client, id: id)
-        }, onDemo: { id in
-            typing = false
-            demo = visible.first { $0.demo?.id == id }
-        }) { url in
-            if let binding = s.course, url.path.hasPrefix("/api/research/" + binding.courseId + "/papers/"),
-               s.items.contains(where: { $0.role == "assistant" && $0.text.contains("](" + url.path + "?" + (url.query ?? "") + ")") }) {
-                passage = url
-            }
-        }
+        // The reply is a part of its own, so the lesson can scroll to where it begins.
+        let split = visible.lastIndex { $0.role == "user" }.map { $0 + 1 } ?? 0
+        if split > 0 { prose(Array(visible[..<split]), s) }
+        if split < visible.count { prose(Array(visible[split...]), s).id("reply") }
         if s.readOnly != true && !s.busy && s.question == nil && s.problem == nil {
             if retry && !lastQuestion.isEmpty {
                 Button(german ? "Mit meiner Antwort weiter" : "Continue from my answer") {
                     submit("resume-lesson")
-                }.buttonStyle(.bordered)
+                }.buttonStyle(.bordered).disabled(sending)
             } else if answer.localizedCaseInsensitiveContains("evidence gap") || answer.localizedCaseInsensitiveContains("Forschungslücke") {
                 Button(german ? "Diese Frage recherchieren" : "Research this question") { typing = false; showCourse = true }.buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private func prose(_ entries: [Session.Entry], _ s: Session) -> some View {
+        Prose(entries: entries, onListen: { key in
+            guard !composing else { return }
+            audio.listen(key, client: client, id: id)
+        }, onDemo: { id in
+            typing = false
+            demo = entries.first { $0.demo?.id == id }
+        }) { url in
+            if let binding = s.course, url.path.hasPrefix("/api/research/" + binding.courseId + "/papers/"),
+               s.items.contains(where: { $0.role == "assistant" && $0.text.contains("](" + url.path + "?" + (url.query ?? "") + ")") }) {
+                passage = url
             }
         }
     }
@@ -112,12 +123,7 @@ struct Conversation: View {
                         if !s.items.isEmpty {
                             transcript(s)
                         }
-                        if s.failed {
-                            Text(s.failureReason == "claude-sign-in"
-                                ? "Claude Code is signed out. Sign in on the computer running Learning Harness, then try again."
-                                : "The tutor stopped early. Check the desktop for details and try again.")
-                                .foregroundStyle(.orange)
-                        }
+                        if s.failed { FailedTurn(session: s, sending: sending) { submit("retry") } }
                         if s.readOnly == true {
                             Label(german ? "Kursverlauf · Nur lesen" : "Course history · Read only", systemImage: "clock")
                         } else if s.busy { ProgressView("Tutor is working…") }
@@ -128,17 +134,21 @@ struct Conversation: View {
                                 Prose(p.statement)
                                 if s.reasoning == "active" {
                                     Button("Skip until tomorrow") {
-                                        if text.isEmpty && changedPages == 0 { submit("skip-reasoning") }
+                                        if composer.draft.isEmpty && s.pages ?? 0 == 0 { submit("skip-reasoning", skip: true) }
                                         else { confirmingSkip = true }
                                     }
-                                    .disabled(offline != nil)
+                                    .disabled(offline != nil || sending)
                                     .confirmationDialog("Skip this review? Your draft will be cleared. Saved notebook pages will stay in this session.", isPresented: $confirmingSkip, titleVisibility: .visible) {
                                         Button("Skip without sending", role: .destructive) { submit("skip-reasoning", skip: true) }
                                         Button("Cancel", role: .cancel) {}
                                     }
                                 }
                             }
-                            if let q = s.question { prompt(q).padding(16).background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 22)) }
+                            if let q = s.question {
+                                QuestionForm(question: q, draft: $composer.draft) { submit("answer", skip: true) }
+                                    .disabled(sending || composing)
+                                    .padding(16).background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 22))
+                            }
                             else if let outcome = s.reasoning, s.problem == nil {
                                 Text(outcome == "independent" ? "Solved independently" :
                                      outcome == "skipped" ? "Skipped · no credit" :
@@ -148,46 +158,46 @@ struct Conversation: View {
                                 Button("Back to reviews") { dismiss() }.buttonStyle(.bordered)
                             }
                             else if practice && s.problem == nil && !s.items.isEmpty {
-                                Button("Next problem") { submit("next") }.buttonStyle(.bordered)
+                                Button("Next problem") { submit("next") }.buttonStyle(.bordered).disabled(sending)
                             }
                         }
                     } else if offline == nil { ProgressView("Loading lesson…") }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .disabled(sending || composing)
                 .frame(maxWidth: 760, alignment: .leading).padding()
                 .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .onPreferenceChange(ContentHeight.self) { _ in
-                if session?.course != nil && session?.items.contains(where: { $0.role == "user" }) == false { return }
-                DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
-            }
-            .onChange(of: session?.revision) { _, _ in
-                if session?.course != nil && session?.items.contains(where: { $0.role == "user" }) == false { return }
-                DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
-            }
+            // The bar centres a title without a limit under its own buttons.
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth = max(120, $0 - ($0 < 500 ? 210 : 260)) }
+            // The iPad's keyboard has a key to hide it. Scrolling must not end a dictation there.
+            .scrollDismissesKeyboard(UIDevice.current.userInterfaceIdiom == .pad ? .never : .interactively)
+            .onPreferenceChange(ContentHeight.self) { _ in follow(reader) }
+            .onChange(of: arrivals) { _, _ in follow(reader) }
             .onChange(of: typing) { _, focused in
                 if focused { withAnimation { reader.scrollTo("end", anchor: .bottom) } }
             }
-            .refreshable { await refresh() }
+            .refreshable { if !sending { await refresh() } }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
                     TutorAudioControls(audio: audio)
                     if !voicePreview.isEmpty { Label(voicePreview, systemImage: "waveform").font(.callout).lineLimit(3).truncationMode(.head) }
-                    if text.utf16.count > 32000 { Text("Shorten the draft to 32,000 characters before sending.").foregroundStyle(.red) }
+                    if composer.draft.text.utf16.count > 32000 { Text("Shorten the draft to 32,000 characters before sending.").foregroundStyle(.red) }
                     if let error = offline ?? issue {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
+                    if offline != nil, unconfirmed != nil {
+                        Text("Your message is kept here. Once the Mac answers, the app checks whether it arrived.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     if session?.readOnly == true {
                         Button(german ? "Kurs fortsetzen" : "Continue course") { showCourse = true }
-                    } else if let s = session, !s.desktopOnly && !s.busy {
-                        if changedPages > 0 && s.course == nil && (s.question != nil || s.problem != nil) {
-                            Label(changedPages == 1 ? "1 notebook page will go with your answer" :
-                                  "\(changedPages) notebook pages will go with your answer", systemImage: "paperclip")
+                    } else if let s = session, !s.desktopOnly {
+                        if let pages = s.pages, pages > 0, s.course == nil, s.asked != nil {
+                            Label(pages == 1 ? "1 notebook page will go with your answer" :
+                                  "\(pages) notebook pages will go with your answer", systemImage: "paperclip")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        composer(s)
+                        field(s)
                     }
                 }.frame(maxWidth: 800).padding(.horizontal).padding(.vertical, 10).frame(maxWidth: .infinity).background(.bar)
             }
@@ -196,12 +206,12 @@ struct Conversation: View {
         .onChange(of: editVersion) { _, _ in Task { if !sending { await refresh() } } }
         .fullScreenCover(isPresented: $writing, onDismiss: {
             typing = keepsKeyboard
-            Task { await refresh() }
+            Task { if !sending { await refresh() } }
         }) {
-            Notebook(client: client, id: id, prompt: session?.question?.question ?? session?.problem?.statement,
-                     label: session.map(draftLabel) ?? "", draft: $text, keepsKeyboard: $keepsKeyboard) { draft, count in
-                changedPages = count
-                if let draft { text += (text.isEmpty ? "" : "\n") + draft }
+            Notebook(client: client, id: id, session: session, practice: practice, sending: sending, notice: offline ?? issue,
+                     label: session.map(draftLabel) ?? "", draft: $composer.draft, keepsKeyboard: $keepsKeyboard,
+                     poll: { await poll(.notebook) }, send: { await send($0, skip: $1, saving: $2) }) { transcript in
+                if let transcript { composer.draft.text += (composer.draft.text.isEmpty ? "" : "\n") + transcript }
             }
         }
         .toolbar {
@@ -233,7 +243,7 @@ struct Conversation: View {
                                 Image(systemName: "chevron.down").font(.caption2.bold())
                             }
                             if session.course == nil, let folder = session.folder { FolderLabel(folder: folder) }
-                        }.frame(minHeight: 44)
+                        }.frame(maxWidth: titleWidth, minHeight: 44)
                     }.disabled(offline != nil || session.readOnly == true).accessibilityHint("Tutor model, audio and session options")
                 }
             }
@@ -244,7 +254,7 @@ struct Conversation: View {
                     }
                 } else {
                     Button(action: openNotebook) { Label("Write", systemImage: "pencil.tip") }
-                        .disabled(composing || sending || session == nil || offline != nil)
+                        .disabled(composing || session == nil || offline != nil)
                 }
             }
             if !practice, let session, session.course == nil, !session.items.isEmpty {
@@ -264,13 +274,15 @@ struct Conversation: View {
             if let entry = demo, let page = entry.demo { DemoScreen(title: entry.text, demo: page) }
         }
         .sheet(isPresented: $showingProgress) {
-            LessonProgressSheet(client: client, id: id, start: canStartCheckpoint ? startCheckpoint : nil)
+            LessonProgressSheet(client: client, id: id, start: canStartCheck ? { check in Task { await startCheck(check) } } : nil)
         }
         .sheet(isPresented: $choosingTutor) {
             TutorModelPicker(client: client, chatID: id, draft: nil) { _ in await refresh() }
         }
         .onChange(of: autoRead) { _, enabled in if !enabled { audio.stop() } }
         .onChange(of: composing) { _, active in if active { audio.stop() } }
+        .onChange(of: composer.draft) { _, _ in store() }
+        .environment(\.typingDraft, typing)
         .onDisappear { audio.stop() }
         .sheet(isPresented: $showingSources) {
             NavigationStack {
@@ -319,55 +331,25 @@ struct Conversation: View {
                 .safeAreaInset(edge: .bottom) {
                     if offline != nil { Text("Offline · Showing saved progress").font(.caption) }
                 }
-            }.task(id: phase) { await pollSession(inPlan: true) }
+            }.task(id: phase) { if phase == .active { await poll(.plan) } }
         }
-        .task(id: phase) {
-            await pollSession(inPlan: false)
-        }
+        .task(id: phase) { if phase == .active { await poll(.lesson) } }
     }
 
+    private enum Surface { case lesson, plan, notebook }
+    private var surface: Surface { writing ? .notebook : showingPlan ? .plan : .lesson }
+
     // A full-screen presentation can suspend the underlying conversation's task.
-    private func pollSession(inPlan: Bool) async {
-        while phase == .active && !Task.isCancelled {
-            if showingPlan == inPlan && !sending { await refresh() }
+    private func poll(_ from: Surface) async {
+        while !Task.isCancelled {
+            if surface == from && !sending { await refresh() }
             try? await Task.sleep(for: .seconds(session?.busy == true ? 2 : 5))
         }
     }
 
-    private func prompt(_ q: Session.Question) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let context = q.context { Prose(context) }
-            Prose(q.question, role: "prompt")
-            let multi = q.mode == "multi-select"
-            if multi { Text("Select all that apply").font(.caption).foregroundStyle(.secondary) }
-            ForEach(q.options, id: \.value) { option in
-                let selected = choices.contains(option.value)
-                Button {
-                    if selected { choices.remove(option.value) }
-                    else if multi { choices.insert(option.value) }
-                    else { choices = [option.value] }
-                } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: selected ? "checkmark.circle.fill" : multi ? "square" : "circle")
-                            .foregroundStyle(.teal)
-                        Prose(entries: [Session.Entry(role: "assistant", text: option.label)] +
-                              (option.description.map { [Session.Entry(role: "detail", text: $0)] } ?? []))
-                            .allowsHitTesting(false)
-                            .accessibilityLabel([option.label, option.description].compactMap { $0 }.joined(separator: " "))
-                    }.padding().background(selected ? Color.teal.opacity(0.15) : Color.secondary.opacity(0.08),
-                                           in: RoundedRectangle(cornerRadius: 14))
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            if q.kind != "ask" {
-                Text("Confidence").font(.caption.bold())
-                Picker("Confidence", selection: $confidence) {
-                    ForEach([0, 30, 50, 70, 90, 100], id: \.self) { n in Text("\(n)%").tag(n) }
-                }.pickerStyle(.segmented)
-            }
-            if q.kind != "ask" {
-                Button("I don’t know") { submit("answer", skip: true) }
-            }
-        }
+    private func follow(_ reader: ScrollViewProxy) {
+        if session?.course != nil && session?.items.contains(where: { $0.role == "user" }) == false { return }
+        DispatchQueue.main.async { reader.scrollTo(target, anchor: target == "end" ? .bottom : .top) }
     }
 
     // The keyboard moves along with the draft, so a running dictation goes on in the notebook.
@@ -378,28 +360,55 @@ struct Conversation: View {
     }
 
     private func draftLabel(_ s: Session) -> String {
+        if s.busy { return german ? "Für danach" : "For what comes next" }
         if let question = s.question { return question.mode == "text" ? "Your answer" : "Reasoning (optional)" }
         return s.problem != nil ? "Show your work" : german ? "Nachricht an deinen Tutor" : "Message your tutor"
     }
 
-    private func composer(_ s: Session) -> some View {
-        let options = s.question.map { $0.mode != "text" } ?? false
-        return HStack(alignment: .bottom, spacing: 6) {
-            DraftTools(draft: $text, working: $composing, preview: $voicePreview, issue: $issue,
+    // The field stays while an answer is on its way and while the tutor works. Taking it away would
+    // close the keyboard and end a dictation. What is said meanwhile is the next draft.
+    private func field(_ s: Session) -> some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            DraftTools(draft: $composer.draft.text, working: $composing, preview: $voicePreview, issue: $issue,
                        write: s.course == nil ? openNotebook : nil)
-            TextField(draftLabel(s), text: $text, axis: .vertical)
-                .lineLimit(1...6).disabled(composing).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
+            TextField(draftLabel(s), text: $composer.draft.text, axis: .vertical)
+                .lineLimit(1...6).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.background, in: RoundedRectangle(cornerRadius: 19))
                 .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
-            Button {
-                submit(s.question != nil ? "answer" : s.problem != nil ? "thinking" : "text")
-            } label: {
+            Button { submit(s.action) } label: {
                 if sending { ProgressView() }
                 else { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
             }.accessibilityLabel("Send")
                 .frame(minWidth: 44, minHeight: 44)
-                .disabled(offline != nil || composing || text.utf16.count > 32000 || (options ? choices.isEmpty : text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-        }.disabled(sending)
+                .disabled(offline != nil || composing || sending || !s.accepts(composer.draft))
+        }
+    }
+
+    private func keep(_ draft: Draft, _ slot: String) { Drafts.save(draft, id, slot) }
+    private func store() { keep(composer.draft, composer.slot) }
+
+    /// A kept draft, unless it reached the Mac after all.
+    private func recall(_ slot: String, _ session: Session) -> Draft? {
+        guard var draft = Drafts.load(id, slot) else { return nil }
+        if session.received(draft) {
+            keep(Draft(), slot)
+            return nil
+        }
+        draft.sent = nil
+        return draft
+    }
+
+    /// The Mac answers again. Either the message is in the lesson, or it goes back into the field.
+    private func settle(_ session: Session) {
+        guard let left = unconfirmed else { return }
+        unconfirmed = nil
+        if session.received(left.draft) {
+            keep(Draft(), left.slot)
+            issue = nil
+        } else {
+            composer.giveBack((left.slot, left.draft), keep: keep)
+            issue = left.note
+        }
     }
 
     private func refresh() async {
@@ -408,23 +417,32 @@ struct Conversation: View {
         do {
             let next = try await client.session(id, previous: session)
             guard sequence == request, !Task.isCancelled else { return }
-            if let previous = session, previous.revision != next.revision && !sending,
-               !(next.course != nil && next.question != nil && previous.question?.id == next.question?.id) {
-                changedPages = 0
-                choices = []
-                confidence = 50
-                if !text.isEmpty { issue = "This lesson changed on another device. Check your draft before sending." }
+            let first = session == nil
+            var starts = false
+            settle(next)
+            if first, let words = recall(Composer.next, next) { composer.draft = words.followed(by: composer.draft) }
+            let slot = composer.slot
+            if composer.move(to: next.slot, aside: next.aside, stored: { recall($0, next) }, offered: next.question?.draft, keep: keep) {
+                issue = "This lesson changed on another device. Check your draft before sending."
             }
-            if session == nil, next.items.isEmpty, next.question == nil, next.problem == nil, !next.busy, text.isEmpty, let starter = next.starter ?? openingGoal {
-                text = starter
+            if composer.slot != slot { store() }
+            if first, next.items.isEmpty, next.slot == "chat", composer.draft.isEmpty, let goal = opening?.goal ?? next.starter {
+                composer.draft.text = goal
+                starts = opening != nil
             }
+            if let session, next.items.count != session.items.count { target = next.reply.isEmpty ? "end" : "reply" }
+            let shown = session.map { [String($0.items.count), $0.asked ?? "", String($0.busy), String($0.failed)] }
+            if shown != [String(next.items.count), next.asked ?? "", String(next.busy), String(next.failed)] { arrivals += 1 }
             let changed = session != nil && next.metadata != session?.metadata
             audio.update(next, client: client, id: id, enabled: autoRead && !composing && next.readOnly != true)
             session = next
             offline = nil
+            if starts { await send("text") }
             if changed { await reload() }
         } catch is Client.Unchanged {
-            if sequence == request { offline = nil }
+            guard sequence == request else { return }
+            offline = nil
+            if let session { settle(session) }
         } catch { if sequence == request && !Task.isCancelled { offline = error.localizedDescription } }
     }
 
@@ -435,7 +453,7 @@ struct Conversation: View {
             result.readiness = planReport
         }
         result.readinessFailed = planReportFailed
-        result.canStudy = canStartCheckpoint && !planReportFailed && !writing && !practice && session?.course == nil
+        result.canStudy = canStartCheck && session?.question == nil && !planReportFailed && !writing && !practice && session?.course == nil
         return result
     }
 
@@ -456,49 +474,156 @@ struct Conversation: View {
     }
 
     private func studyWeakest() {
-        guard canStartCheckpoint, !writing, let plan = session?.plan, livePlan(plan).canStudy,
-              livePlan(plan).readiness?.weakest != nil else { return }
+        guard !writing, let plan = session?.plan, livePlan(plan).canStudy, livePlan(plan).readiness?.weakest != nil else { return }
         showingPlan = false
-        text = "Help me study my weakest topic from the plan."
-        submit("text")
+        Task { await send("text", words: "Help me study my weakest topic from the plan.") }
     }
 
-    private var canStartCheckpoint: Bool {
+    private var canStartCheck: Bool {
         guard let session else { return false }
-        return !session.busy && !session.failed && !session.desktopOnly && session.question == nil && session.problem == nil &&
-            !sending && !composing && offline == nil && text.isEmpty && changedPages == 0
+        return !session.busy && !session.failed && !session.desktopOnly && session.problem == nil && !sending && !composing && offline == nil
     }
 
-    private func startCheckpoint() {
-        guard canStartCheckpoint else { return }
+    /// An open question steps aside. Its draft stays here and goes along, so the tutor has it too.
+    private func startCheck(_ check: SessionProgress.Next) async {
+        guard canStartCheck, let session else { return }
         showingProgress = false
-        text = "Give me my next session checkpoint without hints."
-        submit("text")
-    }
-
-    private func submit(_ action: String, skip: Bool = false) {
-        guard let session, !sending, offline == nil else { return }
-        typing = false
+        if session.question?.check != nil { return }
         sending = true
         request += 1
         issue = nil
-        var payload: [String: Any] = [
-            "action": action, "id": id, "revision": session.revision,
-            "target": session.question?.id ?? session.problem?.id ?? "",
-            "text": skip || action == "resume-lesson" ? "" : text, "values": skip ? [] : Array(choices),
-            "confidence": confidence, "dontKnow": skip
-        ]
-        if let version = session.modelVersion { payload["modelVersion"] = version }
-        Task {
+        let taken = composer.take()
+        keep(taken.draft, taken.slot)
+        let question = session.question.map { $0.resumes ?? $0.id }
+        var body: [String: Any] = ["action": "start-next", "kind": "check", "id": id, "title": check.title, "label": check.label,
+                                   "question": question ?? NSNull() as Any]
+        if question != nil && !taken.draft.text.isEmpty { body["draft"] = taken.draft.text }
+        do { _ = try await client.send(Created.self, body) }
+        catch {
+            composer.giveBack(taken, keep: keep)
+            issue = error.localizedDescription
+        }
+        target = "end"
+        await refresh()
+        sending = false
+    }
+
+    private func submit(_ action: String, skip: Bool = false) { Task { await send(action, skip: skip) } }
+
+    /// Sends what is in the field right now, or `words` instead. It counts as sent once it is saved on the Mac.
+    /// The notebook's pages are saved first: `saving` does that and says how many changed. What is written or
+    /// dictated meanwhile is the next draft. Returns why nothing was sent, if the learner has to do something.
+    @discardableResult
+    private func send(_ action: String, skip: Bool = false, words: String? = nil, saving: (() async throws -> Int)? = nil) async -> String? {
+        guard let session, !sending, offline == nil else { return offline }
+        sending = true
+        request += 1
+        issue = nil
+        target = "end"
+        var taken: (slot: String, draft: Draft)?
+        if words == nil && ["answer", "thinking", "text", "skip-reasoning"].contains(action) {
+            taken = composer.take()
+            taken?.draft.sent = UUID().uuidString
+            if let taken { keep(taken.draft, taken.slot) }
+        } else { composer.carry(keep: keep) }
+        let draft = taken?.draft ?? Draft()
+        if let saving {
             do {
-                _ = try await client.send(Receipt.self, payload)
-                if action == "thinking" || action == "answer" { changedPages = 0 }
-                if action != "resume-lesson" { text = "" }
-                choices = []
-                confidence = 50
-            } catch { issue = error.localizedDescription }
-            await refresh()
-            sending = false
+                // Pages of a question that came back count too, without a new stroke.
+                let pages = max(try await saving(), session.pages ?? 0)
+                guard skip || session.accepts(draft, pages: pages) else { throw Failure(error: session.missing(draft)) }
+            } catch {
+                if let taken { composer.giveBack(taken, keep: keep) }
+                sending = false
+                return (error as? Failure)?.error ?? "Couldn’t save the notebook. Check the connection and try again."
+            }
+        }
+        let text = words ?? (action == "skip-reasoning" ? "" : draft.text)
+        var payload: [String: Any] = [
+            "action": action, "id": id, "revision": session.revision, "target": session.asked ?? "",
+            "text": text, "values": skip ? [] : Array(draft.choices), "dontKnow": skip
+        ]
+        if let asked = session.question?.question ?? session.problem?.statement { payload["question"] = asked }
+        if let confidence = draft.confidence { payload["confidence"] = confidence }
+        if let sent = draft.sent { payload["submissionId"] = sent }
+        if !skip && session.asked != nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { payload["handwritten"] = true }
+        if let version = session.modelVersion { payload["modelVersion"] = version }
+        do {
+            _ = try await client.send(Receipt.self, payload)
+            if let taken { keep(Draft(), taken.slot) }
+        } catch {
+            let note = (error as? Failure)?.error ?? "That didn’t reach the Mac. Send it again."
+            if let taken { unconfirmed = (taken.slot, taken.draft, note) } else { issue = note }
+        }
+        await refresh()
+        sending = false
+        return nil
+    }
+}
+
+/// What the learner wants from a session they just created. Prepared practice brings its own first message.
+struct Opening: Equatable { let id: String; let goal: String? }
+
+/// The open question with everything an answer needs, in the lesson and in the notebook.
+struct QuestionForm: View {
+    let question: Session.Question
+    @Binding var draft: Draft
+    let skip: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let context = question.context { Prose(context) }
+            Prose(question.question, role: "prompt")
+            let multi = question.mode == "multi-select"
+            if multi { Text("Select all that apply").font(.caption).foregroundStyle(.secondary) }
+            ForEach(question.options, id: \.value) { option in
+                let selected = draft.choices.contains(option.value)
+                Button {
+                    if selected { draft.choices.remove(option.value) }
+                    else if multi { draft.choices.insert(option.value) }
+                    else { draft.choices = [option.value] }
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: selected ? "checkmark.circle.fill" : multi ? "square" : "circle")
+                            .foregroundStyle(.teal)
+                        Prose(entries: [Session.Entry(role: "assistant", text: option.label)] +
+                              (option.description.map { [Session.Entry(role: "detail", text: $0)] } ?? []))
+                            .allowsHitTesting(false)
+                            .accessibilityLabel([option.label, option.description].compactMap { $0 }.joined(separator: " "))
+                    }.padding().background(selected ? Color.teal.opacity(0.15) : Color.secondary.opacity(0.08),
+                                           in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            if question.kind != "ask" {
+                HStack {
+                    Text("Confidence").font(.caption.bold())
+                    Spacer()
+                    if draft.confidence == nil { Text("Not set").font(.caption).foregroundStyle(.secondary) }
+                    else { Button("Clear") { draft.confidence = nil }.font(.caption).buttonStyle(.borderless) }
+                }
+                Picker("Confidence", selection: $draft.confidence) {
+                    ForEach([0, 30, 50, 70, 90, 100], id: \.self) { n in Text("\(n)%").tag(Int?.some(n)) }
+                }.pickerStyle(.segmented)
+                Button("I don’t know", action: skip)
+            }
+        }
+    }
+}
+
+/// The tutor stopped before the reply was finished. The learner's message is safe.
+struct FailedTurn: View {
+    let session: Session
+    let sending: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(session.failureReason == "claude-sign-in"
+                ? "Claude Code is signed out. Sign in on the computer running Learning Harness, then try again."
+                : session.canRetry == true ? "Your last message is saved, but the tutor didn’t finish replying."
+                : "The tutor stopped early. Check the desktop for details and try again.")
+                .foregroundStyle(.orange)
+            if session.canRetry == true { Button("Try again", action: retry).buttonStyle(.borderedProminent).disabled(sending) }
         }
     }
 }

@@ -176,6 +176,8 @@ export interface SavePageInput {
 	strokes?: string;
 	/** Optimistic concurrency: the version the client last saw (absent = new page). */
 	baseVersion?: number;
+	/** The question that was open while this was written. */
+	question?: string;
 }
 
 /** Save a page's new state: bumps the version, writes the snapshot, prunes
@@ -206,6 +208,7 @@ function savePage(chatId: string, input: SavePageInput): NotebookPage {
 	page.ext = input.ext;
 	page.hasContent = input.hasContent;
 	page.updatedAt = new Date().toISOString();
+	page.question = input.question;
 	fs.mkdirSync(chatDir(chatId), { recursive: true });
 	writeAtomic(imageFile(chatId, notebookFileName(page.id, page.version, page.ext)), input.image);
 	if (input.strokes !== undefined) writeAtomic(strokesFile(chatId, page.id), input.strokes);
@@ -242,6 +245,8 @@ export interface SaveSheetInput {
 	parts: SaveSheetPart[];
 	/** Every picture of the sheet, in reading order. */
 	pictures: SaveSheetPicture[];
+	/** The question that was open while this was written. */
+	question?: string;
 	/** True when `parts` is the whole sheet: every other part is dropped. A
 	 *  pre-sheet page can only be converted by such a save, so none of its
 	 *  ink is lost. */
@@ -341,6 +346,7 @@ function saveSheet(chatId: string, input: SaveSheetInput): NotebookPage {
 	page.ext = "png";
 	page.hasContent = input.hasContent;
 	page.updatedAt = new Date().toISOString();
+	page.question = input.question;
 	if (!pictures.some(changed)) page.sentVersion = version;
 	write(record);
 	// Only now, with the record written, do superseded files go.

@@ -88,7 +88,8 @@ import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/comp
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
-import { QuestionDock } from "@/components/question-dock";
+import { QuestionDock, type QuestionDockProps } from "@/components/question-dock";
+import { forgetAnswered, loadDraft, saveDraft, unsentText } from "@/components/question-drafts";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
@@ -107,7 +108,7 @@ import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
-import { weakestRequest, checkpointRequest, practiceGoal, reasoningAttempt, reasoningTarget } from "@/src/core";
+import { resumedQuestion, weakestRequest, practiceGoal, reasoningAttempt, reasoningTarget } from "@/src/core";
 import { SessionEvidenceButton } from "./session-progress";
 import { SpacedReasoning } from "./spaced-reasoning";
 import { PracticeDock } from "@/components/practice-dock";
@@ -606,6 +607,7 @@ export function Chat({
 		// mount-only by design (turnInFlight read at initial value)
 	}, []);
 
+	useEffect(() => forgetAnswered(chatId, canonicalMessages), [chatId, canonicalMessages]);
 	const pendingPlugin = pendingPluginQuestionOf(canonicalMessages);
 	const unreadablePlugin = pluginQuestionCallsOf(canonicalMessages).find(call => call.status === "unreadable");
 	const pluginOwnsDock = !!pendingPlugin || !!unreadablePlugin;
@@ -621,6 +623,9 @@ export function Chat({
 		if ((pluginOwnsDock || pluginProblemIdentity) && status !== "submitted" && status !== "streaming") void reconcile();
 	});
 	const pending = archived ? null : findPendingToolCall(messages, pendingQuestionOf(nativeMessages));
+	// A question that returns after a check keeps the draft of its first call.
+	const resumed = useMemo(() => resumedQuestion(nativeMessages), [nativeMessages]);
+	const draftCall = resumed?.toolCallId ?? pending?.toolCallId;
 	const archivedQuestion = archived ? pendingQuestionOf(nativeMessages) : null;
 	const malformedQuestions = malformedQuestionsOf(nativeMessages);
 	// The abort handler reads the pending question from a ref (the window
@@ -1931,8 +1936,8 @@ export function Chat({
 					{course && <CoursePanel id={course.courseId} lesson={course} question={courseQuestion}
 						onUpdated={syncFromServer} close={() => setCourseQuestion(null)} show={() => setCourseQuestion("")} />}
 					{!course && kind !== "practice" && nativeMessages.length > 0 && <SessionEvidenceButton key={chatId} chatId={chatId}
-						start={sendAllowed && !busy && !dictation.active && !pendingTextInput && !retryable && !composerClipboard.images.length
-							? () => { if (textRef.current.trim()) return false; void prepareText(checkpointRequest); return true; } : undefined} />}
+						unsent={!pluginOwnsDock && reconciliation === "ready" && !activeProblem && !compacting && !submissionRunner.occupied && !busy && !dictation.active && !retryable
+							? question => unsentText(chatId, question) ?? (question === draftCall ? workingRef.current || undefined : undefined) : undefined} />}
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
@@ -2338,6 +2343,10 @@ export function Chat({
 					onRetrySync={() => { void reconcile(); }}
 					initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
+					storedQuestionDraft={pending ? {
+						load: () => loadDraft(chatId, draftCall!, pending.toolCallId) ?? resumed?.answer.thinking,
+						save: (draft) => saveDraft(chatId, draftCall!, draft),
+					} : undefined}
 					workingRef={workingRef}
 					practice={activeProblem}
 					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
@@ -2683,6 +2692,7 @@ export function DockOverlay({
 	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
+	storedQuestionDraft,
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
@@ -2736,6 +2746,7 @@ export function DockOverlay({
 	onRetrySync(): void;
 	initialQuestionDraft?: QuestionFormDraft;
 	onSaveQuestionDraft: (draft: QuestionFormDraft) => void;
+	storedQuestionDraft?: QuestionDockProps["stored"];
 	/** The dock's current unsubmitted working, for the side thread. */
 	workingRef?: { current: string };
 	/** Compaction running for this chat (round 14) — the docks' submit
@@ -3300,6 +3311,7 @@ export function DockOverlay({
 									preparing={preparing}
 									initialDraft={initialQuestionDraft}
 									onSaveDraft={onSaveQuestionDraft}
+									stored={storedQuestionDraft}
 									workingRef={workingRef}
 									onEscape={dictationCancel}
 									dictationClaim={!revealPending}

@@ -87,6 +87,8 @@ export interface NotebookPage {
 	/** Snapshot image extension of the CURRENT version. */
 	ext: "png" | "jpg";
 	updatedAt: string;
+	/** The question that was open when the last saved strokes were begun. Empty if none was. */
+	question?: string;
 	/** Present on a sheet: the parts of the storage grid that hold strokes. */
 	parts?: NotebookPart[];
 	/** Present on a sheet: its pictures, in reading order. `sentVersion`

@@ -100,6 +100,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
     id: string;
     cliContextWindow?: number;
     cliContextUsed?: number;
+    submissionId?: string;
     goalVisibility?: {
         at: number;
         parts: Record<number, [
@@ -119,6 +120,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 - [id](#lhmessage-id)
 - [cliContextWindow](#lhmessage-clicontextwindow)
 - [cliContextUsed](#lhmessage-clicontextused)
+- [submissionId](#lhmessage-submissionid)
 - [goalVisibility](#lhmessage-goalvisibility)
 - [goalVisibility.at](#lhmessage-goalvisibilityat)
 - [goalVisibility.parts](#lhmessage-goalvisibilityparts)
@@ -147,6 +149,14 @@ from cumulative prompt usage. App-only metadata; not model input.
 
 ```ts
 cliContextUsed?: number;
+```
+
+### LhMessage submissionId
+
+The app's own ID for what it sent, so it knows whether it arrived. Never model input.
+
+```ts
+submissionId?: string;
 ```
 
 ### LhMessage goalVisibility

@@ -57,8 +57,8 @@ export const QC_CONFIDENCE_ROW = "flex items-center gap-3";
 export const QC_CONFIDENCE_LABEL = "shrink-0 text-xs font-medium uppercase tracking-wide";
 export const QC_CONFIDENCE_TRACK = "relative h-4 min-w-0 flex-1";
 // The 12px flex gap plus the 8px rail inset balance label and value.
-// The slot fits "100%" exactly, with shorter values centered in it.
-export const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-center font-mono text-sm tabular-nums";
+// The slot fits "Not set", so setting a value moves nothing.
+export const QC_CONFIDENCE_VALUE = "w-12 shrink-0 text-center font-mono text-sm tabular-nums";
 
 function nearestConfidenceStop(value: number): number {
 	let best = 0;
@@ -68,12 +68,15 @@ function nearestConfidenceStop(value: number): number {
 	return CONFIDENCE_STOPS[best]!;
 }
 
-/** The live rail. The native dock keeps its document keyboard machine; a
+/** The live rail. Without a value it is an empty scale: no fill, no thumb.
+ * The range input still needs a number, so it waits in the middle, and a
+ * click right there counts although the browser reports no change. The native dock keeps its document keyboard machine; a
  * standalone caller may supply a focused-range keyboard handler instead. */
 export function ConfidenceControl({ label, ariaLabel, title, value, disabled, onChange, onKeyDown }: {
-	label: string; ariaLabel?: string; title?: string; value: number; disabled?: boolean;
+	label: string; ariaLabel?: string; title?: string; value?: number; disabled?: boolean;
 	onChange: (value: number) => void; onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
 }) {
+	const unset = value === undefined;
 	return <div className={QC_CONFIDENCE_ROW}>
 		<span className={cn(QC_CONFIDENCE_LABEL, disabled ? "text-muted-foreground/50" : "text-muted-foreground")}>{label}</span>
 		<div className={cn(QC_CONFIDENCE_TRACK, disabled && "opacity-40")} data-testid="confidence-track">
@@ -81,13 +84,16 @@ export function ConfidenceControl({ label, ariaLabel, title, value, disabled, on
 			    above it. The inset is exactly half the thumb's 16px diameter. */}
 			<div aria-hidden data-testid="confidence-rail"
 				className="pointer-events-none absolute top-1/2 left-2 right-2 h-1.5 -translate-y-1/2 rounded-full border border-border"
-				style={confidenceRailStyle(value)} />
-			<input type="range" min={0} max={100} step={1} value={value} disabled={disabled}
-				aria-label={ariaLabel ?? label} aria-valuetext={`${value} percent`} title={title} data-testid="confidence-slider"
+				style={confidenceRailStyle(value ?? 0)} />
+			<input type="range" min={0} max={100} step={1} value={value ?? 50} disabled={disabled}
+				aria-label={ariaLabel ?? label} aria-valuetext={unset ? "Not set" : `${value} percent`} title={title} data-testid="confidence-slider"
 				onChange={event => onChange(nearestConfidenceStop(Number(event.target.value)))} onKeyDown={onKeyDown}
-				style={{ color: CONFIDENCE_COLORS[CONFIDENCE_STOPS.indexOf(value)] }}
+				onClick={unset ? event => onChange(nearestConfidenceStop(Number(event.currentTarget.value))) : undefined}
+				style={{ color: unset ? "transparent" : CONFIDENCE_COLORS[CONFIDENCE_STOPS.indexOf(value)] }}
 				className={cn(
 					"absolute inset-0 h-4 w-full cursor-pointer appearance-none bg-transparent outline-none",
+					// No thumb yet, so the focus would be invisible.
+					unset && "rounded-full focus-visible:ring-2 focus-visible:ring-ring/60",
 					"[&::-webkit-slider-runnable-track]:h-4 [&::-webkit-slider-runnable-track]:bg-transparent",
 					"[&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-current",
 					"[&::-moz-range-track]:h-4 [&::-moz-range-track]:bg-transparent",
@@ -95,7 +101,7 @@ export function ConfidenceControl({ label, ariaLabel, title, value, disabled, on
 				)} />
 		</div>
 		<span data-testid="confidence-value" className={cn(QC_CONFIDENCE_VALUE, disabled && "text-muted-foreground/50")}>
-			{disabled ? "—" : `${value}%`}
+			{disabled ? "—" : unset ? <span className="whitespace-nowrap font-ui text-xs text-muted-foreground">Not set</span> : `${value}%`}
 		</span>
 	</div>;
 }

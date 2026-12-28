@@ -1,6 +1,6 @@
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { Check } from "./retention.ts";
-import { afterPracticeLabel, byTopic, checkpointLabels, checkpointQueue, progression } from "./session-progress.ts";
+import { afterPracticeLabel, byTopic, checkpointLabels, checkpointQueue, isMock, progression } from "./session-progress.ts";
 import { targetWindow } from "./session-target.ts";
 
 export const weakestRequest = "Help me study my weakest topic from the plan.";
@@ -58,12 +58,6 @@ export function readinessSteps(history: Check[]) {
 		if (level !== steps.at(-1)?.level) steps.push({ at: check.at, level });
 	});
 	return steps;
-}
-
-// The plan has no assessment field. Only a terminal node explicitly named
-// as a mock exam is separated from the list of study topics.
-function isMock(title: string) {
-	return /^(?:(?:final|timed|full[- ]length|practice)\s+)*(?:mock (?:exam(?:ination)?|test)|practice exam|probeklausur|prüfungssimulation)(?:$|\s*(?:[:(–—-]|\d)|\s+at\s+\d)/i.test(title.trim());
 }
 
 export function planReadiness(chat: ChatRecord, checks: Check[], now: number) {

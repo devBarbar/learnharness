@@ -2,12 +2,16 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { daysUntil, folderPath, levelAt, sessionLabel, skyEnd, type CardProgress, type Filed, type RetentionReport, type SessionProgress, type Sky, type SkyLesson, type SkyTopic, type StudyReport } from "@/src/core";
+import { daysUntil, folderPath, levelAt, sessionLabel, setAsideNote, skyEnd, type CardProgress, type Filed, type RetentionReport, type SessionProgress, type Sky, type SkyLesson, type SkyTopic, type StudyReport } from "@/src/core";
 import { HostMarkdown } from "@/components/host-markdown";
 import { gradeLabel, readinessNote } from "@/components/plan-readiness";
 import { Retention } from "@/components/retention";
+import { unsentText } from "@/components/question-drafts";
 import { progressGuidance } from "@/components/session-progress";
+import { KeepReviewing } from "@/components/session-target";
+import { checkOf, startNext } from "@/components/start-next";
 import { LearningEfficiency } from "@/components/learning-efficiency";
 import { dateText } from "./dates";
 import { Beads, CardField, cardsPerDot, Certainty, Mark, MemoryCurve, span } from "./progress-charts";
@@ -33,6 +37,10 @@ interface RailProps {
 	practice: (ids: string[]) => void;
 	/** A draft on Home would be replaced by prepared practice. */
 	disabled: boolean;
+	/** Loads the report again without leaving the page. */
+	refresh: () => void;
+	/** Set while the tutor still needs a model. */
+	onSetup?: () => void;
 }
 
 /** A folder and the folders inside it, or a single session outside of them. */
@@ -80,17 +88,35 @@ function away(days: number) {
 	return days === 0 ? "today" : days === 1 ? "tomorrow" : days > 0 ? days + " days" : "";
 }
 
-function NextCheck({ session, title }: { session: SessionProgress; title?: string }) {
-	const { next } = session;
+function NextCheck({ session, title, refresh, onSetup }: Pick<RailProps, "refresh" | "onSetup"> & { session: SessionProgress; title?: string }) {
+	const router = useRouter(), [starting, setStarting] = useState(false), [error, setError] = useState("");
+	const { next, open } = session;
 	if (!next) return null;
+	async function start() {
+		if (onSetup) return onSetup();
+		setStarting(true);
+		setError("");
+		const step = checkOf(session);
+		try { router.push("/chat/" + await startNext(step, unsentText(session.id, step.question))); }
+		catch (e) {
+			setError((e as Error).message);
+			setStarting(false);
+			refresh();
+		}
+	}
+	// An open check or an answer without feedback comes first, in the lesson.
+	const ready = next.ready && open !== "check" && open !== "failed";
 	return <div className="flex items-center gap-3 rounded-lg bg-card p-3.5">
 		<Mark level="unscored" next size={26} />
 		<div className="min-w-0 flex-1">
 			<p className="font-semibold">{next.label}{next.ready ? " ready" : ""}</p>
 			<p className={quiet + " break-words"}>{next.title}{!next.ready && ". Opens " + when(next.due)}</p>
 			{title && <p className={quiet + " truncate"} title={title}>{title}</p>}
+			{ready && open === "question" && <p className={quiet + " mt-1 text-pretty"}>{setAsideNote}</p>}
+			{error && <p role="alert" className="mt-1 text-sm text-destructive">{error}</p>}
 		</div>
-		<Link href={"/chat/" + session.id} className={next.ready ? primary : secondary}>{next.ready ? "Continue" : "Open"}</Link>
+		{ready ? <button type="button" disabled={starting} onClick={start} className={primary + " shrink-0"}>{starting ? "Opening…" : "Take the check"}</button>
+			: <Link href={"/chat/" + session.id} className={next.ready ? primary : secondary}>{next.ready ? "Continue" : "Open"}</Link>}
 	</div>;
 }
 
@@ -137,13 +163,13 @@ function SessionList({ report, open }: Pick<RailProps, "report" | "open">) {
 	</>;
 }
 
-export function Overview({ report, open, practice, disabled }: RailProps) {
+export function Overview({ report, open, practice, disabled, refresh, onSetup }: RailProps) {
 	const { sky, sessions = [], cards, retention, timeline, confident, misses } = report;
 	const next = nextOf(sessions, sky);
 	const featured = report.concepts.find(c => c.priority > 1);
 	const answers = timeline.flatMap(a => a.confidence === undefined || a.correct === undefined ? [] : [{ confidence: a.confidence, correct: a.correct }]);
 	return <>
-		{next && <NextCheck session={next} title={sessionLabel(next.title, folderOf(report, next.id))} />}
+		{next && <NextCheck session={next} title={sessionLabel(next.title, folderOf(report, next.id))} refresh={refresh} onSetup={onSetup} />}
 		<Section title="Sessions">
 			{!sessions.length && <p className={quiet}>Start a teaching session with a goal to see your work here.</p>}
 			<SessionList report={report} open={open} />
@@ -181,11 +207,11 @@ function Blocked() {
 	return <p className={quiet + " mt-2"}>Finish or clear the current draft and selection to prepare practice.</p>;
 }
 
-export function SubjectPage({ report, subject: { id, ids }, open }: RailProps & { subject: Subject }) {
+export function SubjectPage({ report, subject: { id, ids }, open, refresh, onSetup }: RailProps & { subject: Subject }) {
 	const { sessions = [], sky } = report, own = sessions.filter(s => ids.includes(s.id)), next = nextOf(own, sky);
 	const ideas = sky ? sky.ideas.filter(i => ids.includes(sky.lessons[i.lesson]!.id)).length : 0;
 	return <>
-		{next && <NextCheck session={next} title={next.title} />}
+		{next && <NextCheck session={next} title={next.title} refresh={refresh} onSetup={onSetup} />}
 		<Section title="Sessions">
 			{[...new Set([...bySoonest(own, sky, new Date()).map(s => s.id), ...ids])].map(id => <SessionRow key={id} report={report} id={id} open={open} />)}
 		</Section>
@@ -193,14 +219,14 @@ export function SubjectPage({ report, subject: { id, ids }, open }: RailProps & 
 	</>;
 }
 
-export function LessonPage({ report, lesson, session, open }: RailProps & { lesson?: SkyLesson; session?: SessionProgress }) {
+export function LessonPage({ report, lesson, session, open, refresh, onSetup }: RailProps & { lesson?: SkyLesson; session?: SessionProgress }) {
 	const topics = lesson?.topics.filter(t => !t.mock) ?? [], ahead = topics.filter(t => !t.steps.length).length, sky = report.sky;
 	const days = session?.targetDate && sky && !session.targetReached ? daysUntil(sky, session.targetDate, new Date()) : undefined;
 	const ideas = lesson && sky ? sky.ideas.filter(i => sky.lessons[i.lesson] === lesson).length : 0;
 	const title = !topics.length ? sessionLabel(session?.title ?? lesson?.title ?? "Session", folderOf(report, session?.id ?? lesson!.id)) : ahead ? count(ahead, "topic") + " ahead" + (days === undefined ? "" : days > 1 ? `, ${days} days left` : ", target " + away(days)) : "Every topic started";
 	return <>
-		<Section title={title} note={session?.targetDate ? `Target ${longDate(session.targetDate)}. ${session.targetReached ? "It has passed. Edit it in Session progress to resume checks." : session.finalWindow ? "Final checks open " + when(session.finalWindow) + "." : ""}` : topics.length ? "No target date. Check timing follows your results." : undefined}>
-			{session && <NextCheck session={session} />}
+		<Section title={title} note={session?.targetDate ? `Target ${longDate(session.targetDate)}. ${session.targetReached ? "It has passed, so no more checks are planned." : session.finalWindow ? "Final checks open " + when(session.finalWindow) + "." : ""}` : topics.length ? "No target date. Check timing follows your results." : undefined}>
+			{session?.targetReached ? <KeepReviewing session={session} saved={refresh} /> : session && <NextCheck session={session} refresh={refresh} onSetup={onSetup} />}
 		</Section>
 		{!!lesson?.topics.length && <Section title="Plan">
 			{lesson.topics.map((t, i) => <Row key={t.id} title={`${i + 1}. ${t.title}`} mark={<Mark level={levelAt(t, Infinity)} next={t.id === lesson.next} size={20} />}

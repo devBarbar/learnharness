@@ -23,7 +23,6 @@ import {
 	toClientQuestion,
 	normalizeQuizType,
 	CONFIDENCE_STOPS,
-	DEFAULT_CONFIDENCE_INDEX,
 	emptyDockSelection,
 	displayedOptionLetter,
 	toolQuestionKind,
@@ -46,6 +45,7 @@ import {
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import type { ClipboardImageDraft } from "./clipboard-images";
+import type { StoredDraft } from "./question-drafts";
 import { ConfidenceControl, QC_CONFIDENCE_ROW, QC_CONFIDENCE_LABEL, QC_CONFIDENCE_TRACK, QC_CONFIDENCE_VALUE } from "@/components/confidence-rail";
 import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER } from "@/components/question-option-presentation";
 import {
@@ -185,6 +185,9 @@ export interface QuestionDockProps {
 	/** Restore only this call's unconfirmed submission after recovery. */
 	initialDraft?: QuestionFormDraft;
 	onSaveDraft?: (draft: QuestionFormDraft) => void;
+	/** This browser's copy of the typed answer. A plain string is the
+	 *  unfinished text the server kept when the question was put aside. */
+	stored?: { load: () => StoredDraft | string | undefined; save: (draft: StoredDraft) => void };
 	/** Escape in a question field stops dictation (STT wave) — threaded
 	 *  from the page that owns the dictation hook. */
 	onEscape?: () => void;
@@ -228,6 +231,7 @@ export function QuestionDock({
 	preparing,
 	initialDraft,
 	onSaveDraft,
+	stored,
 	onEscape,
 	phase = "probe",
 	dictationClaim = true,
@@ -292,6 +296,7 @@ export function QuestionDock({
 					preparing={preparing}
 					initialDraft={initialDraft}
 					onSaveDraft={onSaveDraft}
+					stored={stored}
 					onEscape={onEscape}
 					workingRef={workingRef}
 					dictationClaim={dictationClaim}
@@ -388,6 +393,7 @@ function QuestionDockForm({
 	preparing,
 	initialDraft,
 	onSaveDraft,
+	stored,
 	onEscape,
 	dictationClaim = true,
 	compactionRunning = false,
@@ -429,12 +435,38 @@ function QuestionDockForm({
 	 * in time — submit reads these, kept current at every write site. */
 	const thinkingTextRef = useRef(initialDraft?.thinking ?? "");
 	const answerTextRef = useRef(initialDraft?.text ?? "");
-	// Confidence (owner, 2026-10-01): an index into CONFIDENCE_STOPS,
-	// resting at 50 — a real coin flip by definition, untouched or
-	// deliberate (the same number, the same meaning). The dock unmounts
-	// between questions, so each question starts fresh at 50.
-	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
+	// Confidence: an index into CONFIDENCE_STOPS, undefined until the learner
+	// sets it. The dock unmounts between questions, so each starts unset.
+	const [confIdx, setConfIdx] = useState<number | undefined>(initialDraft?.confidenceIndex);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
+
+	// The typed answer survives a reload. Storage is read after the mount,
+	// because the server renders this form too. Only a change is written back.
+	const current: StoredDraft = {
+		values: [...sel.selected].flatMap(i => qd.options[i]?.value ?? []), otherSelected: sel.otherSelected, dontKnow: sel.dontKnow,
+		thinking, other, text, ...(confIdx !== undefined && { confidence: CONFIDENCE_STOPS[confIdx] }),
+	};
+	const currentKey = JSON.stringify(current);
+	const storedKey = useRef<string | null>(null);
+	const storedRef = useRef(stored); storedRef.current = stored;
+	useIsoLayoutEffect(() => {
+		storedKey.current = currentKey;
+		const found = initialDraft ? undefined : storedRef.current?.load();
+		if (!found) return;
+		const draft = typeof found === "string" ? { ...current, [qd.mode === "text" ? "text" : "thinking"]: found } : found;
+		const selected = draft.values.map(value => qd.options.findIndex(o => o.value === value)).filter(i => i >= 0);
+		const confidence = CONFIDENCE_STOPS.indexOf(draft.confidence ?? -1);
+		thinkingTextRef.current = draft.thinking;
+		answerTextRef.current = draft.text;
+		setSel({ selected: new Set(selected), otherSelected: draft.otherSelected, dontKnow: draft.dontKnow });
+		setThinking(draft.thinking); setOther(draft.other); setText(draft.text);
+		setConfIdx(confidence < 0 ? undefined : confidence);
+	}, []); // once per question: the form is keyed by it
+	useEffect(() => {
+		if (storedKey.current === currentKey) return;
+		storedKey.current = currentKey;
+		storedRef.current?.save(current);
+	}, [currentKey]);
 
 	// The PRIMARY dictation input (owner, STT round 1): while a question
 	// waits, dictated finals land HERE, never in the hidden composer — text
@@ -483,7 +515,7 @@ function QuestionDockForm({
 			return { question: qd, draft: { dontKnow: sel.dontKnow,
 				values: [...sel.selected].flatMap(index => qd.options[index] ? [qd.options[index]!.value] : []),
 				otherSelected: sel.otherSelected, other, text: answerTextRef.current, thinking: thinkingTextRef.current,
-				...(kind !== "ask" ? { confidence: CONFIDENCE_STOPS[confIdx] } : {}) } };
+				...(kind !== "ask" && confIdx !== undefined ? { confidence: CONFIDENCE_STOPS[confIdx] } : {}) } };
 		};
 		viewReader.current = read;
 		return () => { if (viewReader.current === read) viewReader.current = null; };
@@ -517,9 +549,8 @@ function QuestionDockForm({
 			other: sel.otherSelected ? other : undefined,
 			text: qd.mode === "text" ? answerTextRef.current : undefined,
 			thinking: qd.mode !== "text" ? thinkingTextRef.current.trim() || undefined : undefined,
-			// Always sent on quiz answers (owner: 50 must mean 50, never
-			// "untouched"); buildAnswer drops it on "I don't know".
-			confidence: kind !== "ask" ? CONFIDENCE_STOPS[confIdx] : undefined,
+			// Only a value the learner set; buildAnswer drops it on "I don't know".
+			confidence: kind !== "ask" && confIdx !== undefined ? CONFIDENCE_STOPS[confIdx] : undefined,
 		};
 		// Snapshot before optimistic submission unmounts the form. Ref values
 		// include the dictation finals that just landed, unlike stale closures.
@@ -572,6 +603,10 @@ function QuestionDockForm({
 	// has no rows — the composer IS the answer surface.
 	const optionCount = qd.mode === "text" ? 0 : qd.options.length;
 	const rowCount = qd.mode === "text" ? 0 : optionCount + 1;
+
+	// The first press only sets the middle, so no stop is ever skipped.
+	const stepConfidence = (by: 1 | -1) => setConfIdx((i) =>
+		i === undefined ? CONFIDENCE_STOPS.indexOf(50) : Math.min(CONFIDENCE_STOPS.length - 1, Math.max(0, i + by)));
 
 	const kbdAct = (idx: number, event: KeyboardEvent) => {
 		if (idx < optionCount) toggle(idx);
@@ -695,12 +730,7 @@ function QuestionDockForm({
 				// (the slider grays out and nothing is sent).
 				if (kind !== "quiz" || sel.dontKnow) return;
 				e.preventDefault();
-				setConfIdx((i) =>
-					Math.min(
-						CONFIDENCE_STOPS.length - 1,
-						Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)),
-					),
-				);
+				stepConfidence(e.key === "ArrowRight" ? 1 : -1);
 				// Confidence scrolls with the options: keep it in view.
 				confidenceRef.current?.scrollIntoView({ block: "nearest" });
 			} else if (e.key === " ") {
@@ -810,7 +840,15 @@ function QuestionDockForm({
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
 				<ConfidenceControl label="Confidence" ariaLabel="Confidence — the probability your answer is correct"
 					title="The probability your answer is correct — 50% is a coin flip. Adjust with ←/→."
-					value={CONFIDENCE_STOPS[confIdx]!} disabled={sel.dontKnow}
+					value={confIdx === undefined ? undefined : CONFIDENCE_STOPS[confIdx]} disabled={sel.dontKnow}
+					// A quiz listens on the document. Text answers have no rows, so
+					// there the focused slider steps by itself.
+					onKeyDown={qd.mode !== "text" ? undefined : (e) => {
+						const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key] as 1 | -1 | undefined;
+						if (!by || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+						e.preventDefault();
+						stepConfidence(by);
+					}}
 					onChange={value => setConfIdx(CONFIDENCE_STOPS.indexOf(value))} />
 			</div>
 	) : null;

@@ -588,7 +588,7 @@ private struct LessonStory: View {
         guard let session, let target = session.targetDate, let date = SessionTargetPicker.formatter.date(from: target) else {
             return lesson.study.isEmpty ? nil : "No target date. Check timing follows your results."
         }
-        return "Target \(date.formatted(date: .long, time: .omitted))." + (session.targetReached == true ? " It has passed. Edit it in Session progress to resume checks."
+        return "Target \(date.formatted(date: .long, time: .omitted))." + (session.targetReached == true ? " It has passed, so no more checks are planned."
             : session.finalWindow.map { " Final checks open \(when($0))." } ?? "")
     }
 

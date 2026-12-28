@@ -17,19 +17,37 @@ import { libraryFolders } from "./source-organization.ts";
 
 import { getPluginHost } from "./plugins.ts";
 import { reviewDay, type ReviewFocus } from "../core/spaced-reasoning.ts";
+import { nextReport } from "./next-step.ts";
 
-export async function todayHistory() {
+/** Cards due now, and which ideas were already reviewed today. */
+async function cardWork() {
 	const recent = new Set<string>();
-	let cards: CardProgress | undefined;
+	let cards: CardProgress | undefined, dueCards = 0;
 	try {
 		const host = await getPluginHost();
 		const data = await host.call("flashcards", "get-state", {}) as Parameters<typeof cardProgress>[0];
 		cards = cardProgress(data);
+		// Decks share cards, so their sum can be too high. The overview counts
+		// each once, but includes the rest of today.
+		const sum = (rows: { due?: number; count?: number }[] = []) => rows.reduce((n, r) => n + (r.due ?? r.count ?? 0), 0);
+		dueCards = Math.min(sum(data.decks), sum(data.statistics?.due?.slice(0, 2)));
 		const today = reviewDay(Date.now());
 		for (const p of data.propositions) if (p.cues.some(c => !c.deleted && (c.lastReviewedAt ?? 0) >= today)) recent.add(p.id);
 	} catch { /* Optional, disabled or unavailable. Study history is independent of cards. */ }
+	return { recent, cards, dueCards };
+}
+
+/** Only the next steps, for a page that shows nothing else of Progress. */
+export async function nextUp() {
+	const { recent, dueCards } = await cardWork();
+	const { report, checks } = studyWork(recent);
+	return { next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0) };
+}
+
+export async function todayHistory() {
+	const { recent, cards, dueCards } = await cardWork();
 	const sources: SkySource[] = [];
-	const { report, graph, events } = studyWork(recent, sources);
+	const { report, graph, events, checks } = studyWork(recent, sources);
 	const organization = libraryFolders(), filed = filedSources(organization);
 	// Imported notes have no session.
 	for (const s of stores.graphStore.readSources()) sources.push({ id: s.id, kind: "notes", created: Date.parse(s.importedAt),
@@ -38,7 +56,7 @@ export async function todayHistory() {
 		const { subject, path } = filed.get(source.id) ?? {};
 		if (subject && path) source.subject = { id: subject, name: path[0]! };
 	}
-	return { ...report, cards, sky: buildSky(graph, sources, events, Date.now()),
+	return { ...report, cards, next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0), sky: buildSky(graph, sources, events, Date.now()),
 		folders: Object.fromEntries(sources.flatMap(s => filed.has(s.id) ? [[s.id, filed.get(s.id)!]] : [])) };
 }
 
@@ -53,7 +71,7 @@ function studyWork(recent: Set<string>, sources?: SkySource[]) {
 	// An old lesson awaiting its first sample must not bury an overdue follow-up.
 	const due = (session: SessionProgress) => session.next?.ready && session.next.followUp ? session.next.due : Infinity;
 	sessions.sort((a,b) => due(a) - due(b) || b.updatedAt.localeCompare(a.updatedAt));
-	return { graph, events, report: { ...studyReport(graph.nodes, graph.chains, events, lessons, recent),
+	return { graph, events, checks, report: { ...studyReport(graph.nodes, graph.chains, events, lessons, recent),
 		retention: retentionReport(checks), efficiency: efficiency(sessions.map(s => s.efficiency)), titles, sessions } };
 }
 

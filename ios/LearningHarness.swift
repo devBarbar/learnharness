@@ -84,30 +84,30 @@ struct Home: View {
     @State private var creating = false
     @State private var signingOut = false
     @State private var title = ""
-    /// The title the app filled in itself.
-    @State private var suggestion = ""
     @State private var kind = "teach"
     @State private var targetDate: String?
     @State private var saving = false
     @State private var createError: String?
     @State private var skippedSources: [String] = []
     @State private var reasoning: ReasoningQueue?
-    @State private var startingReview = false
-    @State private var reviewError: String?
+    @State private var starting: NextStep?
+    @State private var openingReview = false
+    @State private var startError: String?
     @State private var libraryRequest = 0
 
     @Environment(\.horizontalSizeClass) private var width
     @State private var section = StudyArea.today
     @State private var preferredColumn = NavigationSplitViewColumn.detail
     @State private var reportRequest = 0
-    @State private var openingGoal: (id: String, text: String)?
+    @State private var opening: Opening?
+    @State private var showingOptions = false
+    @FocusState private var entering: Bool
     @State private var report: StudyHistory?
     @State private var studyError: String?
     @State private var selection: [String] = []
     @State private var showSettings = false
     @StateObject private var preferences = PreferenceSync()
     @State private var sizeDraft: Double?
-    @AppStorage("showConfidence") private var showConfidence = true
     @AppStorage("paperStyle") private var paperStyle = "system"
     @AppStorage("readSize") private var readSize = 1.0
 
@@ -200,9 +200,6 @@ struct Home: View {
                             }
                         }
                         .onChange(of: preferences.saving) { _, busy in if !busy { sizeDraft = nil } }
-                        Toggle("Confidence summary on Today", isOn: Binding(get: { showConfidence }, set: {
-                            preferences.save(client, ["reading": ["showConfidence": $0]])
-                        }))
                         if let issue = preferences.error { Text(issue).foregroundStyle(.red) }
                     }.disabled(preferences.saving)
                     Section("About") {
@@ -230,28 +227,49 @@ struct Home: View {
         .sheet(item: $defaultsFolder) { folder in
             FolderDefaults(client: client, folder: folder)
         }
-        .sheet(isPresented: $creating) { [kind] in // Read here, or the first sheet opens with the old kind.
+        .sheet(isPresented: $creating) { [kind, selection] in // Read here, or the first sheet opens with the old kind.
             NavigationStack {
                 SourceForm(client: client, draft: $sourceDraft, folders: folders ?? [],
-                           submissionError: $createError, enabled: supportsSources) {
-                    Picker("Session", selection: $kind) {
-                        Text("Lesson").tag("teach")
-                        Text("Practice").tag("practice")
-                    }.pickerStyle(.segmented)
-                    TextField(kind == "teach" ? "What do you want to be able to do?" : "Session title", text: $title, axis: .vertical)
-                    if kind == "teach" {
-                        SessionTargetPicker(value: $targetDate)
-                        Text("Send the goal in your session to start. Your tutor checks your starting point, coaches you and revisits it later. Progress is saved automatically.")
-                            .font(.caption).foregroundStyle(.secondary)
+                           submissionError: .constant(nil), enabled: supportsSources && showingOptions) {
+                    Section {
+                        if selection.isEmpty {
+                            TextField(kind == "teach" ? "What do you want to be able to do?" : "What do you want to practise?", text: $title, axis: .vertical)
+                                .lineLimit(2...8).focused($entering)
+                                .onAppear { entering = true }
+                        } else {
+                            ForEach(selection, id: \.self) { id in Text(report?.concepts.first { $0.id == id }?.name ?? "Saved idea") }
+                        }
+                        Button { Task { await create() } } label: {
+                            Group { if saving { ProgressView() } else { Text("Start") } }.font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                        }.buttonStyle(.borderedProminent)
+                            .disabled(saving || !sourceDraft.ready || (selection.isEmpty && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                        if let createError { Text(createError).foregroundStyle(.red) }
+                    } header: { if !selection.isEmpty { Text("Practise") } }
+                    footer: { if kind == "teach" { Text("Your tutor finds your starting point and plans from there.") } }
+                    Section {
+                        Button { withAnimation { showingOptions.toggle() } } label: {
+                            HStack {
+                                Text("Options")
+                                Spacer()
+                                Text(optionSummary).foregroundStyle(.secondary).lineLimit(1)
+                                Image(systemName: "chevron.down").font(.caption.bold()).rotationEffect(.degrees(showingOptions ? 180 : 0)).foregroundStyle(.secondary)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityValue(showingOptions ? "Open" : "Closed")
+                        if showingOptions {
+                            if selection.isEmpty {
+                                Picker("Session", selection: $kind) {
+                                    Text("Lesson").tag("teach")
+                                    Text("Practice").tag("practice")
+                                }.pickerStyle(.segmented)
+                            }
+                            if kind == "teach" { SessionTargetPicker(value: $targetDate) }
+                            Button { choosingTutor = true } label: {
+                                LabeledContent("Tutor model", value: tutorModel?.label ?? "Desktop default")
+                            }
+                        }
                     }
-                    Button { choosingTutor = true } label: {
-                        LabeledContent("Tutor model", value: tutorModel?.label ?? "Desktop default")
-                    }
-                    if kind == "practice" && !selection.isEmpty { Text(selection.count == 1 ? "1 concept selected" : "\(selection.count) concepts selected").foregroundStyle(.secondary) }
-                } actions: {
-                    Button("Create session") { Task { await create() } }
-                        .disabled(saving || !sourceDraft.ready || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }.disabled(saving).navigationTitle("New session")
+                } actions: { EmptyView() }
+                .disabled(saving).navigationTitle(kind == "teach" ? "New session" : "Practice").navigationBarTitleDisplayMode(.inline)
                     .sheet(isPresented: $choosingTutor) {
                         TutorModelPicker(client: client, chatID: nil, draft: tutorModel) { tutorModel = $0 }
                     }
@@ -273,10 +291,18 @@ struct Home: View {
         kind = mode
         targetDate = nil
         selection = ids
-        suggestion = ids.isEmpty ? "" : ids.count > 1 ? "Mixed practice" : String((report?.concepts.first { $0.id == ids.first }?.name ?? "Independent practice").prefix(95))
-        title = suggestion
+        title = ""
         createError = nil
+        showingOptions = false
         creating = true
+    }
+
+    /// What is set, so the closed row says it.
+    private var optionSummary: String {
+        [kind == "teach" ? targetDate.flatMap { SessionTargetPicker.formatter.date(from: $0) }?.formatted(date: .abbreviated, time: .omitted) : nil,
+         folders?.first { $0.id == sourceDraft.folderID }?.name,
+         sourceDraft.items.isEmpty ? nil : "\(sourceDraft.items.count) \(sourceDraft.items.count == 1 ? "source" : "sources")",
+         tutorModel?.label].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var workspace: some View {
@@ -315,7 +341,7 @@ struct Home: View {
                     ProgressPage(route: route, report: report, open: { path.append($0) }, practice: { begin("practice", $0) }, reload: loadStudy)
                 }
                 else {
-                    Conversation(client: client, id: id, openingGoal: openingGoal?.id == id ? openingGoal?.text : nil, practice: lessons?.first { $0.id == id }?.kind == "practice",
+                    Conversation(client: client, id: id, opening: opening?.id == id ? opening : nil, practice: lessons?.first { $0.id == id }?.kind == "practice",
                                  canMove: folders != nil, editVersion: editVersion, edit: { editing = $0 }, reload: load,
                                  openLesson: { next in
                                      if let index = path.lastIndex(of: next) { path.removeSubrange((index + 1)...) }
@@ -334,51 +360,17 @@ struct Home: View {
                     Button("Reconnect") { Task { await load(); await loadStudy() } }
                     Button("Pair again") { showSettings = true }
                 }
-                if let session = report?.sessions?.first(where: { $0.next?.ready == true && $0.next?.followUp == true }), let next = session.next {
-                    Button { path.append(session.id) } label: {
-                        Label(next.label + " ready · " + (report?.label(session.id, session.title) ?? session.title), systemImage: "checkmark.circle")
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            .background(.background, in: RoundedRectangle(cornerRadius: 16))
-                    }
+                if let steps = report?.next, !steps.isEmpty { NextCard(steps: steps, starting: starting) { step in Task { await run(step) } } }
+                else if report == nil && error == nil {
+                    if let studyError { Text(studyError).foregroundStyle(.secondary) } else { ProgressView("Looking up what’s next…") }
                 }
-                if let queue = reasoning {
-                    ReviewBanner(queue: queue, loading: startingReview, open: { Task { await openReasoning(queue) } })
-                        .disabled(startingReview || error != nil || queue.token == nil)
-                    if queue.canDefer == true {
-                        Button("Skip until tomorrow") { Task { await openReasoning(queue, postpone: true) } }
-                            .disabled(startingReview || error != nil)
-                    }
-                } else if lessons == nil && error == nil { ProgressView("Opening library…") }
-                if let reviewError { Text(reviewError).foregroundStyle(.red) }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) {
-                    StudyTile(name: "New session", icon: "book.fill", color: .teal) { begin("teach") }
-                    StudyTile(name: "Practice", icon: "pencil.and.outline", color: .indigo) { begin("practice") }
-                    if let report, report.mix.count > 1 {
-                        StudyTile(name: "Mixed practice", icon: "shuffle", color: .orange) { begin("practice", report.mix) }
-                    }
-                    StudyTile(name: "Review cards", icon: "rectangle.stack.fill", color: .blue) { path.append("review") }
-                }
-                if let item = report?.concepts.first, item.priority > 1, reasoning?.resume != true {
-                    Button { begin("practice", [item.id]) } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Worth revisiting", systemImage: "arrow.clockwise").font(.subheadline.bold()).foregroundStyle(.teal)
-                            Text(item.name).font(.headline)
-                            Text(item.next).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
-                            .background(.background, in: RoundedRectangle(cornerRadius: 20))
-                    }.buttonStyle(.plain)
-                }
-                if let report, showConfidence && report.confident > 0 {
-                    Button { switchTo(.progress); path = [ProgressRoute.answers(misses: true).path] } label: {
-                        Label("\(report.misses) missed out of \(report.confident) high-confidence answers", systemImage: "chart.bar.xaxis")
-                            .font(.subheadline).multilineTextAlignment(.leading)
-                    }
-                }
+                if let startError { Text(startError).foregroundStyle(.red) }
+                practiceMenu
                 HStack {
-                    Text("Continue learning").font(.title3.bold())
+                    Text("Recent lessons").font(.title3.bold())
                     Spacer()
                     Button("See all") { switchTo(.library) }
-                }
+                }.padding(.top, 4)
                 if let lessons, !lessons.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(lessons.prefix(4))) { item in
@@ -517,24 +509,75 @@ struct Home: View {
             lessons = result.lessons
             folders = result.folders
             if !creating { supportsSources = result.lessonSources == true }
-            if reasoning?.token != result.reasoning?.token { reviewError = nil }
             reasoning = result.reasoning
             error = nil
         } catch { if !Task.isCancelled && sequence == libraryRequest { self.error = error.localizedDescription } }
     }
 
-    private func openReasoning(_ queue: ReasoningQueue, postpone: Bool = false) async {
-        guard !startingReview, let token = queue.token else { return }
-        startingReview = true
-        reviewError = nil
-        defer { startingReview = false }
+    /// Everything else to practise, also when the card shows something different.
+    private var practiceMenu: some View {
+        Menu {
+            Button { begin("practice") } label: { Label("Practice", systemImage: "pencil.and.outline"); Text("Name a topic or bring your own problem") }
+            if let report, report.mix.count > 1 {
+                Button { begin("practice", report.mix) } label: { Label("Mixed practice", systemImage: "shuffle"); Text("Problems across your lessons") }
+            }
+            Button { path.append("review") } label: { Label("Review cards", systemImage: "rectangle.stack.fill"); Text("Short answers from memory") }
+            Button { Task { await openReview() } } label: {
+                Label("Reasoning review", systemImage: "point.3.connected.trianglepath.dotted")
+                Text(reasoning?.token != nil ? (reasoning?.resume == true ? "Continue the one you started" : "Connect ideas from earlier lessons")
+                    : reasoning?.nextDate.map { "Next on \($0)" } ?? "Available after lessons with reasoning chains")
+            }.disabled(reasoning?.token == nil)
+        } label: {
+            HStack {
+                Label("More ways to practise", systemImage: "square.grid.2x2")
+                Spacer()
+                if openingReview { ProgressView() } else { Image(systemName: "chevron.up.chevron.down").font(.caption.bold()).foregroundStyle(.tertiary) }
+            }.font(.body.weight(.medium)).foregroundStyle(.primary).padding(.horizontal, 16).frame(minHeight: 50).contentShape(Rectangle())
+                .background(.background, in: RoundedRectangle(cornerRadius: 16))
+        }.buttonStyle(.plain).disabled(error != nil || openingReview || starting != nil)
+    }
+
+    private func run(_ step: NextStep) async {
+        guard starting == nil, error == nil else { return }
+        startError = nil
+        switch step.kind {
+        case "lesson": if let id = step.id { path.append(id) }
+        case "cards": path.append("review")
+        case "start": begin("teach")
+        default:
+            starting = step
+            defer { starting = nil }
+            var body: [String: Any] = ["action": "start-next", "kind": step.kind]
+            if let id = step.id {
+                body["id"] = id
+                body["title"] = step.title
+                body["label"] = step.label
+                body["question"] = step.question ?? NSNull() as Any
+                // What is written here but not sent goes along with the question that steps aside.
+                if let question = step.question, let text = Drafts.load(id, question)?.text, !text.isEmpty { body["draft"] = text }
+            }
+            do {
+                let opened = try await client.send(Created.self, body)
+                if path.isEmpty { path.append(opened.id) }
+            } catch {
+                await loadStudy()
+                startError = error.localizedDescription
+            }
+        }
+    }
+
+    private func openReview() async {
+        guard !openingReview, let token = reasoning?.token else { return }
+        openingReview = true
+        startError = nil
+        defer { openingReview = false }
         do {
-            let created = try await client.send(Created.self, ["action": postpone ? "defer-reasoning" : "start-reasoning", "token": token])
+            let created = try await client.send(Created.self, ["action": "start-reasoning", "token": token])
             await load()
-            if !postpone && path.isEmpty { path.append(created.id) }
+            if path.isEmpty { path.append(created.id) }
         } catch {
             await load()
-            reviewError = error.localizedDescription
+            startError = error.localizedDescription
         }
     }
 
@@ -544,18 +587,19 @@ struct Home: View {
         saving = true
         defer { saving = false }
         do {
-            // The server caps session titles at 200 UTF-16 units. Preserve the full goal in the draft.
-            let goal = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            // The server caps session titles at 200 UTF-16 units. The full goal is the first message.
+            let goal = selection.isEmpty ? title.trimmingCharacters(in: .whitespacesAndNewlines) : selection.count > 1 ? "Mixed practice"
+                : String((report?.concepts.first { $0.id == selection[0] }?.name ?? "Independent practice").prefix(95))
             let label = String(decoding: goal.utf16.prefix(200), as: UTF16.self)
             var payload: [String: Any] = ["action": "create", "title": label, "kind": kind]
             if kind == "teach", let targetDate { payload["targetDate"] = targetDate }
             if let tutorModel { payload["tutorModel"] = tutorModel.payload }
             sourceDraft.apply(to: &payload)
             if kind == "practice" && !selection.isEmpty { payload["concepts"] = selection }
-            // A title the learner didn't write is one the tutor may improve.
-            if kind == "practice" && title == suggestion { payload["named"] = false }
+            // The learner wrote a goal, not a name. The tutor finds a better one.
+            if kind == "practice" { payload["named"] = false }
             let created = try await client.send(Created.self, payload)
-            if kind == "teach" { openingGoal = (created.id, goal) }
+            opening = Opening(id: created.id, goal: selection.isEmpty ? goal : nil)
             creating = false
             title = ""
             createError = nil

@@ -85,10 +85,10 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
     await mounted.render(null);
     assert.equal(mounted.owner.manager.shortcutPageContext(), undefined, "departed Chat must release its shortcut reader");
     await mounted.render(<Session />);
-    assert.equal(editor().textContent, "", "re-entry must not retain the departed form's draft");
+    assert.equal(editor().textContent, "shortcut draft", "an unsent answer comes back on re-entry");
     const context = mounted.owner.manager.shortcutPageContext();
     assert.equal(context?.surface, "session");
-    if (context?.surface === "session") { assert.equal(context.view.input.type, "answer"); if (context.view.input.type === "answer") assert.equal(thinking ? context.view.input.draft.thinking : context.view.input.draft.text, ""); }
+    if (context?.surface === "session") { assert.equal(context.view.input.type, "answer"); if (context.view.input.type === "answer") assert.equal(thinking ? context.view.input.draft.thinking : context.view.input.draft.text, "shortcut draft"); }
   } finally {
     await fixture?.close();
     if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");

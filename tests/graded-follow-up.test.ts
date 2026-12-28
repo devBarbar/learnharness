@@ -467,7 +467,7 @@ test("approved lesson → starting point → coaching → fresh application → 
 	assert.match(ordinary, /Coaching trace/);
 	assert.match(transcript(), /Draft solution/);
 	assert.match(transcript(), /Exam solution/);
-	assert.equal(progress().next, undefined);
+	assert.equal(progress().next?.ready, false);
 	await turn(respond("guided"), mark("g2", 100), mixed("apply", "Right, the units cancel."), pose("apply", "Plan a train journey."));
 	assert.ok(rejected("apply"));
 	assert.equal(progress().topics[0]?.checks, 1);

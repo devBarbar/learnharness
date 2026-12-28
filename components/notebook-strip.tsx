@@ -21,10 +21,13 @@ export function NotebookStrip({
 	chatId,
 	notebook,
 	noVision,
+	kept,
 }: {
 	chatId?: string;
 	notebook: unknown;
 	noVision?: boolean;
+	/** The question was set aside, so its pages wait for its answer. */
+	kept?: boolean;
 }) {
 	const attachments = validNotebookAttachments(notebook);
 	const [open, setOpen] = useState<NotebookAttachment | null>(null);
@@ -46,9 +49,9 @@ export function NotebookStrip({
 				))}
 			</div>
 			<p className="text-xs text-muted-foreground/70">
-				{noVision
+				{noVision && !kept
 					? "Notebook pages attached, but the current model can't read images, so they weren't sent."
-					: `${attachments.length} notebook ${attachments.some((a) => a.picture || a.part) ? "picture" : "page"}${attachments.length === 1 ? "" : "s"} sent with this answer`}
+					: `${attachments.length} notebook ${attachments.some((a) => a.picture || a.part) ? "picture" : "page"}${attachments.length === 1 ? "" : "s"} ${kept ? "kept with this question" : "sent with this answer"}`}
 			</p>
 			{open && <PageViewer chatId={chatId} page={open} onClose={() => setOpen(null)} />}
 		</div>

@@ -24,6 +24,23 @@ The National Research Council’s [*Knowing What Students Know*](https://www.nat
 
 **For attribution**, pair similar skills with comparable initial scores. Randomly assign one in each pair to the Harness and the other to your usual study routine. Keep time budgets, delays, feedback on assessments and grading comparable. Compare changes in percentage points within each pair. Check whether the direction repeats. Treat missing follow-ups, differences in difficulty and learning that carries across topics as limits on the comparison.
 
+## What changed in 1.17
+
+Version 1.17 came out on 28 December 2026. Keep that date in mind when you compare results from before and after it.
+
+- **Scores.** The tutor now scores what the question asked. One or two decisive points earn full credit, and everything else is feedback without a deduction. The same answer can get a higher score than before, so scores from before and after 1.17 are not directly comparable.
+- **Confidence.** The scale starts at **Not set**, and nothing is recorded until you choose a value. Before 1.17 it started at 50%, so an old 50% may only mean that nobody touched it. The spacing forecast counts a missing rating as 50. It used to count it as 70, so some estimated intervals shift slightly.
+- **Application checks.** A starting check no longer has to be followed by coaching in the same lesson. Its application check opens by itself after one day if you solved the start alone or had practised the topic before, and after three days otherwise. An ordinary answer on the topic still opens it at once. Nothing is scheduled on or after the target date.
+- **First checks after practice.** A topic you only met in ordinary questions now gets its first check a day later. It has no earlier score to compare with, so count it separately.
+
+To see how much stays, run this from the repository. Both days are included.
+
+```sh
+npx tsx scripts/measure-learning.ts --data <data folder> --from 2026-12-28 --to 2027-01-11
+```
+
+It prints the checks solved unaided after at least a day out of all counted checks after at least a day, how many due checks were taken and how many still wait, and the first checks after practice on their own lines. It only reads the saved lessons and prints numbers, never titles, questions or answers. A few cases say little, so look at the counts before the percentage.
+
 ## How scheduling works
 
 The [scheduler](../src/core/session-progress.ts) uses each topic’s last result and the time left. With no deadline, the first independent application normally leads to a check three days later. A successful follow-up can double the last interval, up to 45 days. A miss or help generally brings the topic back within a day. With a target date, the first gap depends on time available. Later successes widen the gap. A review too close to the last study day gives way to the final check. The final window opens at 9 am on the preceding day using the tutor host’s calendar. A new check waits at least 15 minutes after the last application. If there is no time for another attempt, the app leaves that evidence missing. A missed window generates no score. Older one-week and one-month checks keep their original eligibility rules.
@@ -55,11 +72,11 @@ For example, moving from 20% to 80% in four answers over eight measured minutes 
 
 ## Reading the app's evidence
 
-- **[Session progress](../src/core/session-progress.ts)** compares each eligible checkpoint with the first comparable starting score for its plan topic. A topic with prior practice gets a **Check after practice** label and no starting-score comparison. Moving from an initial 25% to 70% earns a change of +45 percentage points. Delayed results count independent successes over all eligible delayed checks, including misses. Confidence and credit averages use the same attempts with recorded confidence, including the default 50% if you leave it selected. Averages cover all eligible stages. No unanswered prompt counts as evidence.
+- **[Session progress](../src/core/session-progress.ts)** compares each eligible checkpoint with the first comparable starting score for its plan topic. A topic with prior practice gets a **Check after practice** label and no starting-score comparison. Moving from an initial 25% to 70% earns a change of +45 percentage points. Delayed results count independent successes over all eligible delayed checks, including misses. Confidence and credit averages use the same attempts with recorded confidence. Up to 1.16 that includes a 50% nobody changed. Averages cover all eligible stages. No unanswered prompt counts as evidence.
 - **Timing** uses the time the tutor poses the next question. The gap since the prior check on the topic can be shorter than the time since the first application. A missed or assisted attempt brings the next opportunity forward. A check counts as delayed after at least 24 hours. Shorter attempts stay visible with their actual gaps. Wait for pending feedback to finish. Earlier checks without checkpoint labels stay in ordinary lesson history.
 - **Flashcards** show review activity and recent self-ratings separately. The review count includes cards since archived. A card you can recall may still be hard to apply to a new problem.
 - **[Independence](../src/core/practice-evidence.ts)** uses the saved submission, tutor verdict and detected assistance. A side question can count as help. The app cannot verify off-screen support, equal difficulty or whether a paraphrased task was familiar. Use an external key or a reviewer unaware of the study method to audit a sample of grades.
-- **[Today & progress](../src/core/study.ts)** links ordinary lesson checks only when a tested statement matches a unique graph claim or alias in the lesson. Some answers appear only under **Answers**. “Confident miss” uses a restricted set of checks with a correctness label. Partial written responses do not enter that rate.
+- **[Progress](../src/core/study.ts)** links ordinary lesson checks only when a tested statement matches a unique graph claim or alias in the lesson. Some answers appear only under **Answers**. “Confident miss” uses a restricted set of checks with a correctness label. Partial written responses do not enter that rate.
 - **[The sky](../src/core/sky.ts)** shows one mark for each saved topic, idea and reasoning chain, and counts ideas and answers by day. Its size reflects the amount of saved work. Positions only group that work. An idea sits by the topic of the question it prepared, or else of the last question before it. An earlier date uses only the results saved by then, without anything you have since deleted.
 - **[Your forgetting curve](../src/core/retention.ts)** counts scored review prompts with a recorded gap of at least a minute. Check the actual gaps and number of distinct topics. A partial response can earn substantial [credit](../src/agent/tools/retention.ts) while adding zero independent successes. The forecast is a scheduling estimate. Compare it with later outcomes before relying on it.
 - **[Planner Evidence](planner-evidence.md)** counts participation. The [four dimensions](teaching-methodology.md#2-four-dimensions-of-successful-learning) help interpret the work. Neither provides a validated overall mastery score.

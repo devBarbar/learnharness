@@ -163,10 +163,16 @@ export function useSessionSources(initialFolder = "", shortcut = "") {
 		}, e => { if (live) setError(e.message); });
 		return () => { live = false; };
 	}, [folderId, reload]);
+	function reloadSources() {
+		setError("");
+		setDraft(undefined);
+		retry(n => n + 1);
+	}
 	const ready = !folderId || !!draft;
 	const items = draft?.sources ?? [];
 	const payload: SessionSources = folderId ? { folderId, sourceRevision: draft?.revision, sources: items }
 		: items.length ? { sources: items } : {};
+	const skipped = draft?.unavailable?.length;
 	const controls = <div className="pointer-events-auto mb-2 flex flex-wrap items-center justify-center gap-2 text-xs">
 		<select className="max-w-[50%] truncate rounded-lg border bg-card px-2 py-1.5" aria-label="Session folder"
 			value={folderId} onChange={e => { setError(""); setDraft(undefined); select(e.target.value); }}>
@@ -177,15 +183,7 @@ export function useSessionSources(initialFolder = "", shortcut = "") {
 		<button className={"flex items-center gap-1 " + button} type="button" disabled={!ready} onClick={() => setOpen(true)}>
 			<PaperclipIcon className="size-3.5" />{ready ? "Session sources (" + items.length + ")" : error ? "Sources unavailable" : "Loading sources…"}
 		</button>
-		{listError && <button type="button" className="underline" onClick={refreshList}>Retry loading folders</button>}
-		{(folderId || error) && <button type="button" className="underline" onClick={() => {
-			setError(""); setDraft(undefined); retry(n => n + 1);
-		}}>{folderId ? "Reload defaults" : "Retry"}</button>}
-		{error && <p role="alert" className="text-destructive">{error}</p>}
-		{!!draft?.unavailable?.length && <details className="w-full text-center text-muted-foreground">
-			<summary className="cursor-pointer">Skipping {draft.unavailable.length} unavailable {draft.unavailable.length === 1 ? "default" : "defaults"} for this session</summary>
-			<ul className="max-h-24 overflow-auto">{draft.unavailable.map(p => <li className="wrap-anywhere" key={p}>{p}</li>)}</ul>
-		</details>}
+		{folderId && !error && <button type="button" className="underline" onClick={reloadSources}>Reload defaults</button>}
 		<HostDialog open={open} aria-label="Session sources" onClose={() => setOpen(false)} backdropProps={backdrop} frame={frame}>
 			<h2 className="font-semibold">Session sources</h2>
 			<p className="mt-1 text-muted-foreground">Changes here apply only to this session. Choosing another folder replaces this list.</p>
@@ -193,5 +191,16 @@ export function useSessionSources(initialFolder = "", shortcut = "") {
 			<div className="mt-4 flex justify-end"><button type="button" className={button} onClick={() => setOpen(false)}>Done</button></div>
 		</HostDialog>
 	</div>;
-	return { ready, payload, controls };
+	/** What needs the learner. It shows even while the controls are folded away. */
+	const notices = (listError || error || !!skipped) && <div className="pointer-events-auto mx-auto mb-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-lg bg-card px-3 py-1.5 text-xs">
+		{listError && <button type="button" className="underline" onClick={refreshList}>Retry loading folders</button>}
+		{error && <><p role="alert" className="text-destructive">{error}</p><button type="button" className="underline" onClick={reloadSources}>{folderId ? "Reload defaults" : "Retry"}</button></>}
+		{!!skipped && <details className="w-full text-center text-muted-foreground">
+			<summary className="cursor-pointer">Skipping {skipped} unavailable {skipped === 1 ? "default" : "defaults"} for this session</summary>
+			<ul className="max-h-24 overflow-auto">{draft.unavailable!.map(p => <li className="wrap-anywhere" key={p}>{p}</li>)}</ul>
+		</details>}
+	</div>;
+	const summary = [folderId && (folders.find(f => f.id === folderId)?.path ?? "Selected folder"),
+		!ready ? error ? "Sources unavailable" : "Loading sources…" : items.length && `${items.length} ${items.length === 1 ? "source" : "sources"}`].filter(Boolean) as string[];
+	return { ready, payload, controls, notices, summary };
 }

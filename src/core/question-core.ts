@@ -493,6 +493,9 @@ export interface QuestionAnswerData {
 	committed?: string; // explain only (rendering): the model's committed answer
 	explanation?: string; // quiz only (rendering)
 	dismissed?: boolean;
+	/** SERVER-STAMPED on a dismissal: put aside to take a due check first.
+	 *  `thinking` and `notebook` then hold what was written but not sent. */
+	setAside?: boolean;
 	answeredAt: string;
 	/** SERVER-STAMPED (iPad companion): the notebook pages that changed
 	 *  since the previous answer. References only — the bytes join the
@@ -524,16 +527,15 @@ export interface AnswerRequest {
 	text?: string; // ask text-mode
 	thinking?: string; // the reasoning-on-the-question channel (was `note`)
 	readingThinking?: string; // the thinking-while-reading channel (check answers)
-	confidence?: number; // quiz or explanation: 0-100 raw probability — 50 is a real coin flip, always sent (owner, 2026-10-01)
+	confidence?: number; // quiz or explanation: 0-100 raw probability — absent when the learner didn't set one
 }
 
 /** The confidence slider's snap stops (owner, 2026-10-01): raw probability
  *  that the selected answer is correct, uneven on purpose — resolution
  *  concentrates at the top where the calibration signal lives (90 vs 100
- *  separates knows from mastered). 50 is a genuine coin flip and the
- *  resting default — untouched and deliberate 50 are the same number. */
+ *  separates knows from mastered). The scale starts unset: a number the
+ *  learner never chose says nothing about calibration. */
 export const CONFIDENCE_STOPS: readonly number[] = [0, 30, 50, 70, 90, 100];
-export const DEFAULT_CONFIDENCE_INDEX = 2;
 
 // ─── dock selection (the client state machine, pure for tests) ─────────────
 
@@ -547,13 +549,13 @@ export interface DockSelection {
 export const emptyDockSelection = (): DockSelection => ({ selected: new Set(), otherSelected: false, dontKnow: false });
 
 /** In-memory submission snapshot: survives the question form's optimistic
- * unmount, never written to storage. Indices use the call's stable shuffle. */
+ * unmount. Indices use the call's stable shuffle. */
 export interface QuestionFormDraft {
 	selection: DockSelection;
 	thinking: string;
 	other: string;
 	text: string;
-	confidenceIndex: number;
+	confidenceIndex?: number;
 }
 
 export interface QuestionDraft {
@@ -905,7 +907,8 @@ export function dismissedAnswer(kind: QuestionKind, questionText: string): Quest
 }
 
 export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, unknown> {
-	if (ad.dismissed) return { kind: ad.kind, dismissed: true };
+	if (ad.dismissed) return { kind: ad.kind, dismissed: true, ...(ad.setAside && {
+		setAside: true, ...(ad.thinking && { unfinished: expandCitationsForModel(ad.thinking) }) }) };
 	const out: Record<string, unknown> = { kind: ad.kind };
 	if (ad.dontKnow) out.dontKnow = true;
 	// Array.isArray: the seam is called with `unknown` answers (test

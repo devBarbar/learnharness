@@ -34,13 +34,19 @@ export function displayedReference(message: LhMessage | import("@earendil-works/
 	}
 }
 
+/** Asking for a handwritten line again gives nothing away, but only in these
+ * words. Any other reply to submitted work counts as help. */
+export function isReadingRequest(text: string) {
+	return /^✎ (?:I can[’']t read line \d+(?: on page \d+)?\. Please write it again\.|Ich kann Zeile \d+(?: auf Seite \d+)? nicht lesen\. Bitte schreib sie noch einmal\.)$/.test(text.trim());
+}
+
 export function practiceHelp(messages: readonly LhMessage[], sideChats: ChatRecord["sideChats"], start: number, end: number) {
 	// Interrupted generations retain ordinary text in the transcript. Failed
 	// send_to_user calls do not deliver their arguments.
 	const failed = failedOutputCallIds(messages);
 	const linked = isGoalSession(messages);
 	if (linked && messages.some(m => m.role === "toolResult" && m.toolName === "send_to_user" && m.isError === false)) return true;
-	return messages.some(m => displayedReference(m) || (m.role === "assistant" && userFacingTextOf(linked ? m.content.filter(b => b.type === "text") : m.content, failed).length > 0))
+	return messages.some(m => displayedReference(m) || (m.role === "assistant" && userFacingTextOf(linked ? m.content.filter(b => b.type === "text") : m.content, failed).some(text => !isReadingRequest(text))))
 		|| !!sideChats?.some(thread => thread.messages.some(m => {
 			const at = Date.parse(m.at);
 			return !Number.isFinite(at) || (at >= start && at <= end);

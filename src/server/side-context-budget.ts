@@ -1,4 +1,4 @@
-import { retryDrops } from "../core/input-events.ts";
+import { endsInFailedTurn, failedResponseAtEnd, retryDrops } from "../core/input-events.ts";
 import { cliContextWindowOf, type LhMessage } from "../core/native-messages.ts";
 import { CLAUDE_CODE_API, CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
@@ -55,6 +55,12 @@ function isLocalSideBudgetFailure(message: LhMessage, provider: string, model: s
 	return !!usage && [usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.totalTokens].every((tokens) => tokens === 0) &&
 		[usage.reasoning, usage.cacheWrite1h].every((tokens) => tokens === undefined || tokens === 0) &&
 		Object.values(usage.cost ?? {}).every((cost) => cost === 0);
+}
+
+/** A summary behind a failed reply rules out Retry, so the answer before it
+ * would never get its grade. It has to wait, unless the context was too long. */
+export function awaitsRetry(messages: readonly LhMessage[]) {
+	return endsInFailedTurn(messages) && failedResponseAtEnd(messages)?.errorMessage !== SIDE_CONTEXT_BUDGET_ERROR;
 }
 
 /** Only a local budget Retry may cross compaction performed by ITS OWN

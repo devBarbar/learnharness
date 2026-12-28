@@ -19,13 +19,24 @@ In the desktop setup dialog, a connected ChatGPT account can still have an unava
 
 Optional web search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama search; configure a key for the engine you want to use. Research can still fetch known URLs without a search key. Dictation has its own engine selection below.
 
+## What to do next
+
+Home on the desktop and **Today** on iPhone and iPad show the same card. It names one thing to do now, says why, and has one button. Up to two other suggestions stand below it. Continuing your last lesson is always one of the three.
+
+- A due check comes first. Then one reasoning review a day, due flashcards, and a topic you practised at least a day ago that no check has measured yet.
+- After five reviews and checks in a day your lesson moves to the top. If nothing is due, the card offers the lesson. In an empty library it offers your first one.
+- **Take the check** works even if a question is still open in that lesson. The question is set aside with your unfinished text and new notebook pages. It isn’t counted as skipped. After the check the tutor comes back to it, and your text and pages are there again.
+- An open check, or an answer that never got its feedback, comes first. The button then only opens the lesson.
+
+**More ways to practise** below the card has practice, mixed practice, card reviews and the reasoning review, whatever the card suggests.
+
 ## Start a session
 
-Choose **Teach** and describe what you want to understand. The agent probes your starting point, presents a plan, and teaches through explanations and checks. Reply naturally to accept or revise the plan.
+Choose **Teach** and describe what you want to understand. On the home screen, **Options** holds the target date, the folder and the sources, and shows what is set. On iPhone and iPad one sentence and **Start** are enough. The first question then arrives by itself. The agent probes your starting point, presents a plan, and teaches through explanations and checks. Reply naturally to accept or revise the plan.
 
 The tutor uses analogies whenever they clarify an explanation, including follow-ups and corrections. It draws on examples you know, explains what carries over and where the comparison breaks down, then returns to the idea itself. You can suggest a familiar example in your own words. If a question asks you to discover the connection, the tutor saves the explanation until after your attempt.
 
-Use the thinking fields to explain your reasoning, uncertainty, or reaction—not only your selected answer. You can type or dictate. Your confidence is self-reported, not an independent assessment.
+Use the thinking fields to explain your reasoning, uncertainty, or reaction—not only your selected answer. You can type or dictate. What you typed stays with its question on this device until you send it, also after a reload. **I don’t know** counts as 0% and sends what you had written along. Confidence starts at **Not set** and is only saved if you choose a value. It is self-reported, not an independent assessment.
 
 Choose **Practice** for problems rather than a lesson. Start from selected graph material or describe material directly. Submit your thinking as you work; the model's committed solution is revealed when the problem concludes. Use **Next problem** when ready to continue.
 
@@ -51,14 +62,14 @@ The percentage is the last scored unaided checkpoint. Green means you solved a f
 
 Start a **Teach** session with something you want to do. For example, “I want to tell whether a trial supports a causal claim and justify my decision in two sentences.” Include the conditions that matter. Attach a paper or a folder of study materials if you have one.
 
-1. Pick a **Target date**, agree on a date with the tutor when setting the goal, or leave **No deadline** selected. Agree on the plan. Try the starting question without hints. The tutor commits to a solution before you answer. If you don’t know, say so. A zero is useful evidence.
+1. Pick a **Target date** under **Options**, agree on a date with the tutor when setting the goal, or leave **No deadline** selected. Agree on the plan. Try the starting question without hints. The tutor commits to a solution before you answer. If you don’t know, say so. A zero is useful evidence.
 2. Work through coaching and ordinary checks. The tutor can then give you a new case that tests the same skill. Use **Progress** in the session to see scores, confidence, the question you answered and the next check.
-3. Open **Progress** inside the session to see when to return and why. Weak topics come back sooner. Independent successes allow longer gaps. For a February 1 exam, the final check for each practised topic opens January 31. Missed follow-ups give way to that check. Come back to the session and use **Take check without hints** when the composer is free, or let the tutor offer the check. No background reminders are sent.
-4. Open **Today & progress** on Home to resume a session, check your flashcard results and see [everything you have learned](#your-sky). A rating of **Again** means you wanted another review. The [learning evidence guide](learning-measurement.md) explains how to interpret the results.
+3. Open **Progress** inside the session to see when to return and why. Weak topics come back sooner. Independent successes allow longer gaps. For a February 1 exam, the final check for each practised topic opens January 31. Missed follow-ups give way to that check. When a check is due, take it from the [Next card](#what-to-do-next) or from **Progress**, or let the tutor offer it. An open question is set aside until you are done. No background reminders are sent.
+4. Open **Progress** on Home to resume a session, check your flashcard results and see [everything you have learned](#your-sky). A rating of **Again** means you wanted another review. The [learning evidence guide](learning-measurement.md) explains how to interpret the results.
 
-To move your exam, change the date in **Progress** and choose **Update schedule**. To keep learning indefinitely, clear the date and choose **Remove deadline**. Changing the date leaves your earlier results intact. The tutor stops scheduling checks on the target date. The **Forecast date** under the forgetting curve only estimates recall.
+To move your exam, change the date in **Progress** and choose **Update schedule**. To keep learning indefinitely, clear the date and choose **Remove deadline**. Changing the date leaves your earlier results intact. The tutor stops scheduling checks on the target date. Once it has passed, **Keep reviewing without a date** in **Progress** starts them again. The **Forecast date** under the forgetting curve only estimates recall.
 
-Older conversations keep their saved work. If practice came first, **Check after practice** records your current performance. The app leaves the starting-score comparison blank for that topic. Existing course chats still open their notes and papers from **Course**. For new work with papers, attach them directly to a session.
+Older conversations keep their saved work. If practice came first, **Check after practice** records your current performance. A topic you only met in ordinary questions is offered for this check a day later, one topic at a time. The app leaves the starting-score comparison blank for that topic. Existing course chats still open their notes and papers from **Course**. For new work with papers, attach them directly to a session.
 
 ### Compare teaching methods
 
@@ -68,7 +79,7 @@ Choose **Worked examples** or **Guided questions** to keep one approach for the 
 
 ## Your sky
 
-Open **Today & progress** on the desktop or **Progress** on [iPhone and iPad](ios.md). Each session is a constellation. Its stars are the topics in your plan, and the small lights around a star are the ideas saved from it. Faint lines between lights are reasoning chains.
+Open **Progress** on the desktop or on [iPhone and iPad](ios.md). Each session is a constellation. Its stars are the topics in your plan, and the small lights around a star are the ideas saved from it. Faint lines between lights are reasoning chains.
 
 Sessions in the same [folder](#names-and-folders) share an area with a dashed border and one name, like on a star atlas. Subfolders belong to the outermost folder. A session outside the folders has an area of its own.
 

@@ -2,10 +2,9 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LearningEfficiency } from "../components/learning-efficiency.tsx";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { sessionTarget, targetInstructions, targetWindow, validTarget } from "../src/core/session-target.ts";
-import { cardProgress, checkpointRequest, nextCheckpoint, sessionProgress } from "../src/core/session-progress.ts";
+import { cardProgress, nextCheckpoint, sessionProgress } from "../src/core/session-progress.ts";
 import { lessonChecks, recallAt, retentionReport, type Check } from "../src/core/retention.ts";
 import { openingMethod } from "../src/core/teaching-method.ts";
 import { gradeRecall } from "../src/agent/tools/retention.ts";
@@ -28,7 +27,8 @@ test("legacy check eligibility is preserved while future checks use adaptive int
 	assert.equal(nextCheckpoint(chat, [], 1)?.stage, "start");
 	assert.equal(nextCheckpoint({ ...chat, kind: "practice" }, [], 1), undefined);
 	assert.equal(nextCheckpoint(chat, [guided], 5)?.stage, "start");
-	assert.equal(nextCheckpoint(chat, [cold], 5), undefined);
+	// Coaching opens the application. Without any it opens by itself later.
+	assert.equal(nextCheckpoint(chat, [cold], 5)?.due, cold.at + 3 * day);
 	assert.equal(nextCheckpoint(chat, [cold, guided], 5)?.stage, "apply");
 	const single = { ...chat, tree: { ...chat.tree, nodes: chat.tree.nodes.slice(0, 1) } };
 	const progress = (extra: Check[]) => sessionProgress(single, [cold, guided, apply, ...extra], 31 * day);
@@ -297,11 +297,6 @@ test("only valid dates from a successful handoff are used, and learner overrides
 	assert.equal(targetWindow({ ...chat, targetDate: "2027-03-29" })?.final, on("2027-03-28T09:00:00"));
 });
 
-test("the native check button sends the exact request recognised by the server", () => {
-	const swift = readFileSync(new URL("../ios/Conversation.swift", import.meta.url), "utf8");
-	assert.ok(swift.includes("text = " + JSON.stringify(checkpointRequest)));
-});
-
 test("a new topic gets its own check before coaching and earlier teaching prevents a false gain", () => {
 	const checks = [cold, guided, apply];
 	const next = nextCheckpoint(chat, checks, 7);
@@ -394,13 +389,18 @@ test("the teaching guide compares both openings without changing the session", a
 	} finally { await f.close(); }
 });
 
-test("a session shows its saved checks and starts the next one in place", async () => {
-	const session = sessionProgress(chat, [cold, guided, apply], 9 * day);
-	let started = 0;
-	const f = await mountPluginChrome({ activate() {} }, <SessionEvidenceButton chatId={chat.id} start={() => { started++; return true; }} />, { pathname: "/", fetch: async (url, init) => {
+test("a session shows its saved checks and starts the next one in place, also with a question open", async () => {
+	const session = { ...sessionProgress(chat, [cold, guided, apply], 9 * day), open: "question" as const, openQuestion: "call_open" };
+	const sent: unknown[] = [];
+	const f = await mountPluginChrome({ activate() {} }, <SessionEvidenceButton chatId={chat.id} unsent={question => question === "call_open" ? "Half an answer" : undefined} />, { pathname: "/", fetch: async (url, init) => {
 		if (init?.method === "PUT") {
 			assert.deepEqual(JSON.parse(String(init.body)), { id: chat.id, action: "set-teaching", revision: 0, mode: "compare" });
 			return Response.json({ ...session, teaching: { ...session.teaching, mode: "compare", revision: 1 } });
+		}
+		if (init?.method === "POST") {
+			assert.equal(url, "/api/study");
+			sent.push(JSON.parse(String(init.body)));
+			return sent.length === 1 ? Response.json({ error: "This check changed in the meantime. Refresh and try again." }, { status: 409 }) : Response.json({ id: chat.id });
 		}
 		assert.equal(url, "/api/study?session=" + chat.id);
 		return Response.json(session);
@@ -409,17 +409,39 @@ test("a session shows its saved checks and starts the next one in place", async 
 		const dialog = document.querySelector("dialog")!;
 		dialog.showModal = () => { dialog.open = true; };
 		dialog.close = () => { dialog.open = false; };
+		const press = (name: string) => f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === name)!);
 		await f.click(document.querySelector<HTMLButtonElement>('button[aria-label="Session progress"]')!);
 		assert.match(dialog.textContent!, /\+50 points from starting score/);
 		assert.match(dialog.textContent!, /1 lesson check ·/);
 		assert.match(dialog.textContent!, /Learning efficiency/);
 		assert.match(dialog.textContent!, /return for an unaided check/);
-		await f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "Compare both")!);
+		await press("Compare both");
 		assert.match(dialog.textContent!, /Solved independently after 24/);
 		assert.equal(dialog.querySelector('[aria-pressed="true"]')?.textContent, "Compare both");
-		await f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "Take check without hints")!);
-		assert.equal(started, 1);
+		assert.match(dialog.textContent!, /The question you left open is set aside\./);
+		await press("Take the check");
+		assert.match(dialog.querySelector('[role="alert"]')!.textContent!, /changed in the meantime/);
+		assert.equal(dialog.open, true);
+		await press("Take the check");
+		assert.deepEqual(sent[1], { kind: "check", id: chat.id, title: session.next!.title, label: session.next!.label, question: "call_open", draft: "Half an answer" });
 		assert.equal(dialog.open, false);
+	} finally { await f.close(); }
+});
+
+test("after the target date one button goes on without a date", async () => {
+	const session = { ...sessionProgress(chat, [cold], 9 * day), targetDate: "2020-01-02", targetReached: true };
+	const f = await mountPluginChrome({ activate() {} }, <SessionEvidenceButton chatId={chat.id} unsent={() => undefined} />, { pathname: "/", fetch: async (_url, init) => {
+		if (init?.method !== "PUT") return Response.json(session);
+		assert.deepEqual(JSON.parse(String(init.body)), { id: chat.id, targetDate: null, previous: "2020-01-02" });
+		return Response.json({ ...session, targetDate: undefined, targetReached: false });
+	} });
+	try {
+		const dialog = document.querySelector("dialog")!;
+		dialog.showModal = () => { dialog.open = true; };
+		await f.click(document.querySelector<HTMLButtonElement>('button[aria-label="Session progress"]')!);
+		await f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "Keep reviewing without a date")!);
+		assert.doesNotMatch(dialog.textContent!, /Keep reviewing without a date|has passed/);
+		assert.match(dialog.textContent!, /No deadline/);
 	} finally { await f.close(); }
 });
 

@@ -1,5 +1,5 @@
 import type { ChatRecord } from "./contracts/chat.ts";
-import { independentVerdict, practiceHelp } from "./practice-evidence.ts";
+import { independentVerdict, isReadingRequest, practiceHelp } from "./practice-evidence.ts";
 import type { GraphChain, GraphNode } from "./contracts/graph.ts";
 import { activeProblemOf, newGraphContextMessage, sendToUserText, type LhMessage } from "./native-messages.ts";
 
@@ -69,12 +69,17 @@ export interface ReasoningAttempt {
 	mode?: ReviewMode;
 	miss?: string;
 	rung?: string;
+	/** The learner sent work, on this or an earlier problem of the session. */
+	submitted?: true;
 	result?: { outcome: ReviewOutcome; at: number };
 }
 
 function tutorReply(message: LhMessage) {
 	return message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted" &&
-		message.content.some(b => b.type === "text" ? b.text.trim() : sendToUserText(b));
+		message.content.some(b => {
+			const text = b.type === "text" ? b.text : sendToUserText(b);
+			return !!text?.trim() && !isReadingRequest(text);
+		});
 }
 
 /** Match real results, never a streamed call, a rejected tool or tutor prose. */
@@ -102,7 +107,7 @@ export function reasoningAttempt(id: string, messages: readonly LhMessage[], sid
 				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments, index });
 			}
 		} else if (message.role === "custom" && pose && (message.details as { problemCallId?: string })?.problemCallId === pose) {
-			if (message.customType === "practice-thinking") submitted = true;
+			if (message.customType === "practice-thinking") submitted = attempt.submitted = true;
 			if (message.customType === "problem-dismissed") {
 				attempt.result = { outcome: helped ? "assisted" : "skipped", at: message.timestamp };
 				break;
@@ -188,7 +193,7 @@ export function reasoningQueue(chains: GraphChain[], nodes: Map<string, GraphNod
 	}
 	let remaining = dailyNew;
 	for (const entries of history.values()) if (reviewDay(entries[0]!.started) === today) remaining--;
-	const ready: { chain: GraphChain; date: number; fresh: boolean; active?: string }[] = [];
+	const ready: { chain: GraphChain; date: number; fresh: boolean; active?: string; left?: boolean }[] = [];
 	let nextDue: number | undefined;
 	for (const chain of chains) {
 		if (!chain.provenance.some(p => teaching.has(p.chatId)) || !chain.premises.length ||
@@ -217,9 +222,12 @@ export function reasoningQueue(chains: GraphChain[], nodes: Map<string, GraphNod
 			nextDue = Math.min(nextDue ?? Infinity, date);
 			continue;
 		}
-		ready.push({ chain, date, fresh: !last, active });
+		// Opened on an earlier day and never worked on. It keeps its session and
+		// its problem, but must not stand in front of everything else.
+		const left = !!active && !last!.submitted && last!.started < today && now - last!.started > 12 * 3_600_000;
+		ready.push({ chain, date, fresh: !last, active, left });
 	}
-	ready.sort((a, b) => Number(!!b.active) - Number(!!a.active) || Number(a.fresh) - Number(b.fresh)
+	ready.sort((a, b) => Number(!!a.left) - Number(!!b.left) || Number(!!b.active) - Number(!!a.active) || Number(a.fresh) - Number(b.fresh)
 		|| a.date - b.date || a.chain.id.localeCompare(b.chain.id));
 	const first = ready[0];
 	const due = ready.filter(item => !item.fresh).length;

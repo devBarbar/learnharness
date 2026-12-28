@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { StudyToday } from "../components/study-today.tsx";
+import { ProgressButton } from "../components/study-today.tsx";
 import { Beads, CardField, cardsPerDot, Certainty, MemoryCurve } from "../components/progress/progress-charts.tsx";
 import { bySoonest, type ProgressReport } from "../components/progress/progress-rail.tsx";
 import { closeUp, SkyPainter, stageFor, subjectView, wide, type Camera, type Frame, type Hit, type Tones } from "../components/progress/sky-paint.ts";
@@ -59,7 +59,7 @@ const size = { width: 1028, height: 840 };
 /** With `drawn`, the sky has a size and a canvas, so it can be tapped. */
 async function open(load: () => Response | Promise<Response>, disabled = false, drawn = false) {
 	const prepared: [string[], string][] = [];
-	const f = await mountPluginChrome({ activate() {} }, <StudyToday prepare={(picks, prompt) => prepared.push([picks.map(p => p.id), prompt])} disabled={disabled} />, {
+	const f = await mountPluginChrome({ activate() {} }, <ProgressButton prepare={(picks, prompt) => prepared.push([picks.map(p => p.id), prompt])} disabled={disabled} />, {
 		pathname: "/", fetch: async url => { assert.equal(url, "/api/study"); return load(); },
 		prepareDom(dom) {
 			const saved = Object.fromEntries(["ResizeObserver", "ImageData"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -120,7 +120,7 @@ test("Progress opens on saved numbers and leads from a session to its topic, an 
 		assert.match(f.text(), /When you feel sure, you’re right 1 of 2 times/);
 		assert.match(f.text(), /7 of 12 flashcards rated/);
 		assert.match(f.text(), /11 reviews in 14 days\. 2 last rated Again\./);
-		assert.ok(f.dialog.querySelector(`a[href="/chat/${chat.id}"]`), "the next check opens its session");
+		assert.ok(f.button("Take the check"), "a check that is due starts from here");
 		await f.press(/^Rates of change1 of 2/);
 		assert.match(f.text(), /1 topic ahead/);
 		assert.match(f.text(), /2 ideas/);
@@ -171,7 +171,7 @@ test("sessions are listed by subject, and a subject has a page of its own", asyn
 		assert.equal([...f.dialog.querySelectorAll("button")].some(b => b.textContent === "Biology"), false, "a single session needs no page around it");
 		await f.press("Physics");
 		assert.match(f.text(), /Physics ?1 of 4 topics started, 3 ideas/);
-		assert.match(f.text(), /Follow-up check ready ?Rates ?Rates of change ?Continue/);
+		assert.match(f.text(), /Follow-up check ready ?Rates ?Rates of change ?Take the check/);
 		assert.doesNotMatch(f.text(), /Rhetoric|Cells/);
 		await f.press(/^Ideas3/);
 		assert.match(f.text(), /3 ideas ?Physics/);

@@ -31,6 +31,8 @@ export interface Check {
 	skipped?: boolean;
 	needsGrade?: boolean;
 	trial?: TeachingMethod;
+	/** The step that was missing. For the tutor only, never for a report. */
+	miss?: string;
 }
 
 export function validScore(value: unknown): value is number {
@@ -40,15 +42,15 @@ export function validScore(value: unknown): value is number {
 // Bind to the saved answer, since provider call IDs can recur after retries.
 // Historical categories carry no percentage.
 export function recallVerdicts(messages: readonly LhMessage[]) {
-	const verdicts = new Map<string, { grade: Grade; scorePercent?: number; trial?: TeachingMethod }>();
+	const verdicts = new Map<string, { grade: Grade; scorePercent?: number; trial?: TeachingMethod; miss?: string }>();
 	for (const message of messages) {
 		if (message.role !== "toolResult" || message.toolName !== "grade_recall" || message.isError) continue;
-		const data = message.details as { answerId?: string; grade?: Grade; scorePercent?: unknown; trial?: unknown } | undefined;
+		const data = message.details as { answerId?: string; grade?: Grade; scorePercent?: unknown; trial?: unknown; miss?: unknown } | undefined;
 		if (!data?.answerId || !data.grade || !grades.includes(data.grade) || verdicts.has(data.answerId)) continue;
 		const scorePercent = data.grade !== "unscorable" && validScore(data.scorePercent) ? data.scorePercent : undefined;
 		const grade = data.grade === "independent" && scorePercent === 0 ? "unscorable" : data.grade;
 		verdicts.set(data.answerId, { grade, scorePercent: grade === "unscorable" ? undefined : scorePercent,
-			...(isMethod(data.trial) && { trial: data.trial }) });
+			...(typeof data.miss === "string" && { miss: data.miss.slice(0, 300) }), ...(isMethod(data.trial) && { trial: data.trial }) });
 	}
 	return verdicts;
 }
@@ -76,7 +78,7 @@ export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]
 			if (seen.has(key)) repeats.add(e.messageIndex + "/" + e.partIndex);
 			seen.add(key);
 		}
-		if (e.kind !== "answer" || !e.pose || !e.atMs) continue;
+		if (e.kind !== "answer" || !e.pose || !e.atMs || e.setAside) continue;
 		const pose = chat.messages[e.pose.messageIndex];
 		if (pose?.role !== "assistant") continue;
 		const part = pose.content[e.pose.partIndex];
@@ -95,7 +97,7 @@ export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]
 			question: typeof question === "string" ? question : undefined,
 			checkpoint: stage || undefined, repeated, helped,
 			...(stage === "start" && verdict?.trial && { trial: verdict.trial }),
-			scorePercent: e.dontKnow ? 0 : verdict?.scorePercent,
+			scorePercent: e.dontKnow ? 0 : verdict?.scorePercent, ...(verdict?.miss && { miss: verdict.miss }),
 			posed: e.pose.atMs ?? e.atMs, task,
 			grade: repeated ? "unscorable" : helped && grade === "independent" ? "assisted" : grade, confidence: e.confidence, skipped: e.dismissed,
 			needsGrade: !grade && !e.dismissed && part.name === "explain" });
@@ -174,7 +176,7 @@ export function retentionReport(checks: Check[]) {
 			// larger effects of repetition, hints and confidence topic-specific.
 			personal = clamp(personal * Math.exp(0.18 * error), 5 * minute, 60 * minute);
 			t.attempts.push({ at: c.at, gap, task: c.task ?? "apply", grade: c.grade, confidence: c.confidence, previous: t.streak });
-			const certainty = (c.confidence ?? 70) / 100;
+			const certainty = (c.confidence ?? 50) / 100;
 			const growth = 1 + (0.8 + 1.8 * certainty) * clamp(gap / interval, 0, 1.5);
 			// A demonstrated multi-day interval outweighs the short initial
 			// prior. A subsequent miss releases that floor immediately.
@@ -195,7 +197,7 @@ export function retentionReport(checks: Check[]) {
 				t.next = "why";
 				t.reason = c.grade;
 			} else if (!t.attempts.length) {
-				t.strength = 0.65 + 0.5 * (c.confidence ?? 70) / 100;
+				t.strength = 0.65 + 0.5 * (c.confidence ?? 50) / 100;
 			}
 		}
 	}

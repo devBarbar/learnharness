@@ -549,6 +549,11 @@ After conclude, give one visible closing sentence confirming the result or corre
 				return { action: "continue" };
 			}
 			if (withheldFeedback && gradeState === "continue" && hasFeedback(turn.message)) withheldFeedback = false;
+			// The learner asked for the reply again. An empty one would leave the lesson without a next step.
+			if (opts.recall?.interrupted && !followUpAfter && !signal?.aborted && turn.message.stopReason === "stop" && !turn.toolResults.length) {
+				followUpAfter = turn.message;
+				return { action: "continue" };
+			}
 			// A successful grade is intermediate. Recover one premature prose stop
 			// in this run only, never a historical grade or a deliberate ending.
 			if (!gradedLesson || followUpAfter || signal?.aborted || turn.message.stopReason !== "stop" || turn.toolResults.length ||
@@ -693,7 +698,11 @@ export function createTeacherAgent(
 	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
 	if (!opts.tools && ctx && (opts.recall?.due || opts.recall?.checkpoint))
 		tools.explain = withArgumentHeal(teachExplainToolFor(ctx, opts.recall.due, opts.recall.checkpoint));
-	if (!opts.tools && opts.recall?.answer) tools.grade_recall = gradeRecall(opts.recall.answer, opts.recall.opening);
+	// The question put aside may come from the other answer mode.
+	const back = opts.recall?.setAside?.tool;
+	if (!opts.tools && ctx && back === "explain") tools.explain ??= withArgumentHeal(teachExplainToolFor(ctx));
+	if (!opts.tools && ctx && back === "quiz") tools.quiz ??= withArgumentHeal(teachQuizToolFor(ctx));
+	if (!opts.tools && opts.recall?.answer) tools.grade_recall = gradeRecall(opts.recall.answer, opts.recall.opening, opts.recall.struggling);
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
 		: undefined);

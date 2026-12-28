@@ -14,15 +14,18 @@ import { stores } from "../stores.ts";
 import { titleFromPrompt } from "../../core/contracts.ts";
 import { handleChatInput } from "../chat-handler.ts";
 import { reasoningLibrary, startReasoning } from "../spaced-reasoning.ts";
+import { startNext } from "../next-step.ts";
 import { mobileAuthorized } from "./access.ts";
 import { mobileJson, mobileError } from "./mobile-pairing.ts";
 import { mobileSession, mobileInput, revision, type MobileRequest } from "./mobile-session.ts";
 import { companionStore } from "../../store/companion.ts";
 import { reasoningTarget } from "../../core/spaced-reasoning.ts";
 import { CLAUDE_CODE_PROVIDER, ClaudeCodeError } from "../../agent/claude-code/constants.ts";
-import { dismissAppends, failedResponseAtEnd } from "../../core/input-events.ts";
+import { dismissAppends, failedResponseAtEnd, unansweredInput } from "../../core/input-events.ts";
+import { answerPages } from "../../core/set-aside.ts";
 import { emit } from "../../core/events.ts";
 import { compactionInFlight } from "../compaction.ts";
+import { settleSentPages } from "../notebook-sent.ts";
 import { projectNativePoseMessages } from "../antigravity-pose.ts";
 import { buildSessionTree, flattenSessionTree, folderLabels } from "../../core/session-folders.ts";
 import { placementOf, type SourceOrganization } from "../../core/source-organization.ts";
@@ -83,7 +86,8 @@ export async function mobileGet(req: Request) {
 	// Provider errors survive restarts in the transcript. Hide the previous
 	// failure while a retry is running, and never send raw diagnostics to mobile.
 	const failure = busy ? undefined : failedResponseAtEnd(chat.messages);
-	const failed = Boolean(failure || turnFailure(chat.id));
+	const owed = busy || chat.course ? undefined : unansweredInput(chat.messages);
+	const failed = Boolean(failure || turnFailure(chat.id) || owed);
 	const failureReason = failure?.provider === CLAUDE_CODE_PROVIDER && failure.errorMessage === ClaudeCodeError.NotSignedIn
 		? "claude-sign-in" : undefined;
 	// Title and location changes must refresh chrome without invalidating a
@@ -95,7 +99,14 @@ export async function mobileGet(req: Request) {
 		folder = id ? folderLabels(state).find(f => f.id === id) : null;
 	} catch { /* A damaged graph must not block reading a lesson. */ }
 	const selection = tutorSelection(chat);
-	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder, selection.modelVersion])).digest("hex");
+	// How many notebook pages an answer would take along, also after a restart.
+	let pages = 0;
+	try {
+		// An answer saved just before a crash may still have to mark its pages.
+		if (!busy) settleSentPages(chat.id, chat.messages);
+		pages = busy ? 0 : new Set(answerPages(chat.messages, stores.notebookStore.read(chat.id)).map(a => a.pageId)).size;
+	} catch { /* The answer itself reports a notebook that can't be read. */ }
+	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder, selection.modelVersion, pages])).digest("hex");
 	if ((!params.has("metadata") || params.get("metadata") === metadata) &&
 		params.get("revision") === revision(chat) && params.get("busy") === String(busy) && params.get("failed") === String(failed)) {
 		return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
@@ -103,7 +114,7 @@ export async function mobileGet(req: Request) {
 	// A live settlement error can add a synthetic display-only message.
 	// Polling and writes always use the durable record's revision.
 	const session = mobileSession({ ...chat, messages: projectNativePoseMessages(chat) });
-	return mobileJson({ ...session, ...selection, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, failureReason, metadata, folder });
+	return mobileJson({ ...session, ...selection, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, canRetry: !!owed, pages, failureReason, metadata, folder });
 }
 
 type CardLibrary = {
@@ -325,6 +336,10 @@ export async function mobilePost(req: Request) {
 		const result = await startReasoning(body.token, undefined, body.action === "defer-reasoning");
 		return mobileJson(result, result.status ?? 200);
 	}
+	if (body.action === "start-next") {
+		const result = await startNext(body);
+		return mobileJson(result, "error" in result ? result.status : 200);
+	}
 	if (["card-library", "create-deck", "create-card", "edit-card", "card-sources", "preflight-cards",
 		"retry-card-file", "start-generation", "cancel-generation"].includes(body.action)) return cards(body);
 	if (["next-review", "reveal-review", "rate-review", "grade-review", "speak-review"].includes(body.action)) return review(body);
@@ -381,6 +396,8 @@ export async function mobilePost(req: Request) {
 	const input = mobileInput(chat, body);
 	if (!input) return mobileError("The lesson changed or your answer is incomplete. Check the latest question.", 409);
 	const response = await handleChatInput(chat.id, input);
+	const refusal = response.ok ? undefined : await response.clone().json().catch(() => undefined) as { error?: string; kept?: boolean } | undefined;
+	if (refusal?.kept && refusal.error) return mobileError(refusal.error, response.status);
 	if (!response.ok) return mobileError("Could not start this turn. Check the lesson and provider on the desktop.", response.status);
 	await response.body?.cancel().catch(() => {});
 	return mobileJson({ ok: true });

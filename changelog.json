@@ -1,6 +1,19 @@
 {
 	"versions": [
 		{
+			"version": "1.17",
+			"date": "2026-12-28",
+			"app": true,
+			"points": [
+				"One card shows what to do next and starts it with one tap.",
+				"Take a due check while a question is open. Your tutor comes back to the question afterwards.",
+				"On iPad and iPhone, send your handwriting from the notebook and read the feedback there.",
+				"On iPad and iPhone, the keyboard stays open when you send, and unsent answers are kept.",
+				"If the tutor stops, tap Try again. You don’t have to answer twice.",
+				"Topics you practised come back for a check on a later day."
+			]
+		},
+		{
 			"version": "1.16",
 			"date": "2026-12-27",
 			"app": true,

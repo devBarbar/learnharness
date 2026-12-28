@@ -31,6 +31,8 @@ export interface SessionEvidenceEvent extends SourcePosition {
 	correct?: boolean;
 	dontKnow?: boolean;
 	dismissed?: boolean;
+	/** Put aside for a due check. It comes back, so it is no skip. */
+	setAside?: boolean;
 	confidence?: number;
 	revealText?: string;
 	outcome?: string;
@@ -232,7 +234,7 @@ function questionEvidence(call: CallOccurrence): { pose: SessionEvidenceEvent; a
 		nodeId: text(args?.nodeId), questionType: normalizeQuizType(input && "type" in input ? input.type : saved?.questionType), options };
 	if (!result || resultIndex === undefined || !saved) return { pose };
 	const answer: SessionEvidenceEvent = { ...position(result, resultIndex), ...toolMetadata(call), kind: "answer", pose: call.position };
-	if (saved.dismissed === true) return { pose, answer: { ...answer, dismissed: true } };
+	if (saved.dismissed === true) return { pose, answer: { ...answer, dismissed: true, ...(saved.setAside === true && { setAside: true }) } };
 	const mapping = obj(saved.optionOrder);
 	const order = mapping && Object.values(mapping).every(value => int(value) !== undefined) ? mapping as OptionOrder : undefined;
 	const fields = {

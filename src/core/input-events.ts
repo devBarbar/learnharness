@@ -28,7 +28,7 @@
  * turn rides one composition.
  */
 
-import type { QuestionAnswerData } from "./question-core.ts";
+import { dismissedAnswer, questionDataFromCall, toClientQuestion, unansweredQuestionText, type QuestionAnswerData, type QuizToolInput } from "./question-core.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import type { LhMessage } from "./native-messages.ts";
@@ -40,6 +40,7 @@ import {
 	concludedByDismissalPair,
 	isSideQuestionMarker,
 	danglingQuestionOf,
+	hasUnresolvedQuestion,
 	newAnswerResult,
 	newNextMessage,
 	newProblemDismissedMarker,
@@ -67,12 +68,19 @@ export interface InputNotebook {
 	via?: "ipad";
 }
 
+/** Server-only: the iPad and iPhone app's own ID for a message, kept with it. */
+type Submitted = { submissionId?: string };
+
 /** One client-originated input event (the POST body's `input`). */
 export type ChatInput =
 	| PluginQuestionAnswerInput
 	| PluginProblemSubmissionInput
-	| { type: "text"; text: string; images?: ImageContent[] }
-	| { type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: PluginSubmissionOccurrence }
+	/** `setAside` is server-only: the open question a due check comes before,
+	 *  with any unsent answer. Both land in one save or not at all. */
+	| ({ type: "text"; text: string; images?: ImageContent[]; setAside?: { toolCallId: string; draft?: string } } & Submitted)
+	/** `handwritten` is server-only: the notebook pages are the answer, so it
+	 *  is refused unless the tutor can really read them. */
+	| ({ type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: PluginSubmissionOccurrence; handwritten?: true } & Submitted)
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
 	| { type: "retry" }
@@ -82,7 +90,7 @@ export type ChatInput =
 	 *  thinking on the ACTIVE problem — one lane (owner 2026-10-05):
 	 *  whether it claims an answer is read from the text. One
 	 *  problem may carry many submissions; each is its own turn. */
-	| { type: "thinking"; problemCallId: string; text: string; images?: ImageContent[]; occurrence?: PluginSubmissionOccurrence }
+	| ({ type: "thinking"; problemCallId: string; text: string; images?: ImageContent[]; occurrence?: PluginSubmissionOccurrence; handwritten?: true } & Submitted)
 	/** The practice move-on signal (owner round 16): the learner's
 	 *  explicit go-ahead during the between-problems pause — the Next
 	 *  chip or Enter on an empty composer. Practice sessions only, and
@@ -316,13 +324,15 @@ export function inputAppends(
 ): LhMessage[] {
 	assertPluginQuestionInputAllowed(record.messages, input);
 	assertNativeSubmissionTarget(record.messages, input);
+	const sent = "submissionId" in input && input.submissionId ? { submissionId: input.submissionId } : {};
 	switch (input.type) {
 		case "plugin-problem-submission":
 			throw new ChatInputError("Plugin problem submissions require canonical server validation");
 		case "plugin-question-answer":
 			throw new ChatInputError("Plugin question answers require canonical server validation");
 		case "text":
-			return [...dismissalConclusion(record), newUserMessage(input.text, input.images)];
+			return [...dismissalConclusion(record), ...(input.setAside ? setAsideAppends(record.messages, input.setAside, notebook) : []),
+				{ ...newUserMessage(input.text, input.images), ...sent }];
 		case "answer": {
 			const pending = danglingQuestionOf(record.messages);
 			if (!pending || pending.toolCallId !== input.toolCallId) {
@@ -332,7 +342,7 @@ export function inputAppends(
 			const attached = notebook && notebook.attachments.length > 0
 				? { notebook: notebook.attachments, ...(notebook.noVision ? { notebookNoVision: true } : {}) }
 				: {};
-			return [newAnswerResult(input.toolCallId, pending.tool, { ...answer, ...attached })];
+			return [{ ...newAnswerResult(input.toolCallId, pending.tool, { ...answer, ...attached }), ...sent }];
 		}
 		case "continue":
 			return dismissalConclusion(record);
@@ -348,7 +358,7 @@ export function inputAppends(
 				throw new ChatInputError("thinking input targets no active problem");
 			}
 			if (active.pluginProblem) throw new ChatInputError("This problem requires its registered submission editor");
-			return [...dismissalConclusion(record), newThinkingMessage(input.problemCallId, input.text, input.images, notebook)];
+			return [...dismissalConclusion(record), { ...newThinkingMessage(input.problemCallId, input.text, input.images, notebook), ...sent }];
 		}
 		case "next": {
 			if (reasoningTarget(record.messages)) throw new ChatInputError("Start the next review from Spaced reasoning.");
@@ -365,6 +375,17 @@ export function inputAppends(
 			return [...dismissalConclusion(record), newNextMessage()];
 		}
 	}
+}
+
+function setAsideAppends(messages: LhMessage[], { toolCallId, draft }: { toolCallId: string; draft?: string }, notebook?: InputNotebook) {
+	const open = questionCallsOf(messages).filter(call => call.status === "answerable");
+	const call = open[0];
+	if (open.length !== 1 || call?.toolCallId !== toolCallId) throw new ChatInputError("The open question changed. Refresh the session.");
+	const question = unansweredQuestionText(toClientQuestion(questionDataFromCall(toolQuestionKind(call.tool), toolCallId, call.input as QuizToolInput)));
+	return [newAnswerResult(toolCallId, call.tool, {
+		...dismissedAnswer(toolQuestionKind(call.tool), question), setAside: true, ...(draft?.trim() && { thinking: draft.trim() }),
+		...(notebook?.attachments.length && { notebook: notebook.attachments, ...(notebook.noVision && { notebookNoVision: true }) }),
+	})];
 }
 
 /** Reusable post-await guard against canonical saved truth. Legacy text-only
@@ -430,6 +451,18 @@ export function failedResponseAtEnd(messages: readonly LhMessage[]): Extract<LhM
 export function endsInFailedTurn(messages: readonly LhMessage[]): boolean {
 	const { ids, before } = failedTail(messages);
 	return ids.size > 0 && before !== undefined && before.role !== "assistant";
+}
+
+/** How a session whose last input got no reply can go on. The input itself is
+ * saved, so it is never sent again. Undefined while nothing is owed, or while
+ * a second question of the same turn still waits for its answer. */
+export function unansweredInput(messages: readonly LhMessage[]): Extract<ChatInput, { type: "retry" | "continue" }> | undefined {
+	if (failedResponseAtEnd(messages)) return endsInFailedTurn(messages) ? { type: "retry" } : undefined;
+	const last = messages.findLast(m => !(m.role === "custom" && (m.customType === "plan-block" || m.customType === "compaction" || isSideQuestionMarker(m))));
+	const waiting = last?.role === "user" || (last?.role === "custom" && last.customType === "practice-thinking") ||
+		(last?.role === "toolResult" && !last.isError && (QUESTION_TOOLS as readonly string[]).includes(last.toolName) &&
+			!!last.details && !(last.details as { dismissed?: boolean }).dismissed);
+	return waiting && !hasUnresolvedQuestion(messages) ? { type: "continue" } : undefined;
 }
 
 /** The ids omitted ONLY from the retry's temporary agent history.

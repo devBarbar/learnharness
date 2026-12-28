@@ -21,6 +21,7 @@ import { toolQuestionKind } from "../../core/pending.ts";
 import { buildAnswer, parseOptionsIfString, questionDataFromCall, type QuizToolInput } from "../../core/question-core.ts";
 import { NotebookStoreError, type SaveSheetPart, type SaveSheetPicture } from "../../store/notebooks.ts";
 import { handleChatInput } from "../chat-handler.ts";
+import { settleSentPages } from "../notebook-sent.ts";
 import { stores } from "../stores.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
 import { isRemoteRequest, mobileNotebookLesson } from "./access.ts";
@@ -225,7 +226,7 @@ function sheetPictures(value: unknown[]): SaveSheetPicture[] | string {
 export async function companionSavePage(req: Request): Promise<Response> {
 	const body = (await req.json().catch(() => null)) as {
 		chatId?: unknown; pageId?: unknown; kind?: unknown; hasContent?: unknown; image?: unknown; strokes?: unknown;
-		parts?: unknown; pictures?: unknown; full?: unknown; baseVersion?: unknown; chapter?: unknown;
+		parts?: unknown; pictures?: unknown; full?: unknown; baseVersion?: unknown; chapter?: unknown; question?: unknown;
 	} | null;
 	if (!body) return error("Invalid JSON body.", 400);
 	const target = targetChat(req, body.chatId);
@@ -241,6 +242,8 @@ export async function companionSavePage(req: Request): Promise<Response> {
 		if ((saved?.version ?? 0) !== body.baseVersion) return error("This page changed on another device. Save your writing on a new page.", 409);
 	}
 	if (body.kind !== "ink" && body.kind !== "photo") return error("Invalid page kind.", 400);
+	const question = typeof body.question === "string" && body.question.length <= 200 ? body.question : undefined;
+	settleSentPages(target.chatId);
 	if (Array.isArray(body.parts)) {
 		if (body.kind !== "ink") return error("Only ink pages have parts.", 400);
 		// An iPad still running the notebook that sent grid parts as pictures.
@@ -256,6 +259,7 @@ export async function companionSavePage(req: Request): Promise<Response> {
 				parts,
 				pictures,
 				full: body.full === true,
+				question,
 			});
 			emit("notebook-changed", { chatId: target.chatId });
 			return json({ page });
@@ -276,6 +280,7 @@ export async function companionSavePage(req: Request): Promise<Response> {
 			hasContent: body.hasContent !== false,
 			image,
 			ext,
+			question,
 			...(typeof body.strokes === "string" ? { strokes: body.strokes } : {}),
 		});
 		emit("notebook-changed", { chatId: target.chatId });
@@ -323,6 +328,7 @@ export async function companionDeletePage(req: Request): Promise<Response> {
 	const params = new URL(req.url).searchParams;
 	const target = targetChat(req, params.get("chatId") ?? undefined);
 	if (target instanceof Response) return target;
+	settleSentPages(target.chatId);
 	// ?keep: every page but that one goes ("Keep only last page").
 	const keep = params.get("keep");
 	if (keep !== null) {

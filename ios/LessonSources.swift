@@ -120,7 +120,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
         // A single presenter survives lazy row creation, removal and scrolling.
         Form {
             intro()
-            if enabled { fields }
+            if enabled { fields } else if let issue { Text(issue).foregroundStyle(.red) }
             if let submissionError { Text(submissionError).foregroundStyle(.red) }
             actions()
         }

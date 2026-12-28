@@ -6,6 +6,21 @@ struct ContentHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
 }
 
+private struct TypingDraft: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// The learner's text field has the keyboard, maybe with a dictation running in it.
+    var typingDraft: Bool {
+        get { self[TypingDraft.self] }
+        set { self[TypingDraft.self] = newValue }
+    }
+}
+
+/// A tap on a web page takes the keyboard away from the text field. In a lesson the learner is typing in, it must not.
+private final class ProseWebView: WKWebView {
+    var typingDraft = false
+    override func becomeFirstResponder() -> Bool { typingDraft ? false : super.becomeFirstResponder() }
+}
+
 struct Prose: View {
     let entries: [Session.Entry]
     @State private var height: CGFloat = 1
@@ -87,6 +102,7 @@ struct LessonContent: UIViewRepresentable {
     var onError: () -> Void = {}
     @ScaledMetric private var baseSize: CGFloat = 17
     @AppStorage("readSize") private var readSize = 1.0
+    @Environment(\.typingDraft) private var typingDraft
     private var size: CGFloat { baseSize * CGFloat(readSize) }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -100,7 +116,8 @@ struct LessonContent: UIViewRepresentable {
         if onDemo != nil { config.userContentController.add(context.coordinator, name: "demo") }
         let coordinator = context.coordinator
         config.setURLSchemeHandler(DemoPages { [weak coordinator] in coordinator?.parent.document.demo($0) }, forURLScheme: DemoPages.scheme)
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = ProseWebView(frame: .zero, configuration: config)
+        view.typingDraft = typingDraft
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.isScrollEnabled = false
@@ -112,6 +129,7 @@ struct LessonContent: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
+        (view as? ProseWebView)?.typingDraft = typingDraft
         let coordinator = context.coordinator
         let changed = coordinator.parent.document != document || coordinator.parent.size != size || coordinator.parent.expandFeedback != expandFeedback
         coordinator.parent = self

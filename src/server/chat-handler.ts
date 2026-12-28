@@ -62,12 +62,14 @@ import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
-import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
+import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, awaitsRetry, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { activeProblemOf, hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { targetInstructions } from "../core/session-target.ts";
+import { paceInstructions, studyPace } from "../core/session-progress.ts";
+import { lessonChecks } from "../core/retention.ts";
 import { recallTurn } from "./retention.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { lessonSourcePrompt } from "../agent/lesson-source-prompt.ts";
@@ -91,7 +93,9 @@ import {
 	type InputNotebook,
 	type TurnInput,
 } from "../core/input-events.ts";
-import { changedPageAttachments, type NotebookAttachment } from "../core/contracts/notebook.ts";
+import type { NotebookAttachment } from "../core/contracts/notebook.ts";
+import { answerPages } from "../core/set-aside.ts";
+import { settleSentPages } from "./notebook-sent.ts";
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
 
@@ -269,11 +273,22 @@ setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 setFileAccessPolicy(fileAccessPolicy);
 
 /** The notebook pages an answer carries (empty when nothing changed). */
-function notebookStampFor(chatId: string, vision: boolean, via?: "ipad"): InputNotebook {
+function notebookStampFor(chatId: string, messages: readonly LhMessage[], vision: boolean, via?: "ipad"): InputNotebook {
 	let attachments: NotebookAttachment[] = [];
-	try { attachments = changedPageAttachments(stores.notebookStore.read(chatId)); }
+	try {
+		settleSentPages(chatId, messages);
+		attachments = answerPages(messages, stores.notebookStore.read(chatId));
+	}
 	catch (err) { console.error(`[chat ${chatId}] notebook read failed — answering without it:`, err); }
 	return { attachments, noVision: !vision, ...(via ? { via } : {}) };
+}
+
+/** Why pages alone can't be the answer. Nothing is saved or marked as sent. */
+function unreadableHandwriting(chatId: string, stamp: InputNotebook | undefined): string | undefined {
+	if (!stamp?.attachments.length) return "There is nothing new in the notebook to send. Write your answer first.";
+	if (stamp.noVision) return "This tutor model can’t read handwriting. Transcribe the page, type your answer or choose another model. Nothing was sent.";
+	const readable = (file: string) => { try { return !!stores.notebookStore.readImage(chatId, file)?.length; } catch { return false; } };
+	if (!stamp.attachments.every(a => readable(a.file))) return "A notebook page couldn’t be read. Open the notebook, add a stroke and try again. Nothing was sent.";
 }
 
 function markNotebookSent(chatId: string, stamp: InputNotebook | undefined): void {
@@ -531,7 +546,8 @@ export async function handleChatInput(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
-			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
+			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider) &&
+				!(input.type === "retry" && awaitsRetry(stores.chatStore.getChat(chatId)?.messages ?? [])),
 			modelId: modelIdForCompaction,
 			kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
 			includeReasoning: effective.compaction.includeReasoning,
@@ -560,7 +576,7 @@ export async function handleChatInput(
 					if (hasUnresolvedQuestion(after)) return current.messages;
 					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
 					if (!updates.length) return current.messages;
-					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
+					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" || (input.type === "text" && input.setAside) ? [...next, ...updates] : [...updates, ...next])];
 					const omitted = input.type === "retry" ? retryDrops(current.messages, !!binding) : new Set<string>();
 					return projected.filter((message) => !omitted.has(message.id));
 				} catch (error) {
@@ -640,9 +656,15 @@ export async function handleChatInput(
 	// carry the notebook pages that changed since the previous answer.
 	// Read here, synchronously before the write-ahead persist, and marked
 	// sent only after it lands — a refused input attaches nothing.
-	const notebookStamp = !binding && (input.type === "answer" || input.type === "thinking")
-		? notebookStampFor(chatId, conversationEngine.model.input.includes("image"), notebookVia)
+	// Pages for a question that is set aside stay with it, never with the check.
+	const setAside = input.type === "text" && !!input.setAside;
+	const notebookStamp = !binding && (input.type === "answer" || input.type === "thinking" || setAside)
+		? notebookStampFor(chatId, record.messages, conversationEngine.model.input.includes("image"), notebookVia)
 		: undefined;
+	if ((input.type === "answer" || input.type === "thinking") && input.handwritten) {
+		const refused = unreadableHandwriting(chatId, notebookStamp);
+		if (refused) return Response.json({ error: refused, kept: true }, { status: 409 });
+	}
 	let preparation: TurnPreparation | undefined;
 	let turnClaimed = false;
 	let handedOff = false;
@@ -741,7 +763,7 @@ export async function handleChatInput(
 	const sideQuestions = hasUnresolvedQuestion(afterInput) ? [] : sideConversationEntries({
 		messages: record.messages, sideChats: sideContextSnapshots,
 	}, afterInput);
-	const withSideQuestions = input.type === "answer" || input.type === "retry-question" || input.type === "plugin-question-answer" ? [...appends, ...sideQuestions] : [...sideQuestions, ...appends];
+	const withSideQuestions = setAside || input.type === "answer" || input.type === "retry-question" || input.type === "plugin-question-answer" ? [...appends, ...sideQuestions] : [...sideQuestions, ...appends];
 	const prospective = [...record.messages, ...withSideQuestions].filter((message) => !retryOmissions.has(message.id));
 	const sideContextBlocked = sideQuestions.length > 0 && !fitsSideContext(prospective);
 	// An automatic batch has not been admitted; refuse it without persisting
@@ -847,14 +869,14 @@ export async function handleChatInput(
 		// restored tail, including its whole tool-result batch, in current input.
 		const boundary = generatedCall >= 0 ? savedCount + generatedCall + 1
 			: input.type === "retry" || input.type === "continue" ? agentMessages.findLastIndex(message => message.role === "assistant") + 1
-			: savedCount;
+			: savedCount + Number(setAside);
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
 	const agentOpts: AgentBuildOptions = {
-		sessionTiming: targetInstructions(record, Date.now()),
+		sessionTiming: targetInstructions(record, Date.now()) + paceInstructions(studyPace(record, lessonChecks(record), Date.now())),
 		recall: teaching && record.kind !== "practice" && input.type !== "steers"
-			? recallTurn({ ...record, messages: agentMessages }) : undefined,
+			? recallTurn({ ...record, messages: agentMessages }, Date.now(), input.type === "retry" || input.type === "continue") : undefined,
 		lessonSources: record.lessonSources,
 		// A new session is named and filed before the lesson or the first
 		// problem, and never while one is being worked on.
@@ -1179,7 +1201,8 @@ export async function handleChatInput(
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
-							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
+							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider) &&
+								!awaitsRetry(stores.chatStore.getChat(chatId)?.messages ?? []),
 							modelId: kickModelId,
 							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
 							includeReasoning: fresh.compaction.includeReasoning,
@@ -1215,8 +1238,9 @@ export async function handleChatInput(
 		return Response.json({ ok: true });
 	} catch (err) {
 		console.error(`[chat ${chatId}] turn failed to start:`, err);
-		if (preparation && inputSaved) {
-			// The answer and outcome are already durable. Report the later
+		if (inputSaved) {
+			// What the learner sent is already durable. Reporting it as refused
+			// would make every app offer the same text again. Report the later
 			// teacher failure through the existing retained stream notice.
 			rememberTurnFailure(chatId, "Failed to start the turn");
 			return Response.json({ ok: true });
@@ -1224,7 +1248,7 @@ export async function handleChatInput(
 		return Response.json({ error: "Failed to start the turn" }, { status: 500 });
 	}
 	} catch (err) {
-		if (preparation && inputSaved) {
+		if (inputSaved) {
 			console.error(`[chat ${chatId}] accepted answer continuation failed:`, err);
 			rememberTurnFailure(chatId, "Failed to start the turn");
 			return Response.json({ ok: true });

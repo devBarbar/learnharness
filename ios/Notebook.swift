@@ -4,22 +4,36 @@ import WebKit
 struct Notebook: View {
     let client: Client
     let id: String
-    let prompt: String?
+    /// The lesson behind the page. It goes on while the notebook is open.
+    let session: Session?
+    let practice: Bool
+    let sending: Bool
+    let notice: String?
     let label: String
-    @Binding var draft: String
+    @Binding var draft: Draft
     @Binding var keepsKeyboard: Bool
-    let finish: (String?, Int) -> Void
+    let poll: () async -> Void
+    let send: (_ action: String, _ skip: Bool, _ saving: (() async throws -> Int)?) async -> String?
+    let finish: (String?) -> Void
+    @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var fillsScreen = Self.fills((UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.size)
     @State private var typing = false
-    @State private var showingPrompt = false
+    @State private var showingTurn = false
+    /// The card follows the lesson from the first answer sent here.
+    @State private var answered = false
+    @State private var news = false
     @State private var questionPosition = CGPoint(x: 0.5, y: 0)
     @State private var working: String?
     @State private var issue: String?
     @State private var web: WKWebView?
     @State private var loadFailed = false
+    @State private var aside = false
     @State private var confirmExit = false
+    @State private var roomy = true
+    /// A short question leaves the page its room.
+    @State private var turnHeight: CGFloat = 280
 
     var body: some View {
         NavigationStack {
@@ -34,7 +48,7 @@ struct Notebook: View {
                         Button("Retry") { loadFailed = false }
                     }
                 } else {
-                    NotebookSheet(client: client, id: id, typing: typing, line: fillsScreen, web: $web, failed: $loadFailed)
+                    NotebookSheet(client: client, id: id, typing: typing, line: fillsScreen, web: $web, failed: $loadFailed, aside: $aside)
                         .allowsHitTesting(working == nil)
                 }
             }
@@ -47,14 +61,16 @@ struct Notebook: View {
             }
             .background {
                 GeometryReader { window in
-                    Color.clear.onChange(of: window.size) { _, size in fillsScreen = Self.fills(size) }
+                    Color.clear.onChange(of: window.size, initial: true) { _, size in
+                        fillsScreen = Self.fills(size)
+                        roomy = size.width >= 800
+                    }
                 }.ignoresSafeArea()
             }
             .navigationTitle("Notebook").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", action: done).disabled(working != nil) }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if prompt != nil { questionButton }
                     transcribeButton
                 }
             }
@@ -68,7 +84,32 @@ struct Notebook: View {
         }
         // The page is paper in both appearances, and so is everything lying on it.
         .environment(\.colorScheme, fillsScreen ? .light : colorScheme)
+        .environment(\.typingDraft, typing)
         .interactiveDismissDisabled()
+        .task(id: phase) { if phase == .active { await poll() } }
+        .onAppear { showingTurn = fillsScreen && session?.asked != nil }
+        .onChange(of: web) { _, _ in announce() }
+        .onChange(of: session?.asked) { _, _ in announce() }
+        .onChange(of: session?.items.count) { _, _ in if !showingTurn && answered { news = true } }
+        .onChange(of: showingTurn) { _, showing in if showing { news = false } }
+    }
+
+    /// The page keeps with every stroke which question it was written for. A check starts on a new page.
+    private func announce() {
+        web?.callAsyncJavaScript("""
+            window.notebookQuestion = question ?? undefined; window.notebookCheck = check ?? undefined;
+            window.dispatchEvent(new Event("notebook-question"));
+            """, arguments: ["question": session?.asked ?? NSNull() as Any, "check": session?.question?.check ?? NSNull() as Any],
+            in: nil, in: .page)
+    }
+
+    private var busy: Bool { sending || session?.busy == true }
+    private var hasTurn: Bool { session?.asked != nil || answered }
+
+    private var turn: some View {
+        LessonTurn(session: session, practice: practice, sending: sending, answered: answered, draft: $draft) { action, skip in
+            Task { await submit(action, skip: skip) }
+        }
     }
 
     private static let paper = Color(red: 1, green: 254 / 255, blue: 249 / 255)
@@ -82,19 +123,35 @@ struct Notebook: View {
     }
 
     @ViewBuilder private var bars: some View {
-        if let prompt, showingPrompt {
-            ScrollView { Prose(prompt).padding() }.frame(maxHeight: 180)
+        if hasTurn {
+            Button { showingTurn.toggle() } label: {
+                HStack(spacing: 8) {
+                    if busy { ProgressView().controlSize(.small) }
+                    else { Image(systemName: news ? "text.bubble.fill" : "text.bubble") }
+                    Text(busy ? LessonTurn.waiting : news || (answered && session?.reply.isEmpty == false) ? "Feedback and next question" : "Question")
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.caption.bold()).rotationEffect(.degrees(showingTurn ? 180 : 0))
+                }.font(.subheadline.weight(.medium)).padding(.horizontal).frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityValue(showingTurn ? "Open" : "Closed")
+            if showingTurn {
+                ScrollView {
+                    turn.padding([.horizontal, .bottom])
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { turnHeight = $0 }
+                }.scrollDismissesKeyboard(.never).frame(height: min(280, turnHeight))
+            }
             Divider()
         }
         HStack(spacing: 4) {
             field(lines: 2).background(.background, in: RoundedRectangle(cornerRadius: 19))
                 .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
+            sendButton.buttonStyle(FullPlace()).frame(width: 44, height: 44)
             if typing { hideKeyboard }
         }.padding(.horizontal).padding(.vertical, 8)
         if let working {
             ProgressView(working).padding()
-        } else if let issue {
-            Text(issue).font(.callout).foregroundStyle(.red).padding()
+        } else if let text = issue ?? notice {
+            Text(text).font(.callout).foregroundStyle(.red).padding()
         }
     }
 
@@ -108,14 +165,16 @@ struct Notebook: View {
                     .frame(width: 96)
                 HStack(spacing: 0) {
                     // Text with line breaks would show a slice of the line above and below.
-                    field(lines: 1).mask { Rectangle().padding(.vertical, draft.contains("\n") ? 8 : 0) }
+                    field(lines: 1).mask { Rectangle().padding(.vertical, draft.text.contains("\n") ? 8 : 0) }
                     if typing { hideKeyboard }
                 }
                 .background(.white).clipShape(Capsule())
                 .overlay(Capsule().stroke(typing ? AnyShapeStyle(.tint) : AnyShapeStyle(.black.opacity(0.15)), lineWidth: 1.5))
                 .padding(.leading, 236)
-                if prompt != nil { questionButton.labelStyle(.iconOnly).frame(width: 48) }
-                transcribeButton.fixedSize(horizontal: true, vertical: false).padding(.leading, prompt == nil ? 12 : 4)
+                sendButton.frame(width: 48)
+                if hasTurn { turnButton.labelStyle(.iconOnly).frame(width: 48) }
+                if roomy { transcribeButton.fixedSize(horizontal: true, vertical: false).padding(.leading, 4) }
+                else { transcribeButton.labelStyle(.iconOnly).frame(width: 44) }
             }
             .buttonStyle(FullPlace())
             .padding(.trailing, 52).frame(height: 52).dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -124,28 +183,37 @@ struct Notebook: View {
                     HStack(spacing: 8) { ProgressView(); Text(working) }
                 } else if let issue {
                     Button { self.issue = nil } label: { Text(issue).foregroundStyle(.red) }
-                }
+                } else if let notice { Text(notice).foregroundStyle(.red) }
             }
             .font(.callout).padding(.horizontal, 16).padding(.vertical, 10)
             .background(.white, in: RoundedRectangle(cornerRadius: 20)).shadow(color: .black.opacity(0.2), radius: 6, y: 2)
-            if let prompt, showingPrompt {
-                QuestionCard(prompt: prompt, position: $questionPosition)
+            if hasTurn, showingTurn {
+                QuestionCard(position: $questionPosition, news: session?.items.count ?? 0) { turn }
                     .padding(.horizontal, 16)
                     // Leave room for the pen toolbar and its upward-opening width choices.
                     .padding(.bottom, 136)
+                    .opacity(aside ? 0 : 1).allowsHitTesting(!aside).accessibilityHidden(aside)
             }
         }
     }
 
-    private var questionButton: some View {
-        Button { showingPrompt.toggle() } label: {
-            Label("Show question", systemImage: showingPrompt ? "text.bubble.fill" : "text.bubble")
-        }
+    private var turnButton: some View {
+        Button { showingTurn.toggle() } label: {
+            Label(news ? "Show feedback" : "Show question", systemImage: showingTurn ? "text.bubble.fill" : "text.bubble")
+                .overlay(alignment: .topTrailing) { if news { Circle().fill(.red).frame(width: 9, height: 9) } }
+        }.disabled(aside)
+    }
+
+    private var sendButton: some View {
+        Button { Task { await submit(session?.action ?? "text") } } label: {
+            if busy && !showingTurn { ProgressView() }
+            else { Label("Send", systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly).font(.title) }
+        }.accessibilityLabel("Send").disabled(busy || working != nil || loadFailed || web == nil || session == nil)
     }
 
     private var transcribeButton: some View {
-        Button("Transcribe") { Task { await close(transcribing: true) } }
-            .disabled(working != nil || loadFailed || web == nil)
+        Button("Transcribe", systemImage: "text.viewfinder") { Task { await close(transcribing: true) } }.labelStyle(.titleOnly)
+            .disabled(working != nil || sending || loadFailed || web == nil)
     }
 
     private var hideKeyboard: some View {
@@ -155,9 +223,9 @@ struct Notebook: View {
     }
 
     private func field(lines: Int) -> some View {
-        DraftField(text: $draft, typing: $typing, label: label, lines: lines, takesKeyboard: keepsKeyboard)
+        DraftField(text: $draft.text, typing: $typing, label: label, lines: lines, takesKeyboard: keepsKeyboard)
             .overlay(alignment: lines == 1 ? .leading : .topLeading) {
-                if draft.isEmpty {
+                if draft.text.isEmpty {
                     Text(label).foregroundStyle(.placeholder).lineLimit(1).padding(.horizontal, 15).padding(.vertical, lines == 1 ? 0 : 11)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -174,20 +242,43 @@ struct Notebook: View {
         dismiss()
     }
 
+    /// Saves the last strokes. Nothing comes back while the page is still opening.
+    private func save(_ web: WKWebView) async throws -> (pages: [String], changed: Int)? {
+        let result: Any? = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript("return window.prepareNotebook ? await window.prepareNotebook() : null",
+                                    arguments: [:], in: nil, in: .page) { result in
+                continuation.resume(with: result)
+            }
+        }
+        guard let saved = result as? [String: Any], let pages = saved["pageIds"] as? [String],
+              let changed = saved["changed"] as? Int else { return nil }
+        return (pages, changed)
+    }
+
+    /// Sends the pages and what was typed. The page stays, and the learner can go on writing.
+    private func submit(_ action: String, skip: Bool = false) async {
+        guard let web, session != nil, !busy, working == nil else { return }
+        issue = nil
+        let before = answered
+        answered = true
+        showingTurn = showingTurn || fillsScreen
+        let refusal = await send(action, skip, !["answer", "thinking", "text"].contains(action) ? nil : {
+            guard let saved = try await save(web) else { throw Failure(error: "Wait for the notebook to finish opening.") }
+            return saved.changed
+        })
+        guard let refusal else { return }
+        answered = before
+        showingTurn = true
+        if refusal != notice { issue = refusal }
+    }
+
     private func close(transcribing: Bool) async {
         guard let web, working == nil else { return }
         working = "Saving your pages…"
         issue = nil
         defer { working = nil }
         do {
-            let result: Any? = try await withCheckedThrowingContinuation { continuation in
-                web.callAsyncJavaScript("return window.prepareNotebook ? await window.prepareNotebook() : null",
-                                        arguments: [:], in: nil, in: .page) { result in
-                    continuation.resume(with: result)
-                }
-            }
-            guard let saved = result as? [String: Any], let pages = saved["pageIds"] as? [String],
-                  let changed = saved["changed"] as? Int else {
+            guard let pages = try await save(web)?.pages else {
                 if !transcribing { leave(); return }
                 throw Failure(error: "Wait for the notebook to finish opening.")
             }
@@ -197,7 +288,7 @@ struct Notebook: View {
                 working = "Reading your handwriting…"
                 transcript = try await client.transcribe(id, pages: pages)
             }
-            finish(transcript, changed)
+            finish(transcript)
             leave()
         } catch {
             if let error = error as? Failure { issue = error.error }
@@ -226,9 +317,39 @@ private struct QuestionPlacement {
     }
 }
 
-private struct QuestionCard: View {
-    let prompt: String
+/// The open question, the tutor's feedback to the last answer, and everything needed to answer from the notebook.
+private struct LessonTurn: View {
+    static let waiting = "Your tutor is reading your answer…"
+    let session: Session?
+    let practice, sending, answered: Bool
+    @Binding var draft: Draft
+    let send: (_ action: String, _ skip: Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let session {
+                if answered && !session.reply.isEmpty && !sending {
+                    Prose(entries: Array(session.reply))
+                    if session.asked != nil { Divider() }
+                }
+                if sending || session.busy { HStack(spacing: 10) { ProgressView(); Text(Self.waiting).foregroundStyle(.secondary) } }
+                else if session.failed { FailedTurn(session: session, sending: sending) { send("retry", false) } }
+                else if session.desktopOnly { Label("Continue this plugin activity on the desktop.", systemImage: "desktopcomputer") }
+                else if let question = session.question { QuestionForm(question: question, draft: $draft) { send("answer", true) } }
+                else if let problem = session.problem { Prose(problem.statement) }
+                else if practice && session.reasoning == nil && !session.items.isEmpty {
+                    Button("Next problem") { send("next", false) }.buttonStyle(.bordered)
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct QuestionCard<Content: View>: View {
     @Binding var position: CGPoint
+    /// Changes when something new is on the card. It then shows its beginning.
+    let news: Int
+    @ViewBuilder let content: () -> Content
     @GestureState private var drag = CGSize.zero
     @State private var textHeight: CGFloat = 1
 
@@ -251,10 +372,14 @@ private struct QuestionCard: View {
                         .accessibilityAction(named: "Move to top") { position.y = 0 }
                         .accessibilityAction(named: "Move to bottom") { position.y = 1 }
                 }
-                ScrollView {
-                    Prose(prompt)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
-                        .padding(.horizontal, 16).padding(.bottom, 16)
+                ScrollViewReader { reader in
+                    ScrollView {
+                        content()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+                            .padding(.horizontal, 16).padding(.bottom, 16).id("card")
+                    }
+                    .scrollDismissesKeyboard(.never)
+                    .onChange(of: news) { _, _ in reader.scrollTo("card", anchor: .top) }
                 }
             }
             .frame(width: card.width, height: card.height)
@@ -413,6 +538,8 @@ private struct NotebookSheet: UIViewRepresentable {
     let line: Bool
     @Binding var web: WKWebView?
     @Binding var failed: Bool
+    /// The page shows its menu or Contents. The question card steps aside.
+    @Binding var aside: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -426,9 +553,11 @@ private struct NotebookSheet: UIViewRepresentable {
         config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "notebook")
         config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "handwriting")
         config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .defaultClient, name: "input")
+        config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .defaultClient, name: "aside")
         config.userContentController.addUserScript(WKUserScript(source: """
             for (const type of ["pointerdown", "pointercancel"]) addEventListener(type, event => webkit.messageHandlers.input
                 .postMessage(type === "pointerdown" && event.target.matches("input:not([type=file]), textarea")), true);
+            addEventListener("notebook-aside", () => webkit.messageHandlers.aside.postMessage(document.documentElement.hasAttribute("data-aside")));
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         config.userContentController.addUserScript(WKUserScript(source: Self.mark(line), injectionTime: .atDocumentStart,
                                                                 forMainFrameOnly: true, in: .defaultClient))
@@ -487,6 +616,11 @@ private struct NotebookSheet: UIViewRepresentable {
             let trusted = message.frameInfo.isMainFrame && allowed(message.frameInfo.request.url)
             if trusted, message.name == "input", let touched = message.body as? Bool {
                 (message.webView as? NotebookWebView)?.fieldTouched = touched
+                replyHandler(nil, nil)
+                return
+            }
+            if trusted, message.name == "aside", let aside = message.body as? Bool {
+                parent.aside = aside
                 replyHandler(nil, nil)
                 return
             }

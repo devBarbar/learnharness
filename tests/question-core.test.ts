@@ -15,7 +15,6 @@ import {
 	dismissedAnswer,
 	coerceCorrectAnswer,
 	CONFIDENCE_STOPS,
-	DEFAULT_CONFIDENCE_INDEX,
 	isCorrect,
 	normalizeOptions,
 	quizInputProblems,
@@ -439,11 +438,16 @@ function quizData(overrides?: Partial<QuestionData>): QuestionData {
 describe("confidence stops", () => {
 	it("the owner-decided grid (2026-10-01): resolution concentrates at the top", () => {
 		assert.deepEqual(CONFIDENCE_STOPS, [0, 30, 50, 70, 90, 100]);
-		assert.equal(CONFIDENCE_STOPS[DEFAULT_CONFIDENCE_INDEX], 50, "rests at a real coin flip");
 	});
 });
 
 describe("buildAnswer", () => {
+	it("leaves confidence out when none was set, and keeps the reasoning beside “I don't know”", () => {
+		assert.equal("confidence" in buildAnswer(quizData(), { values: ["mercury"] }), false);
+		const unsure = buildAnswer(quizData(), { dontKnow: true, thinking: "It is the closest one, or Venus?" });
+		assert.equal(unsure.dontKnow, true);
+		assert.equal(unsure.thinking, "It is the closest one, or Venus?");
+	});
 	it("grades a correct selection", () => {
 		const ad = buildAnswer(quizData(), { values: ["mercury"] });
 		assert.equal(ad.correct, true);

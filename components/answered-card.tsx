@@ -124,6 +124,16 @@ export function AnsweredCard({ answer: savedAnswer, input, chatId, toolCallId, s
 		? { gridTemplateColumns: `minmax(0, 1fr) calc(${columns.answer}px - ${ANSWER_COLUMN_INSET_CSS})`, columnGap: COLUMN_GAP_CSS }
 		: undefined;
 
+	// Nothing here counts as an answer. The tutor asks this question again.
+	if (answer.setAside) return <div className="rounded-xl border bg-card p-4 text-sm" data-testid="set-aside-card">
+		<p className="mb-2 text-xs font-medium text-muted-foreground">Set aside for a check</p>
+		<ToolContentResponse>{answer.questionText}</ToolContentResponse>
+		{answer.thinking && <div className="mt-3 border-t pt-3">
+			<p className="mb-1 text-xs text-muted-foreground">Your unfinished answer</p>
+			<p className="lh-prose wrap-anywhere whitespace-pre-wrap"><PathText text={answer.thinking} /></p>
+		</div>}
+		<NotebookStrip chatId={chatId} notebook={answer.notebook} kept />
+	</div>;
 	if (answer.dismissed) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
@@ -178,7 +188,7 @@ export function AnsweredCard({ answer: savedAnswer, input, chatId, toolCallId, s
 			    transcript. No `tool` on old records: kind labels as before. */}
 				{label}
 				{isExplain && scorePercent !== undefined && <StatusBadge text={`Tutor score ${scorePercent}%`} />}
-				{isQuiz &&
+				{(isQuiz || (isExplain && answer.dontKnow)) &&
 					(answer.dontKnow ? (
 						<StatusBadge text="didn't know" />
 					) : answer.correct ? (
@@ -247,7 +257,7 @@ export function AnsweredCard({ answer: savedAnswer, input, chatId, toolCallId, s
 					<ConfidenceReadout value={answer.confidence} data-testid="answered-confidence" />
 				</div>
 			)}
-			{answer.dontKnow && isQuiz && (
+			{answer.dontKnow && (isQuiz || isExplain) && (
 				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>
 			)}
 			</div>

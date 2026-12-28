@@ -21,9 +21,10 @@ export function useTrail() {
 		} };
 }
 
-export function ProgressView({ report, failed, retry, trail, practice, disabled, close }: {
+export function ProgressView({ report, failed, retry, trail, practice, disabled, close, refresh, onSetup }: {
 	report?: ProgressReport; failed: boolean; retry: () => void; trail: ReturnType<typeof useTrail>;
 	practice: (ids: string[]) => void; disabled: boolean; close: () => void;
+	refresh: () => void; onSetup?: () => void;
 }) {
 	const { setQuery, open, jump, back } = trail, query = trail.query.trim().toLowerCase(), page = query ? undefined : trail.trail.at(-1);
 	const found = useMemo(() => query && report ? new Set(report.concepts.filter(c => (c.name + " " + c.statement).toLowerCase().includes(query)).map(c => c.id)) : undefined, [report, query]);
@@ -62,7 +63,7 @@ export function ProgressView({ report, failed, retry, trail, practice, disabled,
 	const view = (p?: Page) => { const f = focusOf(p); return f && ("subject" in f ? f.subject : f.lesson); };
 	const outside = trail.trail.findLastIndex(p => view(p) !== view(page)), out = { to: name(trail.trail[outside]), go: () => jump(trail.trail.slice(0, outside + 1)) };
 
-	const rail = report && { report, open, practice, disabled };
+	const rail = report && { report, open, practice, disabled, refresh, onSetup };
 	return <div className="lh-progress flex h-full flex-col bg-background font-prose text-base text-foreground">
 		<header className="lh-drag lh-wco-gutter flex h-15 shrink-0 items-center gap-4 border-b px-3">
 			<div className="lh-lights-gutter flex min-w-0 flex-1 items-center"><h1 className="pl-4 font-title text-xl">Progress</h1></div>

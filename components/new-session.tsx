@@ -350,7 +350,7 @@ export function NewSession({ initialConfigured, initialFolder, folderShortcut, m
 			<DraftShell
 				busy={busy}
 				sourcesReady={sources.ready}
-				sourceControls={<>{mode === "teach" && <SessionTarget value={targetDate} change={setTargetDate} disabled={busy} />}{sources.controls}</>}
+				sourceControls={<>{mode === "teach" && <SessionTarget value={targetDate} change={setTargetDate} disabled={busy} />}{sources.controls}{sources.notices}</>}
 				startError={startError}
 				text={text}
 				onChange={applyText}

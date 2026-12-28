@@ -19,11 +19,12 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
-import { SessionTarget } from "./session-target";
 import { useSessionSources } from "./lesson-sources";
 import { SessionStarter, SourceSelectionError } from "@/components/start-session";
-import { StudyToday } from "./study-today";
-import { SpacedReasoning } from "@/components/spaced-reasoning";
+import { NextSteps } from "./next-steps";
+import { PracticeMenu } from "./practice-menu";
+import { SessionOptions } from "./session-options";
+import { preparePractice, ProgressButton } from "./study-today";
 import type { TurnUsage } from "@/src/core";
 
 /**
@@ -179,6 +180,16 @@ export function Home({
 		}
 	};
 
+	const prepare = (picks: typeof practiceProps, draft: string) => {
+		setMode("practice");
+		setPracticeProps(picks);
+		topicRef.current = draft;
+		setTopic(draft);
+	};
+	const occupied = busy || dictation.active;
+	const drafting = !!topic.trim() || !!practiceProps.length;
+	const needsSetup = configured ? undefined : () => setSetupOpen(true);
+
 	return (
 		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
 			<div className="relative min-w-0 flex-1">
@@ -228,6 +239,12 @@ export function Home({
 			    px-4) so nothing shifts when a session starts (owner). */}
 			<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
 				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
+					<NextSteps disabled={occupied} onSetup={needsSetup} focusTopic={() => topicInputRef.current?.focus()} />
+					<SessionOptions date={targetDate} setDate={setTargetDate} dated={mode === "teach"} sources={sources} disabled={busy}>
+						<ProgressButton disabled={occupied || drafting} prepare={prepare} onSetup={needsSetup} />
+						<PracticeMenu disabled={occupied} draft={drafting} onSetup={needsSetup} mixed={report => preparePractice(report, report.mix, prepare)}
+							practice={() => { setMode("practice"); topicInputRef.current?.focus(); }} />
+					</SessionOptions>
 					{/* The pick bar (owner vision, 2026-10-04): the chain
 					    table's selection is PERSISTENT — picked
 					    propositions show here as a count + Clear in EITHER
@@ -235,18 +252,6 @@ export function Home({
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
-					<div className="mb-2 flex flex-wrap items-start justify-center gap-2">
-						<StudyToday disabled={busy || dictation.active || !!topic.trim() || !!practiceProps.length}
-							prepare={(picks, draft) => {
-								setMode("practice");
-								setPracticeProps(picks);
-								topicRef.current = draft;
-								setTopic(draft);
-							}} />
-						<SpacedReasoning disabled={busy || dictation.active} onSetup={configured ? undefined : () => setSetupOpen(true)} />
-					</div>
-					{mode === "teach" && <SessionTarget value={targetDate} change={setTargetDate} disabled={busy} />}
-					{sources.controls}
 					<ComposerActions
 						picker={(practiceProps.length > 0 || mode === "practice") && (
 							<NodePickerControl

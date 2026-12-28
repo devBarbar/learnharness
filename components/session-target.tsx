@@ -58,6 +58,31 @@ function TeachingExperiment({ report, choose, disabled }: {
 	</fieldset>;
 }
 
+async function put(session: SessionProgress, change: object): Promise<SessionProgress> {
+	const res = await fetch("/api/study", {
+		method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: session.id, ...change }),
+	}).catch(() => null);
+	const updated = await res?.json().catch(() => null);
+	if (!res?.ok || updated?.id !== session.id) throw new Error(updated?.error ?? "Couldn’t save. Please retry.");
+	return updated;
+}
+
+/** For a session whose target date has passed. Without a date its checks go on. */
+export function KeepReviewing({ session, saved }: { session: SessionProgress; saved: (updated: SessionProgress) => void }) {
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState("");
+	return <>
+		<button type="button" disabled={saving} className="mt-2 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50" onClick={async () => {
+			setSaving(true);
+			setError("");
+			try { saved(await put(session, { targetDate: null, previous: session.targetDate ?? null })); }
+			catch (e) { setError((e as Error).message); }
+			finally { setSaving(false); }
+		}}>{saving ? "Saving…" : "Keep reviewing without a date"}</button>
+		{error && <p role="alert" className="mt-1 text-sm text-destructive">{error}</p>}
+	</>;
+}
+
 export function EditSessionTarget({ session, saved }: { session: SessionProgress; saved: (updated: SessionProgress) => void }) {
 	const [date, setDate] = useState(session.targetDate ?? "");
 	const [saving, setSaving] = useState(false);
@@ -67,16 +92,12 @@ export function EditSessionTarget({ session, saved }: { session: SessionProgress
 		setSaving(true);
 		setError("");
 		try {
-			const res = await fetch("/api/study", {
-				method: "PUT", headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(mode ? { id: session.id, action: "set-teaching", mode, revision: session.teaching.revision }
-					: { id: session.id, targetDate: date || null, previous: session.targetDate ?? null }),
-			});
-			const updated = await res.json();
-			if (!res.ok) setError(updated.error ?? "Couldn’t save. Please retry.");
-			else if (updated.id !== session.id || (mode && updated.teaching?.mode !== mode)) throw Error();
-			else { setDate(updated.targetDate ?? ""); saved(updated); }
-		} catch { setError("Couldn’t save. Please retry."); }
+			const updated = await put(session, mode ? { action: "set-teaching", mode, revision: session.teaching.revision }
+				: { targetDate: date || null, previous: session.targetDate ?? null });
+			if (mode && updated.teaching?.mode !== mode) throw new Error("Couldn’t save. Please retry.");
+			setDate(updated.targetDate ?? "");
+			saved(updated);
+		} catch (e) { setError((e as Error).message); }
 		finally { setSaving(false); }
 	}
 	return <div className="mb-4 border-b pb-3">

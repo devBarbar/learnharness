@@ -39,54 +39,79 @@ struct LessonRow: View {
     }
 }
 
-struct ReviewBanner: View {
-    let queue: ReasoningQueue
-    let loading: Bool
-    let open: () -> Void
-    var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Spaced reasoning", systemImage: "point.3.connected.trianglepath.dotted")
-                    .font(.subheadline.bold()).foregroundStyle(Color(red: 0.6, green: 0.95, blue: 0.86))
-                if queue.token != nil {
-                    Text(queue.resume ? "Continue your review" : "\(queue.due) due · \(queue.fresh) new")
-                        .font(.title.bold())
-                    if loading { ProgressView().tint(.white) }
-                    else {
-                        Label(queue.resume ? "Resume" : "Start review", systemImage: "arrow.right")
-                            .font(.headline).padding(.horizontal, 16).padding(.vertical, 11)
-                            .foregroundStyle(Color(red: 0.02, green: 0.22, blue: 0.22)).background(.white, in: Capsule())
-                    }
-                } else {
-                    Text(queue.nextDate.map { "Next review \($0)" } ?? "Learn a reasoning chain to start reviewing.")
-                        .font(.title3.bold())
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
-                .foregroundStyle(.white)
-                .background(alignment: .trailing) {
-                    Image(systemName: "circle.hexagongrid").font(.system(size: 144)).foregroundStyle(.white.opacity(0.09))
-                        .rotationEffect(.degrees(-18)).offset(x: 22).accessibilityHidden(true)
-                }
-                .background(LinearGradient(colors: [Color(red: 0.04, green: 0.18, blue: 0.23),
-                                                   Color(red: 0.04, green: 0.38, blue: 0.37)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing))
-                .clipShape(RoundedRectangle(cornerRadius: 24))
-        }.buttonStyle(.plain)
-    }
+/// One thing to do now. The server decides it, so every device shows the same.
+struct NextStep: Decodable, Equatable {
+    let kind: String
+    let id: String?
+    let label, title: String
+    let lesson: String?
+    let reason: String
+    /// What happens to a question that is still open, and which one it is.
+    let note, question: String?
+    let action: String
 }
 
-struct StudyTile: View {
-    let name, icon: String
-    let color: Color
-    let run: () -> Void
+/// The first step as a card with one button, up to two others as rows below it.
+struct NextCard: View {
+    let steps: [NextStep]
+    let starting: NextStep?
+    let run: (NextStep) -> Void
+
     var body: some View {
-        Button(action: run) {
-            VStack(alignment: .leading, spacing: 14) {
-                Image(systemName: icon).foregroundStyle(color).font(.title2)
-                Text(name).font(.subheadline.bold())
-            }.padding(16).frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
-                .background(.background, in: RoundedRectangle(cornerRadius: 18))
-        }.buttonStyle(.plain)
+        VStack(spacing: 10) {
+            if let first = steps.first { card(first) }
+            if steps.count > 1 {
+                VStack(spacing: 0) {
+                    ForEach(Array(steps.dropFirst().enumerated()), id: \.offset) { index, step in
+                        if index > 0 { Divider().padding(.leading, 16) }
+                        row(step)
+                    }
+                }.background(.background, in: RoundedRectangle(cornerRadius: 20))
+            }
+        }.disabled(starting != nil)
+    }
+
+    private func card(_ step: NextStep) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(step.label).font(.subheadline.bold()).foregroundStyle(Color(red: 0.6, green: 0.95, blue: 0.86))
+                Text(step.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                if let lesson = step.lesson { Text(lesson).font(.subheadline.weight(.medium)).lineLimit(2) }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if !step.reason.isEmpty { Text(step.reason) }
+                if let note = step.note { Text(note) }
+            }.font(.subheadline).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true)
+            Button { run(step) } label: {
+                Group {
+                    if starting == step { ProgressView().tint(.teal) }
+                    else { Label(step.action, systemImage: "arrow.right") }
+                }.font(.headline).padding(.horizontal, 18).frame(minHeight: 46)
+                    .foregroundStyle(Color(red: 0.02, green: 0.22, blue: 0.22)).background(.white, in: Capsule())
+            }.buttonStyle(.plain)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
+            .foregroundStyle(.white)
+            .background(alignment: .trailing) {
+                Image(systemName: "circle.hexagongrid").font(.system(size: 144)).foregroundStyle(.white.opacity(0.09))
+                    .rotationEffect(.degrees(-18)).offset(x: 22).accessibilityHidden(true)
+            }
+            .background(LinearGradient(colors: [Color(red: 0.04, green: 0.18, blue: 0.23), Color(red: 0.04, green: 0.38, blue: 0.37)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func row(_ step: NextStep) -> some View {
+        Button { run(step) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(step.label).font(.caption).foregroundStyle(.secondary)
+                    Text(step.title).font(.body.weight(.medium)).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                if starting == step { ProgressView() }
+                else { Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary) }
+            }.multilineTextAlignment(.leading).padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityHint(step.note ?? step.reason)
     }
 }
 
@@ -143,6 +168,8 @@ struct SessionProgress: Decodable, Identifiable {
     let id, title: String
     let topics: [Topic]
     let next: Next?
+    /// What the lesson waits for: "check", "question", or "failed" for an answer without its feedback.
+    let open: String?
     let delayed, independent, rated: Int
     let confidence, score: Int?
 }
@@ -214,7 +241,8 @@ struct LearningEfficiency: View {
 
 struct ProgressDetails: View {
     let progress: SessionProgress
-    var start: (() -> Void)? = nil
+    var start: ((SessionProgress.Next) -> Void)? = nil
+    var undate: (() -> Void)? = nil
 
     var body: some View {
         if let target = progress.targetDate, let date = SessionTargetPicker.formatter.date(from: target) {
@@ -225,15 +253,20 @@ struct ProgressDetails: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         if progress.targetReached == true {
-            Text("Target date reached. Edit it in Session progress to resume checks.")
+            Text("Your target date has passed.")
+            if let undate { Button("Keep reviewing without a date", action: undate).buttonStyle(.borderedProminent) }
         } else if let next = progress.next {
             VStack(alignment: .leading, spacing: 5) {
                 Text(next.label).font(.headline)
                 Text(next.title)
                 if let reason = next.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
                 if next.ready {
-                    if let start { Button("Take check without hints", action: start).buttonStyle(.borderedProminent) }
-                    else { Text("Ready in the session. Finish any open question first.").font(.caption).foregroundStyle(.secondary) }
+                    if let start {
+                        Button(progress.open == "check" ? "Answer the check" : "Take the check") { start(next) }.buttonStyle(.borderedProminent)
+                        if progress.open == "question" {
+                            Text("The question you left open is set aside. Your tutor comes back to it afterwards.").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else { Text("Ready in the session once your tutor is done.").font(.caption).foregroundStyle(.secondary) }
                 } else {
                     Text(Date(timeIntervalSince1970: next.due / 1000), format: .dateTime.day().month().hour().minute())
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -414,7 +447,7 @@ private struct TeachingExperiment: View {
 struct LessonProgressSheet: View {
     let client: Client
     let id: String
-    let start: (() -> Void)?
+    let start: ((SessionProgress.Next) -> Void)?
     @State private var progress: SessionProgress?
     @State private var target: String?
     @State private var saving = false
@@ -439,7 +472,8 @@ struct LessonProgressSheet: View {
                     }
                     if saving { ProgressView("Saving…") }
                     if let saveError { Text(saveError).foregroundStyle(.red) }
-                    ProgressDetails(progress: progress, start: target == progress.targetDate && !saving ? start : nil)
+                    ProgressDetails(progress: progress, start: target == progress.targetDate && !saving ? start : nil,
+                                    undate: saving ? nil : { target = nil; Task { await save(progress) } })
                 }
                 else if failed { Button("Couldn’t load progress. Retry") { Task { await load() } } }
                 else { ProgressView() }
@@ -480,6 +514,8 @@ struct LessonProgressSheet: View {
 }
 
 struct StudyHistory: Decodable {
+    /// Missing on an older desktop.
+    let next: [NextStep]?
     let efficiency: SessionProgress.Efficiency?
     struct Cards: Decodable { let active, rated, again, reviews: Int }
     let cards: Cards?

@@ -4,12 +4,16 @@ import type { CheckpointStage } from "./question-core.ts";
 import type { Check } from "./retention.ts";
 import { methodReport, type MethodTrial } from "./teaching-method.ts";
 import { efficiency, firstDelayedResult, type LearningTotals } from "./learning-efficiency.ts";
+import { pendingQuestionOf } from "./native-messages.ts";
+import { unansweredInput, failedResponseAtEnd } from "./input-events.ts";
+import { checkpointRequest, resumedQuestion, returnRequest } from "./set-aside.ts";
+import { QUESTION_TOOLS } from "./pending.ts";
+export { checkpointRequest, returnRequest } from "./set-aside.ts";
 
 const day = 86_400_000;
 const hour = day / 24;
 const minimumGap = hour / 4;
 export const afterPracticeLabel = "Check after practice";
-export const checkpointRequest = "Give me my next session checkpoint without hints.";
 export const checkpointLabels = {
 	start: "Starting point", apply: "Fresh application", followup: "Follow-up check", final: "Final check",
 	// Historical attempts retain the labels and timing rules they were given.
@@ -24,6 +28,7 @@ export interface Checkpoint {
 	reason?: string;
 	// Only the tutor gets prior cases. Correct answers never enter reports.
 	firstQuestion?: string;
+	weakStep?: string;
 	afterPractice?: boolean;
 }
 export function comparable(c: Check) {
@@ -44,6 +49,7 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 	let legacyUntil = 0;
 	let legacyClosed = false;
 	let due: number | undefined = 0;
+	let uncoached = false;
 	let afterPractice = false;
 	let passed = false;
 	let streak = 0;
@@ -52,8 +58,8 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 		if (!first && (!c.checkpoint || !comparable(c))) afterPractice = true;
 		if (!c.checkpoint) {
 			if (!c.skipped) latestPractice = Math.max(latestPractice, c.at);
-			if (stage === "apply" && due === undefined && first && !c.task && !c.skipped && c.at > first.at)
-				due = c.at;
+			if (stage === "apply" && first && !c.task && !c.skipped && c.at > first.at &&
+				(due === undefined || (uncoached && due > c.at))) due = c.at;
 			continue;
 		}
 		if (c.at < c.posed || due === undefined || c.posed < due) continue;
@@ -76,6 +82,7 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 		}
 		const prior = last;
 		last = c;
+		uncoached = false;
 		due = c.at + minimumGap;
 		if (!comparable(c)) {
 			if (c.checkpoint === "week" || c.checkpoint === "month") legacyUntil = c.at + day;
@@ -86,7 +93,12 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 		if (stage === "start") {
 			first = c;
 			stage = "apply";
-			due = undefined;
+			// Coaching opens the application. Someone who solved the start alone
+			// may never need any. And a lesson can move on before it coaches a
+			// miss. Neither topic may disappear, so time opens it as well, later
+			// for a miss on something that was never taught.
+			uncoached = true;
+			due = c.at + (c.grade === "independent" || afterPractice ? 1 : 3) * day;
 		} else {
 			if (application && prior) {
 				interval = Math.max(0, c.posed - Math.max(prior.at, latestPractice));
@@ -110,13 +122,14 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 // The last study day supersedes any backlog. Never add work on exam day.
 function schedule(state: ReturnType<typeof progression>, window: ReturnType<typeof targetWindow>, now: number) {
 	const { stage, due, last, streak, interval } = state;
-	if (due === undefined || (window && now >= window.end)) return;
+	if (due === undefined || (window && (now >= window.end || due >= window.end))) return;
 	if (stage !== "followup" && (!last || state.accepted.has(last))) {
 		return { stage, due: due || now, reason: stage === "start"
 			? state.afterPractice ? "Measure your current level after practice." : "Try this topic before coaching."
+			: state.first?.grade === "independent" ? "You solved the first one alone. Confirm it on a new problem."
 			: "Apply what you practised to a new problem without hints." };
 	}
-	if (!last || (window && due >= window.end)) return;
+	if (!last) return;
 	const retry = !state.accepted.has(last);
 	const weak = retry || !streak;
 	const runway = window ? window.end - last.at : Infinity;
@@ -215,6 +228,7 @@ export function checkpointQueue(chat: ChatRecord, checks: Check[], now: number, 
 		const timing = schedule(state, window, now);
 		if (timing) candidates.push({
 			nodeId: node.id, title: node.title, ...timing, firstQuestion: state.first?.question?.slice(0, 1200),
+			weakStep: history.findLast(c => c.grade && !c.skipped)?.miss,
 			afterPractice: timing.stage === "start" && state.afterPractice,
 		});
 	}
@@ -223,9 +237,71 @@ export function checkpointQueue(chat: ChatRecord, checks: Check[], now: number, 
 	return candidates.sort((a,b) => rank(a) - rank(b) || a.due - b.due);
 }
 
+/** The topic practised longest ago that no check has measured yet. Without
+ * this it would only return if its lesson happened to touch it again. The
+ * learner asks for it, one at a time. It must never queue up inside a lesson. */
+export function returningTopic(chat: ChatRecord, checks: Check[], now: number): Checkpoint | undefined {
+	if (chat.kind === "practice" || chat.course) return;
+	const window = targetWindow(chat);
+	if (window && now >= window.end) return;
+	const grouped = byTopic(checks);
+	return (chat.tree?.nodes ?? []).flatMap(node => {
+		const history = grouped.get(node.id) ?? [];
+		// An unreadable, assisted or early first check measured nothing, so it stays open. An answer
+		// that never got its grade doesn't hold the topic back, except the last one: that still can.
+		if (!history.some(c => c.grade && !c.checkpoint && !c.skipped) || progression(history).first ||
+			(checks.at(-1)?.needsGrade && checks.at(-1)!.nodeId === node.id)) return [];
+		// A dismissed check waits a day too.
+		const due = Math.max(...history.filter(c => c.checkpoint || !c.skipped).map(c => c.at)) + day;
+		return due <= now ? [{ stage: "start" as const, nodeId: node.id, title: node.title, due, afterPractice: true,
+			reason: "Measure your current level after practice." }] : [];
+	}).sort((a, b) => a.due - b.due)[0];
+}
+
+// The plan has no assessment field. Only a terminal node explicitly named
+// as a mock exam is separated from the list of study topics.
+export function isMock(title: string) {
+	return /^(?:(?:final|timed|full[- ]length|practice)\s+)*(?:mock (?:exam(?:ination)?|test)|practice exam|probeklausur|prüfungssimulation)(?:$|\s*(?:[:(–—-]|\d)|\s+at\s+\d)/i.test(title.trim());
+}
+
+/** Topics nobody has touched yet, and the whole days left before the target. */
+export function studyPace(chat: ChatRecord, checks: Check[], now: number) {
+	const window = targetWindow(chat);
+	if (!window || now >= window.end || !chat.tree?.nodes.length) return;
+	const touched = new Set(checks.flatMap(c => c.skipped ? [] : [c.nodeId]));
+	const topics = chat.tree.nodes.filter(n => !isMock(n.title));
+	return { left: topics.filter(n => !touched.has(n.id)).length, topics: topics.length,
+		days: Math.round((window.end - new Date(now).setHours(0, 0, 0, 0)) / day) };
+}
+
+export function paceInstructions(pace: ReturnType<typeof studyPace>) {
+	return pace?.left ? `\nPace: ${pace.left} of ${pace.topics} topics are untouched and ${pace.days} ${pace.days === 1 ? "day remains" : "days remain"}. Use this to choose what comes next and how deep to go. If it cannot all fit, say so once and offer to drop the least important topics.` : "";
+}
+
+export const checkLabel = (check: Checkpoint) => check.afterPractice ? afterPracticeLabel : checkpointLabels[check.stage];
+
+/** The opening task of a new topic belongs to the lesson. It is no review. */
+export const isReview = (c: Check, checks: Check[]) => !!c.checkpoint && (c.checkpoint !== "start" ||
+	checks.some(p => p.chatId === c.chatId && p.nodeId === c.nodeId && !p.skipped && p.at < c.at));
+
+/** When the learner last worked on the lesson itself. A check that came due in it doesn't count. */
+function studiedAt(chat: ChatRecord, checks: Check[]) {
+	const reviews = new Set(checks.filter(c => isReview(c, checks)).map(c => c.answerId));
+	return chat.messages.findLast(m => {
+		if (m.role === "user") {
+			const text = typeof m.content === "string" ? m.content : m.content.find(p => p.type === "text")?.text;
+			return text?.trim() !== checkpointRequest && text?.trim() !== returnRequest;
+		}
+		return m.role === "toolResult" && !m.isError && (QUESTION_TOOLS as readonly string[]).includes(m.toolName) &&
+			!(m.details as { dismissed?: boolean } | undefined)?.dismissed && !reviews.has(m.id);
+	})?.timestamp ?? 0;
+}
+
 export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) {
 	const active = new Set(chat.tree?.nodes.map(n => n.id));
 	const current = checks.filter(c => active.has(c.nodeId));
+	const question = pendingQuestionOf(chat.messages);
+	const returning = returningTopic(chat, current, now);
 	const latest = current.at(-1);
 	const next = latest?.checkpoint && latest.needsGrade ? undefined : nextCheckpoint(chat, current, now);
 	const window = targetWindow(chat);
@@ -268,11 +344,18 @@ export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) 
 	const mean = (field: "confidence" | "scorePercent") => rated.length
 		? Math.round(rated.reduce((n,c) => n + c[field]!, 0) / rated.length) : undefined;
 	return {
-		id: chat.id, title: chat.title, updatedAt: chat.updatedAt, topics,
+		id: chat.id, title: chat.title, updatedAt: chat.updatedAt, studied: studiedAt(chat, checks), topics,
 		teaching: methodReport(chat.teaching, trials),
 		efficiency: efficiency(measurements),
 		targetDate: window?.date, finalWindow: window && now < window.final ? window.final : undefined, targetReached: !!window && now >= window.end,
-		next: next && { reason: next.reason, label: next.afterPractice ? afterPracticeLabel : checkpointLabels[next.stage], title: next.title, due: next.due,
+		// A question left open, or an answer still without its feedback. Both need care before a check can start.
+		open: failedResponseAtEnd(chat.messages) || unansweredInput(chat.messages) ? "failed" as const : !question ? undefined
+			: (question.input as { checkpoint?: unknown }).checkpoint ? "check" as const : "question" as const,
+		// The question an unsent draft belongs to.
+		openQuestion: resumedQuestion(chat.messages)?.toolCallId ?? question?.toolCallId,
+		pace: studyPace(chat, current, now),
+		returning: returning && { title: returning.title, since: returning.due - day },
+		next: next && { stage: next.stage, reason: next.reason, label: checkLabel(next), title: next.title, due: next.due,
 			ready: next.due <= now, followUp: next.stage !== "start" || current.some(c => c.checkpoint) },
 		delayed: later.length, independent: later.filter(c => c.grade === "independent").length,
 		rated: rated.length, confidence: mean("confidence"), score: mean("scorePercent"),
@@ -283,7 +366,8 @@ export type SessionProgress = ReturnType<typeof sessionProgress>;
 export type CardProgress = { active: number; rated: number; again: number; reviews: number };
 export function cardProgress(data: {
 	propositions: { id: string; archived?: boolean; cues: { lastReviewedAt?: number; deleted?: boolean; latestRating?: number | null }[] }[];
-	statistics?: { activity: { count: number }[] };
+	statistics?: { activity: { count: number }[]; due?: { count: number }[] };
+	decks?: { due: number }[];
 }): CardProgress {
 	const cues = data.propositions.flatMap(p => p.archived ? [] : p.cues.filter(c => !c.deleted));
 	return { active: cues.length, rated: cues.filter(c => c.latestRating != null).length,

@@ -121,6 +121,8 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 	/** Antigravity ACP usage_update.used: actual context occupancy, separate
 	 * from cumulative prompt usage. App-only metadata; not model input. */
 	cliContextUsed?: number;
+	/** The app's own ID for what it sent, so it knows whether it arrived. Never model input. */
+	submissionId?: string;
 	/** Host display times for linked goal sessions. Never model input. */
 	goalVisibility?: { at: number; parts: Record<number, [number, number][]> };
 	/** Host-owned occurrence annotations, never model input. */
@@ -827,7 +829,7 @@ export function toLlmMessages(messages: readonly AgentMessage[], notebook?: Note
 			continue;
 		}
 		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
-		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, goalVisibility: _goalVisibility, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
+		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, submissionId: _submissionId, goalVisibility: _goalVisibility, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
 		const resultAttachments = role === "toolResult" ? notebookAttachmentsOf(m as LhMessage) : [];
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.

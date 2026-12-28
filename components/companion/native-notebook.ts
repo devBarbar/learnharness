@@ -8,6 +8,9 @@ type Bridge<T = Reply> = { postMessage: (request: unknown) => Promise<T> };
 declare global {
 	interface Window {
 		prepareNotebook?: () => Promise<{ pageIds: string[]; changed: number }>;
+		/** The open question, and when it was asked (ms) if it is a check. The app sets both, also while nothing is open, and sends "notebook-question". */
+		notebookQuestion?: string;
+		notebookCheck?: number;
 	}
 }
 
