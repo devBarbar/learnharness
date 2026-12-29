@@ -1,6 +1,8 @@
 # Hosting Learning Harness on the MacBook
 
-The MacBook is the only server. Its login agent keeps the tutor and library available with both desktop windows closed. Keep the Mac awake, signed in and on Tailscale. After a reboot, sign in again. The Mac desktop connects on loopback. Windows opens an SSH tunnel to that same listener when the app starts. Reopen the Windows app after a network interruption.
+> For the always-on cloud host (recommended so iPhone and iPad work while the MacBook is closed), see [Hosting on Hetzner Cloud](hetzner-host.md).
+
+The MacBook can run as a local server. Its login agent keeps the tutor and library available with both desktop windows closed. Keep the Mac awake, signed in and on Tailscale. After a reboot, sign in again. The Mac desktop connects on loopback. Windows opens an SSH tunnel to that same listener when the app starts. Reopen the Windows app after a network interruption.
 
 ## Server
 

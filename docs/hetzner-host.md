@@ -1,0 +1,69 @@
+# Hosting Learning Harness on Hetzner Cloud
+
+An always-on Ubuntu VPS on Hetzner Cloud (`cx23`, 2 vCPU, 4 GB RAM, 40 GB NVMe, Falkenstein `fsn1`) hosts the Learning Harness server 24/7 so iPhone, iPad, Mac, and Windows devices do not depend on the MacBook being awake.
+
+## Architecture & Security
+
+- **Server:** Hetzner Cloud `cx23` (`learnharness`), Ubuntu 24.04 LTS, Node.js 24 LTS, Claude Code CLI (`/usr/local/bin/claude`), dedicated non-root user `lh`.
+- **Firewall (`learnharness-fw`):** Only key-only SSH (TCP `22`) and Tailscale WireGuard (UDP `41641`) are open publicly. No public HTTP/HTTPS ports are exposed.
+- **Tailscale:** Joined as `learnharness.tail945cf5.ts.net` (`--operator=lh --ssh`). `tailscale serve` forwards HTTPS port `8448` to `127.0.0.1:3180`, preserving `Tailscale-User-Login` identity enforcement in `proxy.ts`.
+- **Live data on VPS:**
+  - Library & notebooks: `/home/lh/.local/share/learnharness/data`
+  - External course folders: `/home/lh/.local/share/learnharness/sources` (also symlinked at `/Users/barbarahmad/.local/share/learnharness/sources` so existing Mac source paths keep working transparently)
+  - Provider keys: `/home/lh/.local/share/learnharness/auth.json` (mode `0600`)
+  - Extra server env (Planner Evidence, etc.): `/home/lh/.config/learnharness/server.env` (mode `0600`)
+  - Releases: `/home/lh/releases/<short-sha>` with `.ready` marker
+- **Systemd service:** `learnharness.service` runs `/home/lh/releases/<short-sha>/.next/standalone/server.js` bound strictly to `127.0.0.1:3180`.
+
+## Deploying a new revision from `main`
+
+From a clean local checkout on `main` with SSH alias `learnharness-vps` configured:
+
+```sh
+bash scripts/deploy-hetzner.sh
+```
+
+The script:
+1. Confirms the local checkout is on `main` and streams `git archive HEAD` to `/home/lh/releases/<short-sha>`.
+2. Runs `npm ci`, `npm run plugins:setup`, `npm run build`, `node scripts/build-server.mjs`, and `node scripts/smoke-server.mjs` on the VPS (reusing an existing `.ready` release if unchanged).
+3. Updates `/etc/systemd/system/learnharness.service`, restarts `learnharness.service`, verifies `tailscale serve --bg --https=8448 http://127.0.0.1:3180`, checks `http://127.0.0.1:3180/`, and verifies unauthenticated `/api/mobile` returns `403`.
+
+## Checking status & logs
+
+```sh
+ssh learnharness-vps 'systemctl status learnharness.service --no-pager'
+ssh learnharness-vps 'journalctl -u learnharness.service -n 100 --no-pager'
+ssh learnharness-vps 'tailscale serve status'
+```
+
+## Rolling back to a previous release
+
+Previous releases remain under `/home/lh/releases/<old-sha>` with their `.ready` markers. Point `WorkingDirectory` and `ExecStart` in `/etc/systemd/system/learnharness.service` back to `/home/lh/releases/<old-sha>/.next/standalone`, then reload and restart:
+
+```sh
+ssh learnharness-vps 'sudo systemctl daemon-reload && sudo systemctl restart learnharness.service'
+```
+
+## Claude Code subscription auth on the VPS
+
+`claude-code` runs as user `lh` on the VPS using your Claude subscription:
+
+```sh
+ssh -t learnharness-vps 'claude auth login'
+# or verify status:
+ssh learnharness-vps 'claude auth status'
+```
+
+Credentials persist under `/home/lh/.claude` across deployments and reboots.
+
+## Desktop & iOS clients
+
+- **iPhone & iPad (TestFlight):** Build from the Mac keeping the original `LEARNING_PAIRING_ID` so existing Keychain pairing stays intact:
+
+```sh
+LEARNING_HOST=learnharness.tail945cf5.ts.net LEARNING_PORT=8448 \
+  LEARNING_PAIRING_ID=desktop-1dnvkh1.tail945cf5.ts.net \
+  BUILD_NUMBER=$(date -u +%y%m%d%H%M) bash ios/testflight.sh --upload
+```
+
+- **Mac / Windows desktop browser or Electron client:** Open an SSH tunnel to the VPS (`ssh -N -L 3180:127.0.0.1:3180 lh@learnharness.tail945cf5.ts.net`) or build the client-only Electron wrapper with `--config.extraMetadata.learningHost=lh@learnharness.tail945cf5.ts.net`.

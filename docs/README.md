@@ -20,6 +20,8 @@
 - [Prompt composition](../src/agent/prompts/README.md) — source fragments and user overrides.
 - [Tool-content recovery](tool-content-recovery.md) — display-only recovery of model-authored escaping defects.
 - [Desktop builds and releases](desktop-release.md) — packaging, release gates, and updates.
+- [Hosting on Hetzner Cloud](hetzner-host.md) — always-on Linux VPS over Tailscale, systemd deployment, and TestFlight targeting.
+- [Hosting on MacBook](mac-host.md) — local MacBook server hosting, rollback, and client builds.
 
 ## Teaching method
 
