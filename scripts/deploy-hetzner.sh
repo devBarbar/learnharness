@@ -14,7 +14,7 @@ set -euo pipefail
 cd "\$HOME/releases/$REV"
 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
 npm run plugins:setup
-npm run build
+NODE_OPTIONS="--max-old-space-size=3072" npm run build
 node scripts/build-server.mjs
 node scripts/smoke-server.mjs
 touch .ready
