@@ -1,5 +1,5 @@
 import { isCourseHistory } from "@/src/core";
-import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionPricing, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
+import { compactionInFlight, deleteChatSession, extractionError, getChat, getChatFileKey, globalCache, graphCoverageStatKey, isChatExtractionRunning, isTurnRunning, jobsSignature, sessionCoverage, sessionPricing, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf, folderLabels, placementOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -25,41 +25,62 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	let chat = getChat(id);
 	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	let questionResolver: QuestionTypeResolver | undefined;
-	if (pendingPluginQuestionOf(projectNativePoseMessages(chat))) {
+	const initialMessages = projectNativePoseMessages(chat);
+	if (pendingPluginQuestionOf(initialMessages)) {
 		try { questionResolver = await getPluginQuestionTypeResolver(); } catch { /* unavailable fallback */ }
 		// No awaited plugin startup may separate this read from the response projection.
 		chat = getChat(id);
 		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	}
 	let problemResolver: ProblemTypeResolver | undefined;
-	if (activeProblemOf(projectNativePoseMessages(chat))?.pluginProblem) {
+	const currentMessages = projectNativePoseMessages(chat);
+	if (activeProblemOf(currentMessages)?.pluginProblem) {
 		try { problemResolver = (await getPluginHost()).resolveProblemType; } catch { /* unavailable fallback */ }
 		chat = getChat(id);
 		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	}
-	// turnInFlight lets a returning client re-attach to a running turn
-	// (chat-handler write-ahead + registry — see src/server/turn-liveness.ts).
-	// coverage (extraction-UX redesign, 2026-09-24): the chat view's ring
-	// meter + sidebar block — THE coverage surface (the all-sessions GET
-	// route died with the redesign; the Extract POST stays). getChat
-	// already 404'd, so the block exists.
-	// Wave D (owner-approved 2026-09-26): the record's messages are native
-	// agent history, with a read-only terminal error projection for an
-	// unsynchronized native continuation — the client derives its view
-	// (core/view.ts projectView). turnInFlight lets a returning client
-	// re-attach to a running turn; coverage is the chat view's ring meter.
-	// Snapshot bytes have a session-scoped endpoint; do not resend the whole image pool on every poll.
+	const turnInFlight = isTurnRunning(id);
+	const turnError = turnFailure(id);
+	const compacting = compactionInFlight(id);
+	const projectedMessages = projectNativePoseMessages(chat);
+	const projectedSides = chat.sideChats ? sideChats.projectThreads(chat) : undefined;
+	const canCache = !questionResolver && !problemResolver && projectedMessages === chat.messages &&
+		(!chat.sideChats || projectedSides === chat.sideChats);
+	const fileKey = canCache ? getChatFileKey(id) : null;
+	if (canCache && fileKey !== null) {
+		const cache = globalCache<Map<string, { sig: string; json: string }>>("chat-get-json", () => new Map());
+		const sig = `${fileKey}|${jobsSignature()}|${graphCoverageStatKey()}|${turnInFlight}|${turnError ?? ""}|${compacting}|${isChatExtractionRunning(id)}|${extractionError(id) ?? ""}`;
+		const hit = cache.get(id);
+		if (hit && hit.sig === sig) {
+			return new Response(hit.json, { headers: { "Content-Type": "application/json" } });
+		}
+		const { imageSnapshots: _imageSnapshots, antigravityResume: _nativeSession, ...record } = chat;
+		const projected = { ...record, messages: projectedMessages, ...(projectedSides ? { sideChats: projectedSides } : {}) };
+		const json = JSON.stringify({
+			...projected,
+			pluginQuestionAvailability: pluginQuestionAvailabilityOf(projected, questionResolver),
+			pluginProblemAvailability: pluginProblemAvailabilityOf(projected, problemResolver),
+			pricing: sessionPricing(chat),
+			turnInFlight,
+			turnError,
+			compacting,
+			coverage: sessionCoverage(id),
+		});
+		if (cache.size > 32) cache.clear();
+		cache.set(id, { sig, json });
+		return new Response(json, { headers: { "Content-Type": "application/json" } });
+	}
 	const { imageSnapshots: _imageSnapshots, antigravityResume: _nativeSession, ...record } = chat;
-	const projected = { ...record, messages: projectNativePoseMessages(chat), ...(record.sideChats ? { sideChats: sideChats.projectThreads(chat) } : {}) };
+	const projected = { ...record, messages: projectedMessages, ...(projectedSides ? { sideChats: projectedSides } : {}) };
 	return Response.json({
 		...projected,
 		pluginQuestionAvailability: pluginQuestionAvailabilityOf(projected, questionResolver),
 		pluginProblemAvailability: pluginProblemAvailabilityOf(projected, problemResolver),
 		pricing: sessionPricing(chat),
-		turnInFlight: isTurnRunning(id),
+		turnInFlight,
 		// Also reaches idle views that missed the failing turn's stream.
-		turnError: turnFailure(id),
-		compacting: compactionInFlight(id),
+		turnError,
+		compacting,
 		coverage: sessionCoverage(id),
 	});
 }

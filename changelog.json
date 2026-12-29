@@ -1,6 +1,13 @@
 {
 	"versions": [
 		{
+			"version": "1.18",
+			"date": "2026-12-29",
+			"points": [
+				"Sessions, Progress, the knowledge graph, usage and the iPhone and iPad library open much faster."
+			]
+		},
+		{
 			"version": "1.17",
 			"date": "2026-12-28",
 			"app": true,

@@ -12,6 +12,10 @@ import {
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
+import { chatsSignature, listChatRecordsReadOnly } from "../store/chats.ts";
+import { graphFilesSignature, graphSourcesStatKey } from "../store/graph.ts";
+import { sourceOrganizationStatKey } from "../store/source-organization.ts";
+import { globalCache } from "../store/fs-cache.ts";
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -20,9 +24,23 @@ import { callCost } from "./pricing.ts";
  * reflects whatever the pipeline has merged so far.
  */
 export function graphView(): GraphSnapshot {
+	const key = `${graphFilesSignature()}##${chatsSignature()}##${sourceOrganizationStatKey()}`;
+	const cache = globalCache<{ key?: string; value?: GraphSnapshot; json?: string }>("graph-view", () => ({}));
+	if (cache.key === key && cache.value) return cache.value;
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
-	return graphSnapshot(stores, names);
+	const value = graphSnapshot(stores, names);
+	cache.key = key;
+	cache.value = value;
+	cache.json = undefined;
+	return value;
+}
+
+export function graphViewJson(): string {
+	const value = graphView();
+	const cache = globalCache<{ json?: string }>("graph-view", () => ({}));
+	if (!cache.json) cache.json = JSON.stringify(value);
+	return cache.json;
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost
@@ -32,19 +50,20 @@ export function graphView(): GraphSnapshot {
  *  dollars are inferred by the pure core fold (core/cost-summary.ts +
  *  prices.ts) — nothing here stores or caches money. */
 export function graphCosts(): GraphCostSummary {
-	const chats = stores.chatStore
-		.listChats()
-		.flatMap((summary) => {
-			const record = stores.chatStore.getChat(summary.id);
-			return record?.extractions?.length
-				? [{ title: record.title ?? summary.id, extractions: record.extractions }]
-				: [];
-		});
+	const key = `${chatsSignature()}##${graphSourcesStatKey()}`;
+	const cache = globalCache<{ key?: string; value?: GraphCostSummary }>("graph-costs", () => ({}));
+	if (cache.key === key && cache.value) return cache.value;
+	const chats = listChatRecordsReadOnly()
+		.filter((record) => record.extractions?.length)
+		.map((record) => ({ title: record.title ?? record.id, extractions: record.extractions! }));
 	const sources = stores.graphStore
 		.readSources()
 		.filter((s) => s.extractions?.length)
 		.map((s) => ({ filePath: s.filePath, extractions: s.extractions! }));
-	return graphCostSummary({ chats, sources }, callCost);
+	const value = graphCostSummary({ chats, sources }, callCost);
+	cache.key = key;
+	cache.value = value;
+	return value;
 }
 
 /** The graph's version stamp (session-deletion wave 6): the max mtime

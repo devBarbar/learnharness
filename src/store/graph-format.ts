@@ -23,20 +23,32 @@ import path from "node:path";
 import { GRAPH_FORMAT_FILE } from "../../config.ts";
 import { CURRENT_GRAPH_FORMAT_VERSION } from "../core/contracts/graph.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { fileStatKey, globalCache, type StatCacheEntry } from "./fs-cache.ts";
 
 function stampedVersion(): number | null {
+	const statKey = fileStatKey(GRAPH_FORMAT_FILE);
+	const cache = globalCache<Map<string, StatCacheEntry<number | null>>>("graph-format", () => new Map());
+	if (statKey === null) {
+		cache.delete(GRAPH_FORMAT_FILE);
+		return null; // no sidecar — the lazy-v1 pre-stamp world
+	}
+	const hit = cache.get(GRAPH_FORMAT_FILE);
+	if (hit && hit.statKey === statKey) return hit.value;
 	let raw: string;
 	try {
 		raw = fs.readFileSync(GRAPH_FORMAT_FILE, "utf-8");
 	} catch {
 		return null; // no sidecar — the lazy-v1 pre-stamp world
 	}
+	let version: number | null;
 	try {
 		const parsed = JSON.parse(raw) as { version?: unknown };
-		return typeof parsed.version === "number" && Number.isInteger(parsed.version) ? parsed.version : null;
+		version = typeof parsed.version === "number" && Number.isInteger(parsed.version) ? parsed.version : null;
 	} catch {
-		return null; // corrupt sidecar reads as unstamped (v1), not fatal
+		version = null; // corrupt sidecar reads as unstamped (v1), not fatal
 	}
+	cache.set(GRAPH_FORMAT_FILE, { statKey, value: version });
+	return version;
 }
 
 /** READ-SIDE GUARD: throws when the data dir was written by a NEWER build.

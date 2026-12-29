@@ -7,7 +7,7 @@
 export * from "./chat-handler.ts";
 export { researchGet, researchPost, researchDelete, researchPaper } from "./research-courses.ts";
 export { sessionReport } from "./session-target.ts";
-export { nextUp, todayHistory } from "./study.ts";
+export { nextUp, nextUpJson, todayHistory, todayHistoryJson } from "./study.ts";
 export { reasoningLibrary, startReasoning } from "./spaced-reasoning.ts";
 export { startNext } from "./next-step.ts";
 export * from "./events-stream.ts";
@@ -88,3 +88,7 @@ export { speechSpeak, speechList, speechPiece, speechPreview } from "./speech/ap
 
 export { readGoals, changeGoals } from "./performance.ts";
 export { usageReport, sessionPricing } from "./usage.ts";
+export { getChatFileKey } from "../store/chats.ts";
+export { jobsSignature } from "../store/jobs.ts";
+export { graphCoverageStatKey } from "../store/graph.ts";
+export { globalCache } from "../store/fs-cache.ts";

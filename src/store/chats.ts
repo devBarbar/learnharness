@@ -21,6 +21,40 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { fileStatKey, globalCache, scanDirectoryFiles } from "./fs-cache.ts";
+
+interface CachedChatEntry {
+	statKey: string;
+	record: StoredChatWithSideResume | null;
+	baseSummary?: ChatSummary | null;
+}
+
+interface CachedChatList {
+	sig: string;
+	summaries: ChatSummary[];
+}
+
+function chatRecordCache() {
+	return globalCache<Map<string, CachedChatEntry>>("chat-records", () => new Map());
+}
+
+function chatListCache() {
+	return globalCache<Map<string, CachedChatList>>("chat-list", () => new Map());
+}
+
+/** Fast nanosecond signature over all chat files for derived-view caching. */
+export function chatsSignature(): string {
+	return scanDirectoryFiles(PATHS.chats, ".json", "chat-dir-listing").sig;
+}
+
+/** Fast nanosecond signature for a single chat file. */
+export function getChatFileKey(id: string): string | null {
+	try {
+		return fileStatKey(chatFile(id));
+	} catch {
+		return null;
+	}
+}
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -65,11 +99,19 @@ function createChat(title: string, kind?: "practice", course?: ChatRecord["cours
 interface StoredChatWithSideResume extends StoredChatRecord { sideChats?: StoredSideChatThread[] }
 const publicSide = ({ antigravityResume: _native, ...thread }: StoredSideChatThread): SideChatThread => thread;
 function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
-	return { ...record, ...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}) };
+	return {
+		...record,
+		messages: [...record.messages],
+		...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}),
+	};
 }
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	if (isCourseHistory(record.course)) throw new Error("Course history is read-only.");
-	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
+	const file = chatFile(record.id);
+	const stamped: StoredChatWithSideResume = { ...record, version: CURRENT_CHAT_VERSION };
+	writeFileAtomicSync(file, JSON.stringify(stamped, null, "\t"), { allowInPlaceFallback: !requireAtomic });
+	chatRecordCache().delete(file);
+	chatListCache().delete(PATHS.chats);
 }
 
 export function publishCourseChat(record: ChatRecord): void {
@@ -84,12 +126,22 @@ export function publishCourseChat(record: ChatRecord): void {
 	else emit("chats-changed", {});
 }
 
-function getStoredChat(id: string): StoredChatWithSideResume | null {
+function loadCachedEntry(id: string, file: string, statKey: string | null): CachedChatEntry | null {
+	const cache = chatRecordCache();
+	if (statKey === null) {
+		cache.delete(file);
+		return null;
+	}
+	const hit = cache.get(file);
+	if (hit && hit.statKey === statKey) return hit;
+
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ chatFile(id), "utf-8"));
+		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8"));
 	} catch {
-		return null;
+		const entry: CachedChatEntry = { statKey, record: null };
+		cache.set(file, entry);
+		return entry;
 	}
 	// Honest refusal (owner ruling 2026-10-10): a record stamped NEWER than
 	// this build (the downgrade scenario) reads as absent, never misparsed —
@@ -97,17 +149,81 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 	const v = (parsed as { version?: unknown }).version;
 	if (typeof v === "number" && v > CURRENT_CHAT_VERSION) {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
-		return null;
+		const entry: CachedChatEntry = { statKey, record: null };
+		cache.set(file, entry);
+		return entry;
 	}
 	const record = parsed as StoredChatWithSideResume;
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
 	for (const thread of record.sideChats ?? []) if (!validAntigravityResume(thread.antigravityResume, thread.messages?.length ?? 0)) delete thread.antigravityResume;
-	return record;
+	const entry: CachedChatEntry = { statKey, record };
+	cache.set(file, entry);
+	return entry;
+}
+
+function cloneStoredForMutation(record: StoredChatWithSideResume): StoredChatWithSideResume {
+	return {
+		...record,
+		messages: [...record.messages],
+		...(record.sideChats ? { sideChats: record.sideChats.map((t) => ({ ...t })) } : {}),
+	};
+}
+
+function getStoredChat(id: string): StoredChatWithSideResume | null {
+	let file: string;
+	try {
+		file = chatFile(id);
+	} catch {
+		return null;
+	}
+	const entry = loadCachedEntry(id, file, fileStatKey(file));
+	return entry?.record ? cloneStoredForMutation(entry.record) : null;
 }
 
 function getChat(id: string): StoredChatRecord | null {
-	const record = getStoredChat(id);
-	return record && publicChat(record);
+	let file: string;
+	try {
+		file = chatFile(id);
+	} catch {
+		return null;
+	}
+	const entry = loadCachedEntry(id, file, fileStatKey(file));
+	return entry?.record ? publicChat(entry.record) : null;
+}
+
+function computeBaseSummary(entry: CachedChatEntry): ChatSummary | null {
+	if (entry.baseSummary !== undefined) return entry.baseSummary;
+	const record = entry.record;
+	if (!record) return (entry.baseSummary = null);
+	const { messages, tree, turns, extractions, lessonSources: _lessonSources, unsettled: _unsettled, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
+	try {
+		entry.baseSummary = {
+			...summary,
+			kind: summary.kind ?? "teach",
+			messageCount: messages.length,
+			phase: phaseAt3Lh(messages),
+			pendingQuestion: danglingQuestionOf(messages) !== null,
+			pendingProblem: activeProblemOf(messages) !== null,
+		};
+	} catch (err) {
+		console.error(`[chat ${summary.id}] summary projection failed:`, err);
+		entry.baseSummary = null;
+	}
+	return entry.baseSummary;
+}
+
+/** Read-only list of all cached public chat records (zero extra disk reads). */
+export function listChatRecordsReadOnly(): StoredChatRecord[] {
+	const scan = scanDirectoryFiles(PATHS.chats, ".json", "chat-dir-listing");
+	if (!scan.exists) return [];
+	const out: StoredChatRecord[] = [];
+	for (const fileEntry of scan.entries) {
+		const id = fileEntry.name.slice(0, -5);
+		if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+		const cached = loadCachedEntry(id, fileEntry.filePath, fileEntry.statKey);
+		if (cached?.record) out.push(publicChat(cached.record));
+	}
+	return out;
 }
 
 export function verifiedCourseChatIds(courseId: string): Set<string> {
@@ -196,49 +312,50 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 
 function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
 	try {
-		fs.mkdirSync(PATHS.chats, { recursive: true });
-		return fs
-			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
-			.filter((f) => f.endsWith(".json"))
-			.map((f) => getChat(f.slice(0, -5)))
-			.filter((r): r is StoredChatRecord => r !== null)
-			.map((record) => {
-				const { messages, tree, turns, extractions, lessonSources: _lessonSources, unsettled: _unsettled, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
-				// Per-record isolation (Wave B): a record whose messages fail the
-				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
-				// zero-back-compat wipe makes these "corrupt") must not blank the
-				// whole sidebar — same isolation getChat's per-file catch gives.
-				try {
-					const projected = projectMessages?.(record) ?? messages;
-					return {
-						// turns and extractions stay out of the list payload (list =
-						// summaries; usage aggregates ride the full record, the picker
-						// never needs them).
-						...summary,
-						// Normalized kind: absent record field reads as teach.
-						kind: summary.kind ?? "teach",
-						messageCount: messages.length,
-						// Record-derived status for the session picker: phase from the
-						// transcript's explicit events (probe_done concluded / verdict
-						// accepted — docs/archive/probe-teach-split.md §4), pending question
-						// from the native dangling-call scan. Wave D: both folds read
-						// the NATIVE record (core/phases.ts phaseAt3Lh +
-						// native-messages.ts danglingQuestionOf). Liveness (busy) is
-						// NOT record-derived — the API route merges it (ChatListItem).
-						phase: phaseAt3Lh(messages),
-						pendingQuestion: danglingQuestionOf(projected) !== null,
-						// Practice: a posed problem with no conclude (the sidebar's
-						// "Problem waiting"); false on teaching sessions, which
-						// have no problem tool.
-						pendingProblem: activeProblemOf(projected) !== null,
-					};
-				} catch (err) {
-					console.error(`[chat ${summary.id}] summary projection failed:`, err);
-					return null;
+		let scan = scanDirectoryFiles(PATHS.chats, ".json", "chat-dir-listing");
+		if (!scan.exists) {
+			fs.mkdirSync(PATHS.chats, { recursive: true });
+			return [];
+		}
+		if (!projectMessages) {
+			const hit = chatListCache().get(PATHS.chats);
+			if (hit && hit.sig === scan.sig) return hit.summaries.map((s) => ({ ...s }));
+		}
+		const summaries: ChatSummary[] = [];
+		for (const fileEntry of scan.entries) {
+			const id = fileEntry.name.slice(0, -5);
+			if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+			const cached = loadCachedEntry(id, fileEntry.filePath, fileEntry.statKey);
+			if (!cached?.record) continue;
+			if (!projectMessages) {
+				const base = computeBaseSummary(cached);
+				if (base) summaries.push({ ...base });
+				continue;
+			}
+			const record = publicChat(cached.record);
+			try {
+				const projected = projectMessages(record);
+				if (projected === record.messages) {
+					const base = computeBaseSummary(cached);
+					if (base) summaries.push({ ...base });
+					continue;
 				}
-			})
-			.filter((s) => s !== null)
-			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+				const base = computeBaseSummary(cached);
+				if (!base) continue;
+				summaries.push({
+					...base,
+					pendingQuestion: danglingQuestionOf(projected) !== null,
+					pendingProblem: activeProblemOf(projected) !== null,
+				});
+			} catch (err) {
+				console.error(`[chat ${record.id}] summary projection failed:`, err);
+			}
+		}
+		summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+		if (!projectMessages) {
+			chatListCache().set(PATHS.chats, { sig: scan.sig, summaries: summaries.map((s) => ({ ...s })) });
+		}
+		return summaries;
 	} catch {
 		return [];
 	}
@@ -375,8 +492,11 @@ function fileChat(id: string, changes: Pick<Partial<ChatRecord>, "title" | "less
  *  choreography (core/graph-deletion.ts), not the store's. */
 function deleteChat(id: string): boolean {
 	try {
-		fs.unlinkSync(chatFile(id));
-		removeLeftoverTemps(chatFile(id));
+		const file = chatFile(id);
+		fs.unlinkSync(file);
+		removeLeftoverTemps(file);
+		chatRecordCache().delete(file);
+		chatListCache().delete(PATHS.chats);
 		emit("chats-changed", {}); // only a real removal — the present-entry law
 		return true;
 	} catch {

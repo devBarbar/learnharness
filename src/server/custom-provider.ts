@@ -8,7 +8,8 @@
 import { createProvider, type Api, type Model, type Provider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { configureProviderSource, piModels } from "../agent/models.ts";
-import { readSettings } from "../store/settings.ts";
+import { readSettings, settingsStatKey } from "../store/settings.ts";
+import { authStatKey } from "../store/auth.ts";
 import { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { customBindingMatches } from "../core/custom-provider-auth.ts";
@@ -35,9 +36,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * cannot acquire a later endpoint's key. No file configuration source exists. */
 export function installCustomProviderSource(readAuth = customAuthState): void {
 	let fingerprint: string | undefined;
+	let lastDiskKey: string | undefined;
+	const defaultAuth = readAuth === customAuthState;
 	configureProviderSource({
 		isCustom: (id) => id === CUSTOM_PROVIDER.id,
 		sync(models) {
+			if (defaultAuth) {
+				const diskKey = `${settingsStatKey()}|${authStatKey()}|${process.env[CUSTOM_PROVIDER.envVar] ?? ""}`;
+				if (diskKey === lastDiskKey) return;
+				lastDiskKey = diskKey;
+			}
 			const cp = readSettings()?.customProvider;
 			// Validate the durable nonce/URL/mode before resolving ANY credential.
 			// Keyless reads only the nonsecret marker, never a file/env key.

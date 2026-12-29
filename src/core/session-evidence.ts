@@ -290,6 +290,7 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 	if (identities.size !== messages.length || !messages.every(nativeShape)) return null;
 	const sideMessages = sideEvidence(record);
 	if (!sideMessages) return null;
+	const goalSession = isGoalSession(messages);
 	const byOwner = occurrences(messages);
 	const nativeErrors = new Map<string, { event: LhMessage; index: number }>();
 	for (const [index, event] of messages.entries()) {
@@ -314,7 +315,7 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 				if (!call || !cleanCall(call, nativeErrors)) continue;
 				if (call.block.name === SEND_TO_USER_TOOL) {
 					const prose = sendToUserText(call.block);
-					const linked = isGoalSession(messages);
+					const linked = goalSession;
 					if (linked && (!call.batchResult || call.result?.isError !== false)) continue;
 					if (prose && !call.result?.isError && !isDeliveryEcho(m.content[part - 1], prose)) events.push({ ...call.position, ...toolMetadata(call),
 						atMs: linked ? (call.result!.goalVisibility?.at ?? call.result!.timestamp) : call.position.atMs, kind: "tutor_text", text: prose });
@@ -349,7 +350,7 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 				if (!statement) continue;
 				// The learner can act only once the problem has been accepted.
 				// A provider can timestamp its request well before that point.
-				if (m.goalVisibility || isGoalSession(messages)) {
+				if (m.goalVisibility || goalSession) {
 					call.position.atMs = Math.max(m.goalVisibility?.at ?? 0, call.result.goalVisibility?.at ?? int(call.result.timestamp) ?? 0) || call.position.atMs;
 				}
 				active = { pose: call, solution: text(input?.modelSolution), plugin };

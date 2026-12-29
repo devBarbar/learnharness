@@ -1,6 +1,10 @@
 import { isCourseHistory } from "../core/contracts/research-course.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { stores } from "./stores.ts";
+import { chatsSignature } from "../store/chats.ts";
+import { graphFilesSignature } from "../store/graph.ts";
+import { sourceOrganizationStatKey } from "../store/source-organization.ts";
+import { globalCache } from "../store/fs-cache.ts";
 import type { ChatStore, GraphStore, SourceOrganizationStore } from "../core/ports.ts";
 import { getGraph } from "../core/graph.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
@@ -14,7 +18,14 @@ export class SourceOrganizationInputError extends Error {}
 
 export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: GraphStore; sourceOrganizationStore: SourceOrganizationStore }) {
 	const freshFolder = () => ({ id: `folder_${randomUUID()}`, createdAt: new Date().toISOString() });
+	const useCache = deps.chatStore === stores.chatStore && deps.graphStore === stores.graphStore && deps.sourceOrganizationStore === stores.sourceOrganizationStore;
 	function read(): SourceDirectory {
+		let cacheKey: string | undefined;
+		const cache = useCache ? globalCache<{ key?: string; value?: SourceDirectory }>("source-directory", () => ({})) : undefined;
+		if (cache) {
+			cacheKey = `${chatsSignature()}##${graphFilesSignature()}##${sourceOrganizationStatKey()}`;
+			if (cache.key === cacheKey && cache.value) return cache.value;
+		}
 		const organization = deps.sourceOrganizationStore.read();
 		const entries = new Map<string, SourceEntry>();
 		for (const c of deps.chatStore.listChats()) entries.set(c.id, { id: c.id, kind: "chat", chatKind: c.kind, label: c.title, createdAt: c.createdAt });
@@ -26,7 +37,12 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		for (const node of getGraph(deps.graphStore).nodes) for (const p of node.provenance) {
 			if (!entries.has(p.chatId)) entries.set(p.chatId, { id: p.chatId, kind: "missing", label: null, createdAt: null });
 		}
-		return { organization, sources: [...entries.values()] };
+		const result: SourceDirectory = { organization, sources: [...entries.values()] };
+		if (cache && cacheKey) {
+			cache.key = cacheKey;
+			cache.value = result;
+		}
+		return result;
 	}
 	function change(raw: unknown): SourceDirectory & { createdFolderId?: string } {
 		let action;

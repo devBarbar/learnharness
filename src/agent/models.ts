@@ -110,7 +110,7 @@ export function configureProviderSource(source: ProviderSource): void {
  *  a provider with no key simply fails its stream with "not configured" —
  *  honest, late, and unreachable through the picker, which gates on
  *  keyPresent. */
-export function piModels() {
+export function piBuiltinModels() {
 	if (!collection) {
 		collection = createModels({ identity: APP_IDENTITY });
 		for (const provider of builtinProviders()) {
@@ -123,8 +123,13 @@ export function piModels() {
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 	}
-	providerSource?.sync(collection);
 	return collection;
+}
+
+export function piModels() {
+	const models = piBuiltinModels();
+	providerSource?.sync(models);
+	return models;
 }
 
 /** OpenRouter API key (BYOK); tests never read this — they inject engines. */

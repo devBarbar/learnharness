@@ -1,10 +1,11 @@
-import { nextUp, readBoundedJson, sessionReport, startNext, todayHistory } from "@/src/server";
+import { nextUpJson, readBoundedJson, sessionReport, startNext, todayHistoryJson } from "@/src/server";
 
 export async function GET(req: Request) {
 	const params = new URL(req.url).searchParams;
 	const session = params.get("session");
 	if (session !== null) return sessionReport(session, undefined, params.get("view"));
-	return Response.json(await (params.get("view") === "next" ? nextUp() : todayHistory()), { headers: { "Cache-Control": "no-store" } });
+	const json = await (params.get("view") === "next" ? nextUpJson() : todayHistoryJson());
+	return new Response(json, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
 
 export async function PUT(req: Request) {

@@ -9,42 +9,71 @@ import { studyEvidence, checkFocus } from "./study.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { handleChatInput } from "./chat-handler.ts";
+import { chatsSignature } from "../store/chats.ts";
+import { graphFilesSignature } from "../store/graph.ts";
+import { globalCache } from "../store/fs-cache.ts";
 
 // Separate Next route bundles share the gap between a synchronous reservation
 // and the chat handler taking ownership of its turn.
 const host = globalThis as typeof globalThis & { __lhReviewStarts?: Set<string> };
 const starting = host.__lhReviewStarts ??= new Set<string>();
 
+interface ReasoningBase {
+	chats: ReturnType<typeof stores.chatStore.listChats>;
+	nodes: Map<string, ReturnType<typeof getGraph>["nodes"][number]>;
+	first: ReturnType<typeof reasoningQueue>["first"];
+	past: ReasoningAttempt[];
+	due: number;
+	fresh: number;
+	nextDue: number | undefined;
+	attempts: ReasoningAttempt[];
+}
+
 /** Rebuild from live provenance and saved practice, in the same pass as the
  * mobile library. Never give a mobile caller graph contents or target ids. */
 export function reasoningLibrary() {
-	const attempts: ReasoningAttempt[] = [];
-	const chats = stores.chatStore.listChats(record => {
-		if (record.kind === "practice") {
-			const messages = projectNativePoseMessages(record);
-			const attempt = reasoningAttempt(record.id, messages, record.sideChats);
-			if (attempt) attempts.push(attempt);
-			return messages;
+	const now = Date.now();
+	const key = `${reviewDay(now)}##${chatsSignature()}##${graphFilesSignature()}`;
+	const cache = globalCache<{ key?: string; value?: ReasoningBase }>("reasoning-library", () => ({}));
+	let base: ReasoningBase;
+	if (cache.key === key && cache.value) {
+		base = cache.value;
+	} else {
+		const attempts: ReasoningAttempt[] = [];
+		const chats = stores.chatStore.listChats(record => {
+			if (record.kind === "practice") {
+				const messages = projectNativePoseMessages(record);
+				const attempt = reasoningAttempt(record.id, messages, record.sideChats);
+				if (attempt) attempts.push(attempt);
+				return messages;
+			}
+			return record.messages;
+		});
+		const teaching = new Set(chats.filter(c => c.kind === "teach").map(c => c.id));
+		// A repeated assertion may have a different raw id. Use the same first
+		// assertion identity and union of provenance as the lesson graph.
+		const assertions = stores.graphStore.readChains();
+		const graph = getGraph({ readNodes: () => stores.graphStore.readNodes(), readChains: () => assertions });
+		// If a chain was imported before it was taught, its first teaching
+		// assertion starts the clock. Keep the graph's canonical id.
+		const firstTaught = new Map<string, string>();
+		for (const c of assertions) {
+			if (!c.provenance.some(p => teaching.has(p.chatId))) continue;
+			const k = reasoningKey(c);
+			if (!firstTaught.has(k)) firstTaught.set(k, c.createdAt);
 		}
-		return record.messages;
-	});
-	const teaching = new Set(chats.filter(c => c.kind === "teach").map(c => c.id));
-	// A repeated assertion may have a different raw id. Use the same first
-	// assertion identity and union of provenance as the lesson graph.
-	const assertions = stores.graphStore.readChains();
-	const graph = getGraph({ readNodes: () => stores.graphStore.readNodes(), readChains: () => assertions });
-	// If a chain was imported before it was taught, its first teaching
-	// assertion starts the clock. Keep the graph's canonical id.
-	const firstTaught = new Map<string, string>();
-	for (const c of assertions) {
-		if (!c.provenance.some(p => teaching.has(p.chatId))) continue;
-		const k = reasoningKey(c);
-		if (!firstTaught.has(k)) firstTaught.set(k, c.createdAt);
+		const chains = graph.chains.map(c => {
+			const taught = firstTaught.get(reasoningKey(c));
+			return taught && taught !== c.createdAt ? { ...c, createdAt: taught } : c;
+		});
+		const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+		const { first, history, due, fresh, nextDue } = reasoningQueue(chains, nodes, teaching, attempts, now);
+		const past = first ? history.get(reasoningKey(first.chain)) ?? [] : [];
+		base = { chats, nodes, first, past, due, fresh, nextDue, attempts };
+		cache.key = key;
+		cache.value = base;
 	}
-	for (const c of graph.chains) c.createdAt = firstTaught.get(reasoningKey(c)) ?? c.createdAt;
-	const nodes = new Map(graph.nodes.map(node => [node.id, node]));
-	const { first, history, due, fresh, nextDue } = reasoningQueue(graph.chains, nodes, teaching, attempts, Date.now());
-	const past = first ? history.get(reasoningKey(first.chain)) ?? [] : [];
+	const { chats, nodes, first, past, due, fresh, nextDue, attempts } = base;
 	const canDefer = !!first?.active && !past.at(-1)?.statement && !starting.has(first.active) &&
 		!isTurnRunning(first.active) && !compactionInFlight(first.active);
 	const token = first && createHash("sha256").update(JSON.stringify([
@@ -74,8 +103,11 @@ async function openReview(token: unknown, run: typeof handleChatInput, defer: bo
 		const record = id && status.canDefer ? stores.chatStore.getChat(id) : null;
 		const target = record && reasoningTarget(record.messages);
 		if (!record || !target || activeProblemOf(record.messages, true)) return { error: "Refresh this review.", status: 409 };
-		target.deferredAt = Date.now();
-		stores.chatStore.saveMessages(record.id, record.messages);
+		const firstMsg = record.messages[0];
+		const nextMessages = firstMsg?.role === "custom"
+			? [{ ...firstMsg, details: { ...(firstMsg.details as Record<string, unknown>), reasoning: { ...target, deferredAt: Date.now() } } }, ...record.messages.slice(1)]
+			: record.messages;
+		stores.chatStore.saveMessages(record.id, nextMessages);
 		emit("record-changed", { chatId: record.id });
 		return { id: record.id };
 	}

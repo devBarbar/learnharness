@@ -2,13 +2,32 @@ import { addApiTotals, type ApiTotals, type UsageReport, type UsageRow } from ".
 import type { ChatRecord } from "../core/contracts.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
 import { placementOf } from "../core/source-organization.ts";
-import { readSavedChatsForEvidence } from "../store/chats.ts";
-import { savedJobsForUsage } from "../store/jobs.ts";
+import { chatsSignature, getChatFileKey, readSavedChatsForEvidence } from "../store/chats.ts";
+import { graphSourcesStatKey } from "../store/graph.ts";
+import { jobsSignature, savedJobsForUsage } from "../store/jobs.ts";
+import { sourceOrganizationStatKey } from "../store/source-organization.ts";
+import { globalCache } from "../store/fs-cache.ts";
 import { apiRate, estimateCalls, estimateJob, graphUsage, sessionEstimate } from "./api-estimate.ts";
 import { sessionCost } from "./pricing.ts";
 import { stores } from "./stores.ts";
 
 export function sessionPricing(chat: Pick<ChatRecord, "id" | "turns" | "extractions">) {
+	const chatKey = getChatFileKey(chat.id);
+	const jobKey = jobsSignature();
+	if (chatKey !== null) {
+		const cache = globalCache<Map<string, { sig: string; turnsRef: unknown; extRef: unknown; value: ReturnType<typeof computeSessionPricing> }>>("session-pricing", () => new Map());
+		const sig = `${chatKey}|${jobKey}`;
+		const hit = cache.get(chat.id);
+		if (hit && hit.sig === sig && hit.turnsRef === chat.turns && hit.extRef === chat.extractions) return hit.value;
+		const value = computeSessionPricing(chat);
+		if (cache.size > 128) cache.clear();
+		cache.set(chat.id, { sig, turnsRef: chat.turns, extRef: chat.extractions, value });
+		return value;
+	}
+	return computeSessionPricing(chat);
+}
+
+function computeSessionPricing(chat: Pick<ChatRecord, "id" | "turns" | "extractions">) {
 	return { ...sessionCost(chat), apiEstimate: sessionEstimate(chat, stores.jobStore.listJobs(chat.id)) };
 }
 
@@ -19,6 +38,12 @@ function calendarDay(date: Date) {
 /** Project only daily aggregates and display metadata. No transcript, result,
  * file path, or credential belongs in the usage response. */
 export async function usageReport(signal: AbortSignal): Promise<UsageReport> {
+	signal.throwIfAborted();
+	const today = calendarDay(new Date());
+	const key = [today, chatsSignature(), jobsSignature(), graphSourcesStatKey(), sourceOrganizationStatKey()].join("##");
+	const cache = globalCache<{ key?: string; value?: UsageReport }>("usage-report", () => ({}));
+	if (cache.key === key && cache.value) return cache.value;
+
 	const organization = stores.sourceOrganizationStore.read();
 	const sources: UsageReport["sources"] = Object.create(null);
 	const models: UsageReport["models"] = Object.create(null);
@@ -31,11 +56,11 @@ export async function usageReport(signal: AbortSignal): Promise<UsageReport> {
 		const date = new Date(at);
 		if (!Number.isFinite(date.getTime())) { skipped++; return; }
 		const day = calendarDay(date);
-		const key = JSON.stringify([day, id, activity, model]);
+		const rowKey = JSON.stringify([day, id, activity, model]);
 		if (!(model in models)) models[model] = apiRate(model);
-		const row = rows.get(key);
+		const row = rows.get(rowKey);
 		if (row) addApiTotals(row, totals);
-		else rows.set(key, { day, source: id, activity, model, ...totals });
+		else rows.set(rowKey, { day, source: id, activity, model, ...totals });
 	}
 	for await (const chat of readSavedChatsForEvidence(32 * 1024 * 1024, signal)) {
 		if (!chat) { skipped++; continue; }
@@ -55,5 +80,8 @@ export async function usageReport(signal: AbortSignal): Promise<UsageReport> {
 		add(job.chatId, job.createdAt, "Background jobs", job.usage?.model ?? "Unknown", estimateJob(job));
 	}
 	const folders = organization.folders.map(({ id, name, parentId }) => ({ id, name, parentId }));
-	return { today: calendarDay(new Date()), sources, models, rows: [...rows.values()], skipped, folders };
+	const report: UsageReport = { today, sources, models, rows: [...rows.values()], skipped, folders };
+	cache.key = key;
+	cache.value = report;
+	return report;
 }

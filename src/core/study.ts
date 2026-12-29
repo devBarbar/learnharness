@@ -1,7 +1,7 @@
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { GraphChain, GraphNode } from "./contracts/graph.ts";
-import { lessonChecks } from "./retention.ts";
-import { projectSessionEvidence } from "./session-evidence.ts";
+import { lessonChecks, type Check } from "./retention.ts";
+import { projectSessionEvidence, type SessionEvidence } from "./session-evidence.ts";
 import type { Attempt } from "./performance.ts";
 import { practiceEvidence } from "./practice-evidence.ts";
 import { practiceGoal, reasoningTarget, reasoningAttempt, reviewDay, reviewFocus, type ReviewFocus } from "./spaced-reasoning.ts";
@@ -34,15 +34,20 @@ export const recommendations = {
 // provenance. Standalone questions need not share a message with the prose.
 export function claimKey(value: string) { return value.trim().replace(/\s+/g, " "); }
 
-export function studyObservations(chat: ChatRecord, anchors: Map<string, string[]>, goalAttempt?: Attempt | null): Observation[] {
+export function studyObservations(
+	chat: ChatRecord,
+	anchors: Map<string, string[]>,
+	goalAttempt?: Attempt | null,
+	precomputed?: { evidence?: SessionEvidence | null; checks?: readonly Check[] },
+): Observation[] {
 	const target = reasoningTarget(chat.messages);
 	const wholeTask = practiceGoal(chat.messages)?.kind === "attempt";
 	const review = reasoningAttempt(chat.id, chat.messages, chat.sideChats);
 	const results: Observation[] = [];
-	const evidence = projectSessionEvidence(chat);
+	const evidence = precomputed?.evidence !== undefined ? precomputed.evidence : projectSessionEvidence(chat);
 	if (!evidence) return [];
 	const { events } = evidence;
-	const checks = new Map(lessonChecks(chat, events).map(c => [c.answerId, c]));
+	const checks = new Map((precomputed?.checks ?? lessonChecks(chat, events)).map(c => [c.answerId, c]));
 	for (const e of events) {
 		if (!e.pose || !e.atMs || e.dismissed || e.dontKnow) continue;
 		const pose = chat.messages[e.pose.messageIndex];

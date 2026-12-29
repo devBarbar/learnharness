@@ -14,6 +14,9 @@ import { compactionInFlight } from "./compaction.ts";
 import { titleFromPrompt } from "../core/contracts.ts";
 import { graphRevision } from "./graph.ts";
 import { stores } from "./stores.ts";
+import { getChatFileKey } from "../store/chats.ts";
+import { graphCoverageStatKey } from "../store/graph.ts";
+import { globalCache } from "../store/fs-cache.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
@@ -280,25 +283,41 @@ export interface SessionCoverage {
 /** The per-session coverage block (see SessionCoverage). Null when the
  *  chat doesn't exist — callers own the 404. */
 export function sessionCoverage(chatId: string): SessionCoverage | null {
-	const record = stores.chatStore.getChat(chatId);
-	if (!record) return null;
-	const entries = stores.graphStore.readCoverage();
-	// Wave B: the record is native history — coverage reads through the
-	// projection (same view the extraction pipeline folds).
-	const cov = coverageOf(record.messages, entries, chatId);
-	let lastFoldedAt: string | null = null;
-	for (const entry of entries) {
-		if (entry.chatId !== chatId) continue;
-		if (lastFoldedAt === null || entry.foldedAt > lastFoldedAt) lastFoldedAt = entry.foldedAt;
+	const chatKey = getChatFileKey(chatId);
+	if (chatKey === null) return null;
+	const covKey = graphCoverageStatKey();
+	const sig = `${chatKey}|${covKey}`;
+	const cache = globalCache<Map<string, { sig: string; base: Omit<SessionCoverage, "running" | "lastError"> }>>("session-coverage", () => new Map());
+	let base: Omit<SessionCoverage, "running" | "lastError">;
+	const hit = cache.get(chatId);
+	if (hit && hit.sig === sig) {
+		base = hit.base;
+	} else {
+		const record = stores.chatStore.getChat(chatId);
+		if (!record) return null;
+		const entries = stores.graphStore.readCoverage();
+		// Wave B: the record is native history — coverage reads through the
+		// projection (same view the extraction pipeline folds).
+		const cov = coverageOf(record.messages, entries, chatId);
+		let lastFoldedAt: string | null = null;
+		for (const entry of entries) {
+			if (entry.chatId !== chatId) continue;
+			if (lastFoldedAt === null || entry.foldedAt > lastFoldedAt) lastFoldedAt = entry.foldedAt;
+		}
+		base = {
+			totalMessages: cov.slots.length,
+			coveredCount: cov.coveredCount,
+			uncoveredCount: cov.uncoveredCount,
+			coveredTokens: cov.coveredTokens,
+			uncoveredTokens: cov.uncoveredTokens,
+			lastFoldedAt,
+		};
+		if (cache.size > 128) cache.clear();
+		cache.set(chatId, { sig, base });
 	}
 	return {
-		totalMessages: cov.slots.length,
-		coveredCount: cov.coveredCount,
-		uncoveredCount: cov.uncoveredCount,
-		coveredTokens: cov.coveredTokens,
-		uncoveredTokens: cov.uncoveredTokens,
+		...base,
 		running: isChatExtractionRunning(chatId),
-		lastFoldedAt,
 		lastError: extractionError(chatId),
 	};
 }

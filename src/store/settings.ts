@@ -29,6 +29,11 @@ import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
+import { fileStatKey, globalCache, type StatCacheEntry } from "./fs-cache.ts";
+
+export function settingsStatKey(): string {
+	return fileStatKey(SETTINGS_FILE) ?? "missing";
+}
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
 
@@ -72,15 +77,25 @@ function settingsAreAbsent(): boolean {
 }
 
 export function readFileAccessSettings(): FileAccessSettingsResult {
+	const cache = globalCache<Map<string, StatCacheEntry<FileAccessSettingsResult>>>("settings-file-access", () => new Map());
+	const statKey = fileStatKey(SETTINGS_FILE);
+	if (statKey !== null) {
+		const hit = cache.get(SETTINGS_FILE);
+		if (hit && hit.statKey === statKey) return hit.value;
+	}
 	let raw: string;
 	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
 	catch (error) {
+		cache.delete(SETTINGS_FILE);
 		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
 			? { ok: true, settings: { restricted: false, folders: [] } }
 			: { ok: false, error: FILE_ACCESS_ERROR };
 	}
-	try { return fileAccessFromRecord(JSON.parse(raw)); }
-	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
+	let result: FileAccessSettingsResult;
+	try { result = fileAccessFromRecord(JSON.parse(raw)); }
+	catch { result = { ok: false, error: FILE_ACCESS_ERROR }; }
+	if (statKey !== null) cache.set(SETTINGS_FILE, { statKey, value: result });
+	return result;
 }
 
 /** Validate the unsanitized routing choice: a genuinely absent engine is
@@ -98,20 +113,33 @@ function dictationRoutingValid(raw: unknown): boolean {
 /** One disk snapshot. Keep the ordinary settings API's sanitized defaults,
  * but report whether the raw engine choice can safely determine audio routing. */
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
+	const cache = globalCache<Map<string, StatCacheEntry<{ settings: UserSettings | null; dictationRoutingValid: boolean }>>>("settings-snapshot", () => new Map());
+	const statKey = fileStatKey(SETTINGS_FILE);
+	if (statKey !== null) {
+		const hit = cache.get(SETTINGS_FILE);
+		if (hit && hit.statKey === statKey) return { settings: hit.value.settings ? structuredClone(hit.value.settings) : null, dictationRoutingValid: hit.value.dictationRoutingValid };
+	}
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
 	} catch (error) {
+		cache.delete(SETTINGS_FILE);
 		return { settings: null, dictationRoutingValid: (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent() };
 	}
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
-		return { settings: null, dictationRoutingValid: false };
+		const res = { settings: null, dictationRoutingValid: false };
+		if (statKey !== null) cache.set(SETTINGS_FILE, { statKey, value: res });
+		return res;
 	}
 	const record = sanitizeUserSettings(parsed);
-	if (!record) return { settings: null, dictationRoutingValid: false };
+	if (!record) {
+		const res = { settings: null, dictationRoutingValid: false };
+		if (statKey !== null) cache.set(SETTINGS_FILE, { statKey, value: res });
+		return res;
+	}
 	if (!fileAccessFromRecord(parsed).ok) {
 		// Unrelated section writes carry this safe placeholder, not a dropped
 		// malformed policy that would silently restore unrestricted reads.
@@ -120,7 +148,9 @@ export function readSettingsSnapshot(): { settings: UserSettings | null; dictati
 	// Version chain (empty today): a future v2 migration slots in here —
 	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
 	// versions pass through untouched (the sanitizer preserved unknowns).
-	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) };
+	const result = { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) };
+	if (statKey !== null) cache.set(SETTINGS_FILE, { statKey, value: result });
+	return { settings: structuredClone(result.settings), dictationRoutingValid: result.dictationRoutingValid };
 }
 
 /** The persisted record, retaining its historical null/default semantics. */

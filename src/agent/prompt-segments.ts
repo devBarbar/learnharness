@@ -32,6 +32,46 @@ import path from "node:path";
 import { PATHS, PROMPTS_OVERRIDE_DIR } from "../../config.ts";
 import { FRAGMENT_RE, isValidSegmentPath, type PromptAgent, type PromptSegmentInfo } from "../core/prompt-segments.ts";
 
+function statKey(target: string, expectDir: boolean): string | null {
+	try {
+		const st = fs.statSync(/* turbopackIgnore: true */ target, { bigint: true });
+		if (expectDir ? !st.isDirectory() : !st.isFile()) return null;
+		return expectDir ? `${st.ino}:${st.mtimeNs}:${st.ctimeNs}` : `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+	} catch {
+		return null;
+	}
+}
+
+function agentCache<T>(name: string, init: () => T): T {
+	const key = Symbol.for(`lh.cache.${name}`);
+	const g = globalThis as Record<symbol, unknown>;
+	let value = g[key] as T | undefined;
+	if (value === undefined) {
+		value = init();
+		g[key] = value;
+	}
+	return value;
+}
+
+function readCachedText(filePath: string, cacheName: string): string | null {
+	const cache = agentCache<Map<string, { statKey: string; value: string | null }>>(cacheName, () => new Map());
+	const key = statKey(filePath, false);
+	if (key === null) {
+		cache.delete(filePath);
+		return null;
+	}
+	const hit = cache.get(filePath);
+	if (hit && hit.statKey === key) return hit.value;
+	let content: string | null;
+	try {
+		content = fs.readFileSync(filePath, "utf-8");
+	} catch {
+		content = null;
+	}
+	cache.set(filePath, { statKey: key, value: content });
+	return content;
+}
+
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 const SAVED_SESSION_EVIDENCE_FILE = "18-saved-session-evidence.md";
 export const SAVED_SESSION_EVIDENCE_SEGMENT = `shared/${SAVED_SESSION_EVIDENCE_FILE}`;
@@ -55,11 +95,7 @@ function overrideFileFor(segmentPath: string): string {
  *  kept separate because the layers may not import each other). */
 export function readPromptOverride(segmentPath: string): string | null {
 	if (!isValidSegmentPath(segmentPath)) return null;
-	try {
-		return fs.readFileSync(overrideFileFor(segmentPath), "utf-8");
-	} catch {
-		return null;
-	}
+	return readCachedText(overrideFileFor(segmentPath), "prompt-overrides");
 }
 
 /** List the SOURCE segments for one agent, in composition order — the
@@ -68,23 +104,22 @@ export function readPromptOverride(segmentPath: string): string | null {
  *  method lead; the shared tool/file/format mechanics are an appendix).
  *  The exact order composeInstructions composes them in. */
 export function listSourceSegments(agent: PromptAgent): Array<{ path: string; shared: boolean; file: string }> {
-	// PRACTICE (owner, 2026-10-04): its own directory plus a CURATED
-	// shared appendix — the teaching base and the question/confidence/
-	// file mechanics stay out (the doctrine contradicts them; 00-base.md
-	// plays the base role), but the FORMATTING guide composes for every
-	// agent (owner, 2026-10-04 late): LaTeX delimiters and markdown apply
-	// in all settings — practice shares the $...$/$$...$$ authoring contract.
+	const dir = path.join(PROMPTS_DIR, agent);
+	const sharedDir = path.join(PROMPTS_DIR, "shared");
+	const key = `${agent}|${statKey(dir, true) ?? "-"}|${statKey(sharedDir, true) ?? "-"}`;
+	const cache = agentCache<Map<string, { key: string; value: Array<{ path: string; shared: boolean; file: string }> }>>("prompt-segment-list", () => new Map());
+	const hit = cache.get(agent);
+	if (hit && hit.key === key) return hit.value;
+
 	const segments: Array<{ path: string; shared: boolean; file: string }> = agent === "practice" ? [] : [
 		{ path: "system-prompt.md", shared: true, file: PATHS.teacherPrompt },
 	];
-	const dir = path.join(PROMPTS_DIR, agent);
 	if (fs.existsSync(dir)) {
 		const fragments = fs.readdirSync(dir).filter((f) => FRAGMENT_RE.test(f)).sort();
 		for (const f of fragments) {
 			segments.push({ path: `${agent}/${f}`, shared: false, file: path.join(dir, f) });
 		}
 	}
-	const sharedDir = path.join(PROMPTS_DIR, "shared");
 	if (fs.existsSync(sharedDir)) {
 		// Practice shares selected doctrine, not the teaching mechanics.
 		const allow = agent === "practice" ? PRACTICE_SHARED_FRAGMENTS : null;
@@ -96,6 +131,7 @@ export function listSourceSegments(agent: PromptAgent): Array<{ path: string; sh
 			segments.push({ path: `shared/${f}`, shared: true, file: path.join(sharedDir, f) });
 		}
 	}
+	cache.set(agent, { key, value: segments });
 	return segments;
 }
 
@@ -110,12 +146,7 @@ export function effectivePromptSegments(
 	switches: Record<string, boolean>,
 ): PromptSegmentInfo[] {
 	return listSourceSegments(agent).map((segment) => {
-		let sourceText: string;
-		try {
-			sourceText = fs.readFileSync(segment.file, "utf-8");
-		} catch {
-			sourceText = ""; // source unreadable — the agent loader would crash anyway
-		}
+		const sourceText = readCachedText(segment.file, "prompt-sources") ?? "";
 		const overrideText = readPromptOverride(segment.path);
 		return {
 			path: segment.path,

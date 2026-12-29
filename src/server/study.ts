@@ -1,4 +1,7 @@
+import * as path from "node:path";
+import { PATHS } from "../../config.ts";
 import { lessonChecks, retentionReport, type Check } from "../core/retention.ts";
+import { projectSessionEvidence } from "../core/session-evidence.ts";
 import { efficiency } from "../core/learning-efficiency.ts";
 import { cardProgress, sessionProgress, type CardProgress, type SessionProgress } from "../core/session-progress.ts";
 import { getGraph } from "../core/graph.ts";
@@ -14,13 +17,46 @@ import { filedSources } from "../core/session-folders.ts";
 import { placementOf } from "../core/source-organization.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
 import { libraryFolders } from "./source-organization.ts";
+import { chatsSignature, getChatFileKey } from "../store/chats.ts";
+import { graphFilesSignature } from "../store/graph.ts";
+import { sourceOrganizationStatKey } from "../store/source-organization.ts";
+import { performanceStoreStatKey } from "../store/performance.ts";
+import { fileStatKey, globalCache } from "../store/fs-cache.ts";
 
 import { getPluginHost } from "./plugins.ts";
 import { reviewDay, type ReviewFocus } from "../core/spaced-reasoning.ts";
 import { nextReport } from "./next-step.ts";
 
+interface CardWorkResult {
+	recent: Set<string>;
+	cards: CardProgress | undefined;
+	dueCards: number;
+}
+
+interface CachedCardWork {
+	sig: string;
+	expiresAt: number;
+	value: CardWorkResult;
+}
+
+const FLASHCARDS_FILE = path.join(/* turbopackIgnore: true */ PATHS.data, "core-plugin-data", "flashcards", "flashcards.json");
+const PLUGINS_STATE_FILE = path.join(/* turbopackIgnore: true */ PATHS.data, "plugins-state.json");
+const CARD_WORK_TTL_MS = 15_000;
+
+function flashcardsStatKey(now: number): string {
+	return `${reviewDay(now)}|${fileStatKey(FLASHCARDS_FILE) ?? "-"}|${fileStatKey(PLUGINS_STATE_FILE) ?? "-"}`;
+}
+
 /** Cards due now, and which ideas were already reviewed today. */
-async function cardWork() {
+async function cardWork(): Promise<CardWorkResult> {
+	const now = Date.now();
+	const fcStat = fileStatKey(FLASHCARDS_FILE);
+	const canCache = process.env.NODE_ENV !== "test" && fcStat !== null;
+	const sig = canCache ? flashcardsStatKey(now) : "";
+	const cache = globalCache<{ entry?: CachedCardWork }>("study-card-work", () => ({}));
+	if (canCache && cache.entry && cache.entry.sig === sig && now < cache.entry.expiresAt) {
+		return cache.entry.value;
+	}
 	const recent = new Set<string>();
 	let cards: CardProgress | undefined, dueCards = 0;
 	try {
@@ -31,20 +67,95 @@ async function cardWork() {
 		// each once, but includes the rest of today.
 		const sum = (rows: { due?: number; count?: number }[] = []) => rows.reduce((n, r) => n + (r.due ?? r.count ?? 0), 0);
 		dueCards = Math.min(sum(data.decks), sum(data.statistics?.due?.slice(0, 2)));
-		const today = reviewDay(Date.now());
+		const today = reviewDay(now);
 		for (const p of data.propositions) if (p.cues.some(c => !c.deleted && (c.lastReviewedAt ?? 0) >= today)) recent.add(p.id);
 	} catch { /* Optional, disabled or unavailable. Study history is independent of cards. */ }
-	return { recent, cards, dueCards };
+	const value: CardWorkResult = { recent, cards, dueCards };
+	if (canCache) {
+		cache.entry = { sig: flashcardsStatKey(now), expiresAt: now + CARD_WORK_TTL_MS, value };
+	}
+	return value;
+}
+
+function studySnapshotKey(now: number): string {
+	return [
+		reviewDay(now),
+		chatsSignature(),
+		graphFilesSignature(),
+		sourceOrganizationStatKey(),
+		performanceStoreStatKey(),
+		flashcardsStatKey(now),
+	].join("##");
+}
+
+function earliestFutureDue(sessions: readonly SessionProgress[], now: number): number {
+	let earliest = now + CARD_WORK_TTL_MS;
+	for (const s of sessions) {
+		if (s.next && !s.next.ready && s.next.due > now && s.next.due < earliest) {
+			earliest = s.next.due;
+		}
+	}
+	return earliest;
 }
 
 /** Only the next steps, for a page that shows nothing else of Progress. */
 export async function nextUp() {
+	const now = Date.now();
+	const canCache = process.env.NODE_ENV !== "test" && fileStatKey(FLASHCARDS_FILE) !== null;
+	const key = canCache ? studySnapshotKey(now) : "";
+	const cache = globalCache<{ key?: string; expiresAt?: number; value?: { next: ReturnType<typeof nextReport> }; json?: string }>("study-next-up", () => ({}));
+	if (canCache && cache.key === key && cache.value && cache.expiresAt && now < cache.expiresAt) {
+		return cache.value;
+	}
 	const { recent, dueCards } = await cardWork();
 	const { report, checks } = studyWork(recent);
-	return { next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0) };
+	const value = { next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0) };
+	if (canCache) {
+		cache.key = key;
+		cache.expiresAt = earliestFutureDue(report.sessions, now);
+		cache.value = value;
+		cache.json = undefined;
+	}
+	return value;
+}
+
+export async function nextUpJson(): Promise<string> {
+	const value = await nextUp();
+	const canCache = process.env.NODE_ENV !== "test" && fileStatKey(FLASHCARDS_FILE) !== null;
+	if (!canCache) return JSON.stringify(value);
+	const cache = globalCache<{ json?: string }>("study-next-up", () => ({}));
+	if (!cache.json) cache.json = JSON.stringify(value);
+	return cache.json;
 }
 
 export async function todayHistory() {
+	const now = Date.now();
+	const canCache = process.env.NODE_ENV !== "test" && fileStatKey(FLASHCARDS_FILE) !== null;
+	const key = canCache ? studySnapshotKey(now) : "";
+	const cache = globalCache<{ key?: string; expiresAt?: number; value?: Record<string, unknown>; json?: string }>("study-today-history", () => ({}));
+	if (canCache && cache.key === key && cache.value && cache.expiresAt && now < cache.expiresAt) {
+		return cache.value as Awaited<ReturnType<typeof computeTodayHistory>>;
+	}
+	const value = await computeTodayHistory();
+	if (canCache) {
+		cache.key = key;
+		cache.expiresAt = earliestFutureDue(value.sessions, now);
+		cache.value = value;
+		cache.json = undefined;
+	}
+	return value;
+}
+
+export async function todayHistoryJson(): Promise<string> {
+	const value = await todayHistory();
+	const canCache = process.env.NODE_ENV !== "test" && fileStatKey(FLASHCARDS_FILE) !== null;
+	if (!canCache) return JSON.stringify(value);
+	const cache = globalCache<{ json?: string }>("study-today-history", () => ({}));
+	if (!cache.json) cache.json = JSON.stringify(value);
+	return cache.json;
+}
+
+async function computeTodayHistory() {
 	const { recent, cards, dueCards } = await cardWork();
 	const sources: SkySource[] = [];
 	const { report, graph, events, checks } = studyWork(recent, sources);
@@ -61,6 +172,17 @@ export async function todayHistory() {
 }
 
 export function studyHistory(recent = new Set<string>()) {
+	if (recent.size === 0 && process.env.NODE_ENV !== "test") {
+		const now = Date.now();
+		const key = `${reviewDay(now)}##${chatsSignature()}##${graphFilesSignature()}##${performanceStoreStatKey()}`;
+		const cache = globalCache<{ key?: string; expiresAt?: number; value?: ReturnType<typeof studyWork>["report"] }>("study-history", () => ({}));
+		if (cache.key === key && cache.value && cache.expiresAt && now < cache.expiresAt) return cache.value;
+		const { report } = studyWork(recent);
+		cache.key = key;
+		cache.expiresAt = earliestFutureDue(report.sessions, now);
+		cache.value = report;
+		return report;
+	}
 	return studyWork(recent).report;
 }
 
@@ -106,10 +228,26 @@ export function studyEvidence(checks?: Check[], sessions?: SessionProgress[], so
 	const events: Observation[] = [];
 	const lessons = new Set<string>();
 	const titles: Record<string, string> = Object.create(null);
+	const perChatCache = globalCache<Map<string, { fileKey: string; evidence: ReturnType<typeof projectSessionEvidence>; checks: Check[] }>>("study-chat-evidence", () => new Map());
 	stores.chatStore.listChats(record => {
 		const messages = projectNativePoseMessages(record);
 		const chat = { ...record, messages };
-		const history = checks && record.kind !== "practice" ? lessonChecks(chat, undefined, true) : [];
+		const fileKey = messages === record.messages ? getChatFileKey(record.id) : null;
+		let evidence: ReturnType<typeof projectSessionEvidence>;
+		let history: Check[];
+		const cached = fileKey !== null ? perChatCache.get(record.id) : undefined;
+		if (cached && cached.fileKey === fileKey) {
+			evidence = cached.evidence;
+			history = checks && record.kind !== "practice" ? cached.checks : [];
+		} else {
+			evidence = projectSessionEvidence(chat);
+			const computedChecks = record.kind !== "practice" ? lessonChecks(chat, evidence?.events ?? [], true) : [];
+			if (fileKey !== null) {
+				if (perChatCache.size > 256) perChatCache.clear();
+				perChatCache.set(record.id, { fileKey, evidence, checks: computedChecks });
+			}
+			history = checks && record.kind !== "practice" ? computedChecks : [];
+		}
 		if (sources) {
 			const active = new Set(chat.tree?.nodes.map(n => n.id));
 			sources.push(skySource(chat, history.filter(c => active.has(c.nodeId)), born.get(record.id) ?? [], now));
@@ -129,7 +267,10 @@ export function studyEvidence(checks?: Check[], sessions?: SessionProgress[], so
 					focus: data.outcome === "held" ? "apply" : "rebuild" });
 			}
 		}
-		events.push(...studyObservations(chat, anchors.get(record.id) ?? new Map(), assessments.get(record.id) ?? null));
+		events.push(...studyObservations(chat, anchors.get(record.id) ?? new Map(), assessments.get(record.id) ?? null, {
+			evidence,
+			checks: checks && record.kind !== "practice" ? history : undefined,
+		}));
 		return messages;
 	});
 	return { graph, events, lessons, titles };

@@ -25,6 +25,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
+import { fileStatKey, globalCache, type StatCacheEntry } from "./fs-cache.ts";
 import {
 	isGridPicture,
 	isNotebookFileName,
@@ -103,16 +104,26 @@ function changed(picture: { version: number; sentVersion: number }): boolean {
 }
 
 function read(chatId: string): NotebookRecord | null {
+	const file = recordFile(chatId);
+	const cache = globalCache<Map<string, StatCacheEntry<NotebookRecord>>>("notebooks", () => new Map());
+	const statKey = fileStatKey(file);
+	if (statKey !== null) {
+		const hit = cache.get(file);
+		if (hit && hit.statKey === statKey) return structuredClone(hit.value);
+	}
 	let raw: string;
 	try {
-		raw = fs.readFileSync(recordFile(chatId), "utf-8");
+		raw = fs.readFileSync(file, "utf-8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+			cache.delete(file);
+			return null;
+		}
 		throw err;
 	}
 	const parsed = JSON.parse(raw) as NotebookRecord;
 	const pages = Array.isArray(parsed.pages) ? parsed.pages.filter((p) => isNotebookPageId(p?.id)) : [];
-	return {
+	const record: NotebookRecord = {
 		chatId,
 		pages: pages.map((p) => ({
 			...p,
@@ -120,11 +131,18 @@ function read(chatId: string): NotebookRecord | null {
 			...(Array.isArray(p.pictures) ? { pictures: p.pictures.filter(isNotebookPicture) } : {}),
 		})),
 	};
+	if (statKey !== null) cache.set(file, { statKey, value: record });
+	return structuredClone(record);
 }
 
 function write(record: NotebookRecord): void {
 	fs.mkdirSync(chatDir(record.chatId), { recursive: true });
-	writeAtomic(recordFile(record.chatId), JSON.stringify(record, null, "\t"));
+	const file = recordFile(record.chatId);
+	writeAtomic(file, JSON.stringify(record, null, "\t"));
+	const cache = globalCache<Map<string, StatCacheEntry<NotebookRecord>>>("notebooks", () => new Map());
+	const nextKey = fileStatKey(file);
+	if (nextKey !== null) cache.set(file, { statKey: nextKey, value: structuredClone(record) });
+	else cache.delete(file);
 }
 
 /** Append in the same synchronous transaction that allocates the page.

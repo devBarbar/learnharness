@@ -37,6 +37,26 @@ import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { fileStatKey, globalCache, type StatCacheEntry } from "./fs-cache.ts";
+
+export function graphFilesSignature(): string {
+	return [
+		fileStatKey(LEDGER_FILES.nodes) ?? "-",
+		fileStatKey(LEDGER_FILES.chains) ?? "-",
+		fileStatKey(LEDGER_FILES.sessions) ?? "-",
+		fileStatKey(LEDGER_FILES.coverage) ?? "-",
+		fileStatKey(SOURCES_FILE) ?? "-",
+		fileStatKey(POSITIONS_FILE) ?? "-",
+	].join("|");
+}
+
+export function graphCoverageStatKey(): string {
+	return fileStatKey(LEDGER_FILES.coverage) ?? "-";
+}
+
+export function graphSourcesStatKey(): string {
+	return fileStatKey(SOURCES_FILE) ?? "-";
+}
 import type {
 	GraphChain,
 	GraphNode,
@@ -87,7 +107,17 @@ const isString = (v: unknown): v is string => typeof v === "string";
 /** Strict shape guards — anything not matching a W4 ledger shape is skipped. */
 function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
-	return readRawLines(file).filter(isValid);
+	const cache = globalCache<Map<string, StatCacheEntry<unknown[]>>>("graph-jsonl", () => new Map());
+	const statKey = fileStatKey(file);
+	if (statKey === null) {
+		cache.delete(file);
+		return [];
+	}
+	const hit = cache.get(file);
+	if (hit && hit.statKey === statKey) return hit.value as T[];
+	const parsed = readRawLines(file).filter(isValid);
+	cache.set(file, { statKey, value: parsed });
+	return parsed;
 }
 
 /** Provenance points are (chatId, messageId) pairs — message-granular. */
@@ -239,23 +269,33 @@ export const graphStore: GraphStore = {
  *  handling (a browser commit must be able to detect "the graph changed
  *  underneath me"); reads just return the map. */
 function readPositionMap(): Record<string, Position> {
+	const cache = globalCache<Map<string, StatCacheEntry<Record<string, Position>>>>("graph-positions", () => new Map());
+	const statKey = fileStatKey(POSITIONS_FILE);
+	if (statKey === null) {
+		cache.delete(POSITIONS_FILE);
+		return {}; // no ledger yet — nothing has ever settled
+	}
+	const hit = cache.get(POSITIONS_FILE);
+	if (hit && hit.statKey === statKey) return hit.value;
 	let raw: string;
 	try {
 		raw = fs.readFileSync(POSITIONS_FILE, "utf-8");
 	} catch {
 		return {}; // no ledger yet — nothing has ever settled
 	}
+	let out: Record<string, Position> = {};
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed) || !isRecord(parsed.positions)) return {};
-		const out: Record<string, Position> = {};
-		for (const [id, value] of Object.entries(parsed.positions)) {
-			if (isPosition(value)) out[id] = { x: value.x, y: value.y };
+		if (isRecord(parsed) && isRecord(parsed.positions)) {
+			for (const [id, value] of Object.entries(parsed.positions)) {
+				if (isPosition(value)) out[id] = { x: value.x, y: value.y };
+			}
 		}
-		return out;
 	} catch {
-		return {};
+		out = {};
 	}
+	cache.set(POSITIONS_FILE, { statKey, value: out });
+	return out;
 }
 
 function writePositionMap(positions: Record<string, Position>): void {
@@ -270,23 +310,33 @@ const isPosition = (v: unknown): v is Position =>
  *  the usage log lives inside the record (like a chat's JSON file). */
 function readSourceMap(): Record<string, NotesSource> {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
+	const cache = globalCache<Map<string, StatCacheEntry<Record<string, NotesSource>>>>("graph-sources", () => new Map());
+	const statKey = fileStatKey(SOURCES_FILE);
+	if (statKey === null) {
+		cache.delete(SOURCES_FILE);
+		return {};
+	}
+	const hit = cache.get(SOURCES_FILE);
+	if (hit && hit.statKey === statKey) return { ...hit.value };
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SOURCES_FILE, "utf-8");
 	} catch {
 		return {};
 	}
+	let out: Record<string, NotesSource> = {};
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed)) return {};
-		const out: Record<string, NotesSource> = {};
-		for (const [id, value] of Object.entries(parsed)) {
-			if (isNotesSource(value)) out[id] = value;
+		if (isRecord(parsed)) {
+			for (const [id, value] of Object.entries(parsed)) {
+				if (isNotesSource(value)) out[id] = value;
+			}
 		}
-		return out;
 	} catch {
-		return {};
+		out = {};
 	}
+	cache.set(SOURCES_FILE, { statKey, value: out });
+	return { ...out };
 }
 
 function writeSourceMap(map: Record<string, NotesSource>): void {

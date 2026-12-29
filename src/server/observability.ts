@@ -21,6 +21,7 @@
 
 import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/extraction.ts";
 import { chatStore } from "../store/chats.ts";
+import { listRunningJobs } from "../store/jobs.ts";
 import { graphRevision } from "./graph.ts";
 import { catalogContextLimits } from "./model-catalog.ts";
 import { recoverStaleJobs } from "./jobs.ts";
@@ -95,26 +96,31 @@ export function activityFeed(): {
 	extractions: ActivityExtraction[];
 	graphRevision: number;
 } {
-	const chats = chatStore.listChats();
-	const limits = catalogContextLimits();
-	const jobs: ActivityJob[] = [];
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
-	for (const chat of chats) {
-		for (const job of stores.jobStore.listJobs(chat.id)) {
-			if (job.status === "running") {
-				jobs.push({
-					...job,
-					costUsd: jobCost(job),
-					title: sessionLabel(chat.title ?? chat.id, sessionFolders().get(chat.id)),
-					contextLimit: job.usage ? (limits.get(job.usage.model) ?? null) : null,
-				});
-			}
+	const runningJobs = listRunningJobs();
+	const activeExtractions = extractionStatuses();
+	const rawPluginWorkers = pluginWorkerActivities();
+	const needsLimits = runningJobs.length > 0 || rawPluginWorkers.length > 0;
+	const limits = needsLimits ? catalogContextLimits() : null;
+
+	const jobs: ActivityJob[] = [];
+	if (runningJobs.length > 0) {
+		const folders = sessionFolders();
+		for (const job of runningJobs) {
+			const chat = chatStore.getChat(job.chatId);
+			if (!chat) continue;
+			jobs.push({
+				...job,
+				costUsd: jobCost(job),
+				title: sessionLabel(chat.title ?? chat.id, folders.get(chat.id)),
+				contextLimit: job.usage ? (limits!.get(job.usage.model) ?? null) : null,
+			});
 		}
 	}
-	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
+	const extractions: ActivityExtraction[] = activeExtractions.map((run) => ({
 		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
 		chatId: run.chatId,
-		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
+		...(run.kind === "chat" && chatStore.getChat(run.chatId) ? { sessionId: run.chatId } : {}),
 		part: run.part,
 		// The run's own label never reaches this feed (unlike the graph
 		// status route) — the session's name, or the bare id for notes
@@ -130,10 +136,10 @@ export function activityFeed(): {
 	// cannot briefly expose both representations.
 	const linked = new Set(jobs.flatMap(job => job.kind === "plugin" && job.plugin?.taskId
 		? [`${job.plugin.pluginId}:${job.plugin.taskId}`] : []));
-	const pluginWorkers: ActivityPluginWorker[] = pluginWorkerActivities()
+	const pluginWorkers: ActivityPluginWorker[] = rawPluginWorkers
 		.filter(task => !linked.has(task.id))
 		.map(task => ({ ...task, costUsd: jobCost(task),
-			contextLimit: task.usage ? (limits.get(task.usage.model) ?? null) : null }))
+			contextLimit: task.usage ? (limits!.get(task.usage.model) ?? null) : null }))
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
 	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));

@@ -24,6 +24,11 @@ import type { AuthStore } from "../core/ports.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { fileStatKey, globalCache, type StatCacheEntry } from "./fs-cache.ts";
+
+export function authStatKey(): string {
+	return fileStatKey(AUTH_FILE) ?? "missing";
+}
 
 /** Custom transcription credentials are private to their one API base URL.
  * Never project the record into the ordinary key inventory or environment. */
@@ -64,17 +69,26 @@ function authFileIsAbsent(): boolean {
  * unreadable, corrupt or non-object file throws, so a hand-edit typo is
  * never rewritten as a one-key file (issue #523). */
 function readStoredMap(): Record<string, unknown> {
+	const cache = globalCache<Map<string, StatCacheEntry<Record<string, unknown>>>>("auth-map", () => new Map());
+	const statKey = fileStatKey(AUTH_FILE);
+	if (statKey !== null) {
+		const hit = cache.get(AUTH_FILE);
+		if (hit && hit.statKey === statKey) return { ...hit.value };
+	}
 	let text: string;
 	try {
 		text = fs.readFileSync(AUTH_FILE, "utf8");
 	} catch (error) {
+		cache.delete(AUTH_FILE);
 		if ((error as NodeJS.ErrnoException).code === "ENOENT" && authFileIsAbsent()) return {};
 		throw new AuthStorageError();
 	}
 	let raw: unknown;
-	try { raw = JSON.parse(text); } catch { throw new AuthStorageError(); }
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AuthStorageError();
-	return raw as Record<string, unknown>;
+	try { raw = JSON.parse(text); } catch { cache.delete(AUTH_FILE); throw new AuthStorageError(); }
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) { cache.delete(AUTH_FILE); throw new AuthStorageError(); }
+	const record = raw as Record<string, unknown>;
+	if (statKey !== null) cache.set(AUTH_FILE, { statKey, value: record });
+	return { ...record };
 }
 
 /** The ordinary string projection: non-string values drop. */

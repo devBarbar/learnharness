@@ -37,6 +37,22 @@ import { refreshConnectionCatalog } from "../model-catalog.ts";
 import { parseTutorChoice, tutorCatalog, tutorSelection } from "./mobile-models.ts";
 import { mobileSpeech } from "./mobile-speech.ts";
 import { changelog } from "../../core/changelog.ts";
+import { getChatFileKey } from "../../store/chats.ts";
+import { globalCache } from "../../store/fs-cache.ts";
+
+function cachedMobileSession(chat: Parameters<typeof mobileSession>[0], canCache: boolean) {
+	if (!canCache) return mobileSession(chat);
+	const fileKey = getChatFileKey(chat.id);
+	if (fileKey === null) return mobileSession(chat);
+	const cache = globalCache<Map<string, { sig: string; value: ReturnType<typeof mobileSession> }>>("mobile-session", () => new Map());
+	const sig = `${fileKey}|${revision(chat)}|${chat.title}`;
+	const hit = cache.get(chat.id);
+	if (hit && hit.sig === sig) return hit.value;
+	const value = mobileSession(chat);
+	if (cache.size > 64) cache.clear();
+	cache.set(chat.id, { sig, value });
+	return value;
+}
 
 function lesson(id: unknown) {
 	return typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? stores.chatStore.getChat(id) : null;
@@ -113,7 +129,8 @@ export async function mobileGet(req: Request) {
 	}
 	// A live settlement error can add a synthetic display-only message.
 	// Polling and writes always use the durable record's revision.
-	const session = mobileSession({ ...chat, messages: projectNativePoseMessages(chat) });
+	const projectedMessages = projectNativePoseMessages(chat);
+	const session = cachedMobileSession({ ...chat, messages: projectedMessages }, projectedMessages === chat.messages);
 	return mobileJson({ ...session, ...selection, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, canRetry: !!owed, pages, failureReason, metadata, folder });
 }
 
