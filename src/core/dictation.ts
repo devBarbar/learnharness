@@ -125,6 +125,21 @@ export const BATCH_DICTATION_LANGUAGES: typeof DICTATION_LANGUAGES = [
 		.sort((a, b) => a.label.localeCompare(b.label, "en")),
 ];
 
+/** What a learner speaks in one session. One language per session, because
+ * Deepgram's multilingual mode writes accented German or English in Arabic or
+ * Hebrew letters now and then. The single-language modes can't. Its
+ * `language_hint` doesn't prevent it (measured 2026-12-30). */
+export const SPOKEN_LANGUAGES = ["de", "en"] as const;
+export type SpokenLanguage = (typeof SPOKEN_LANGUAGES)[number];
+export function isSpokenLanguage(value: unknown): value is SpokenLanguage {
+	return SPOKEN_LANGUAGES.some(language => language === value);
+}
+/** The switch beside the microphone: what it shows, and what a tap chooses. */
+export function spokenLanguageSwitch(language: DictationLanguage): { label: string; next: SpokenLanguage } {
+	const base = language.replace(/-.*/, "");
+	return { label: language === "multi" ? "Auto" : base.toUpperCase(), next: base === "de" ? "en" : "de" };
+}
+
 export function isDictationLanguage(value: unknown): value is DictationLanguage {
 	return DICTATION_LANGUAGES.some(({ code }) => code === value);
 }

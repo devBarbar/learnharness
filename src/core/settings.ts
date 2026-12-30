@@ -36,7 +36,7 @@ import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
+import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, isSpokenLanguage, type DictationEngineId, type DictationLanguage, type SpokenLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import {
@@ -579,6 +579,8 @@ export interface UserSettings {
 	reading?: ReadingSettings;
 	keyboard?: KeymapOverrides;
 	dictation?: DictationSettings;
+	/** The language last picked beside a session's microphone. Sessions without their own start with it. */
+	spokenLanguage?: SpokenLanguage;
 	speech?: SpeechSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
@@ -1002,6 +1004,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 			? sanitizeDictationSettings(raw as Record<string, unknown>)
 			: {};
 	}
+	if (isSpokenLanguage(r.spokenLanguage)) out.spokenLanguage = r.spokenLanguage;
 	if (r.speech !== undefined) {
 		const raw = r.speech;
 		out.speech = raw !== null && typeof raw === "object" && !Array.isArray(raw)
@@ -1045,7 +1048,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	// 2026-09-28) — a fossil copy on disk must never resurrect through
 	// reads (and any later write flushes it from the file for good).
 	for (const [key, value] of Object.entries(r)) {
-		if (key === "chat" || key === "reading" || key === "keyboard") continue;
+		if (key === "chat" || key === "reading" || key === "keyboard" || key === "spokenLanguage") continue;
 		if (!(key in out)) out[key] = value;
 	}
 	return out;

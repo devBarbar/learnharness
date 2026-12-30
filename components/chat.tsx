@@ -56,6 +56,7 @@ import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
 import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { SessionLanguageSwitch, useSessionLanguage } from "@/components/session-language";
 import { ListenAgain, SpeechStrip, useAutoRead } from "@/components/chat-speech";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -1032,7 +1033,9 @@ export function Chat({
 		];
 	}, []);
 	useFieldCycle(cycleChatFields);
+	const spoken = useSessionLanguage(chatId);
 	const recording = useDictation({
+		language: spoken.forRecording,
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
 		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
@@ -2371,7 +2374,7 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={reportDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} languageSwitch={<SessionLanguageSwitch spoken={spoken} disabled={recording.active} />} />}
 					speechSlot={<SpeechStrip chatId={chatId} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}

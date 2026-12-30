@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, deepgramListenUrl, isDictationLanguage } from "../src/core/dictation.ts";
+import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, deepgramListenUrl, isDictationLanguage, spokenLanguageSwitch } from "../src/core/dictation.ts";
 import { sanitizeUserSettings } from "../src/core/settings.ts";
 import { resolveSettings } from "../src/core/settings-resolution.ts";
 import { parseDictationSettingsBody } from "../src/server/settings-body.ts";
@@ -32,6 +32,14 @@ describe("Nova-3 dictation language contract", () => {
 				smart_format: "true", punctuate: "true", endpointing: "300", language,
 			});
 		}
+	});
+
+	it("the switch beside a session's microphone goes between German and English", () => {
+		assert.deepEqual(spokenLanguageSwitch("de"), { label: "DE", next: "en" });
+		assert.deepEqual(spokenLanguageSwitch("en"), { label: "EN", next: "de" });
+		assert.deepEqual(spokenLanguageSwitch("en-GB"), { label: "EN", next: "de" });
+		assert.deepEqual(spokenLanguageSwitch("multi"), { label: "Auto", next: "de" });
+		assert.deepEqual(spokenLanguageSwitch("pl"), { label: "PL", next: "de" });
 	});
 
 	it("old records default to English and explicit preferences resolve without a migration", () => {

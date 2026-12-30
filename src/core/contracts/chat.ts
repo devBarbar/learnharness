@@ -26,6 +26,8 @@ export interface ChatRecord {
 	targetDate?: string | null;
 	/** Session-local preference. Trial assignments live on the starting verdict. */
 	teaching?: import("../teaching-method.ts").TeachingSetting;
+	/** The language dictated in this session. Absent until the learner picks one or first dictates here. */
+	spokenLanguage?: "de" | "en";
 	lessonSources?: import("../source-organization.ts").LessonSource[];
 	id: string;
 	course?: import("./research-course.ts").CourseBinding;

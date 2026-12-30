@@ -14,6 +14,8 @@ struct Notebook: View {
     @Binding var keepsKeyboard: Bool
     @ObservedObject var voice: VoiceDraft
     let dictate: () -> Void
+    let language: String?
+    let speak: (String) -> Void
     let poll: () async -> Void
     let send: (_ action: String, _ skip: Bool, _ saving: (() async throws -> Int)?) async -> String?
     let finish: (String?) -> Void
@@ -147,6 +149,7 @@ struct Notebook: View {
         HStack(spacing: 4) {
             field(lines: 2).background(.background, in: RoundedRectangle(cornerRadius: 19))
                 .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
+            languageSwitch(height: 44)
             micButton.frame(width: 44, height: 44)
             sendButton.buttonStyle(FullPlace()).frame(width: 44, height: 44)
             if typing { hideKeyboard }
@@ -170,6 +173,8 @@ struct Notebook: View {
                     // Text with line breaks would show a slice of the line above and below.
                     field(lines: 1).mask { Rectangle().padding(.vertical, draft.text.contains("\n") ? 8 : 0) }
                     if typing { hideKeyboard }
+                    // It is locked during a recording. The words need the room more.
+                    if !voice.active { languageSwitch(height: 40) }
                     micButton.frame(width: 44, height: 40)
                 }
                 .background(.white).clipShape(Capsule())
@@ -222,6 +227,12 @@ struct Notebook: View {
 
     private var micButton: some View {
         MicButton(voice: voice, start: dictate).font(.title3).buttonStyle(FullPlace())
+    }
+
+    @ViewBuilder private func languageSwitch(height: CGFloat) -> some View {
+        if let language {
+            LanguageSwitch(language: language, choose: speak).buttonStyle(FullPlace()).frame(width: 40, height: height).disabled(voice.active)
+        }
     }
 
     private var hideKeyboard: some View {

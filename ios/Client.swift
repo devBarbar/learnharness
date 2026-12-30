@@ -121,6 +121,8 @@ struct Session: Decodable {
     let pages: Int?
     /// Deepgram is chosen for dictation on the Mac. Missing on an older desktop.
     let liveDictation: Bool?
+    /// The language dictated in this session. Missing on an older desktop.
+    let dictationLanguage: String?
     /// The question put aside for a check.
     let aside: String?
     /// The IDs of what this app sent lately. Missing on an older desktop.
@@ -351,7 +353,12 @@ struct Client {
     }
 
     /// The way to Deepgram for one recording. The key stays on the Mac.
-    func dictation() async throws -> LiveSpeech.Grant { try await send(LiveSpeech.Grant.self, ["action": "dictate"]) }
+    func dictation(_ id: String, _ language: String?) async throws -> LiveSpeech.Grant {
+        var body = ["action": "dictate"]
+        // An older desktop knows one language for everything.
+        if let language { body["id"] = id; body["language"] = language }
+        return try await send(LiveSpeech.Grant.self, body)
+    }
 
     struct Unchanged: Error {}
     func listen(id: String, key: String, receive: @MainActor (SpeechPart) -> Void) async throws {

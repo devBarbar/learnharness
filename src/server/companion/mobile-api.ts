@@ -37,6 +37,8 @@ import { refreshConnectionCatalog } from "../model-catalog.ts";
 import { parseTutorChoice, tutorCatalog, tutorSelection } from "./mobile-models.ts";
 import { mobileSpeech } from "./mobile-speech.ts";
 import { deepgramToken, liveDictationUrl } from "../deepgram-token.ts";
+import { chooseSessionLanguage, keepSessionLanguage, sessionLanguage } from "../session-language.ts";
+import { isDictationLanguage, isSpokenLanguage } from "../../core/dictation.ts";
 import { changelog } from "../../core/changelog.ts";
 import { getChatFileKey } from "../../store/chats.ts";
 import { globalCache } from "../../store/fs-cache.ts";
@@ -124,7 +126,8 @@ export async function mobileGet(req: Request) {
 		pages = busy ? 0 : new Set(answerPages(chat.messages, stores.notebookStore.read(chat.id)).map(a => a.pageId)).size;
 	} catch { /* The answer itself reports a notebook that can't be read. */ }
 	const liveDictation = Boolean(liveDictationUrl());
-	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder, selection.modelVersion, pages, liveDictation])).digest("hex");
+	const dictationLanguage = sessionLanguage(chat);
+	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder, selection.modelVersion, pages, liveDictation, dictationLanguage])).digest("hex");
 	if ((!params.has("metadata") || params.get("metadata") === metadata) &&
 		params.get("revision") === revision(chat) && params.get("busy") === String(busy) && params.get("failed") === String(failed)) {
 		return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
@@ -133,7 +136,7 @@ export async function mobileGet(req: Request) {
 	// Polling and writes always use the durable record's revision.
 	const projectedMessages = projectNativePoseMessages(chat);
 	const session = cachedMobileSession({ ...chat, messages: projectedMessages }, projectedMessages === chat.messages);
-	return mobileJson({ ...session, ...selection, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, canRetry: !!owed, pages, liveDictation, failureReason, metadata, folder });
+	return mobileJson({ ...session, ...selection, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, canRetry: !!owed, pages, liveDictation, dictationLanguage, failureReason, metadata, folder });
 }
 
 type CardLibrary = {
@@ -334,12 +337,29 @@ function remove(body: MobileRequest) {
 	}
 }
 
-/** One recording's way to Deepgram: a token that soon expires, never the key. */
-async function dictate() {
-	const url = liveDictationUrl();
+/** One recording's way to Deepgram: a token that soon expires, never the key.
+ * The app sends the language it shows, so a tap on the switch right before
+ * the microphone counts. An older app names neither session nor language. */
+async function dictate(body: MobileRequest) {
+	const chat = lesson(body.id);
+	if (body.id !== undefined && !chat) return mobileError("Lesson not found.", 404);
+	if (body.language !== undefined && !isDictationLanguage(body.language)) return mobileError("Unsupported dictation language.");
+	const language = body.language ?? (chat ? sessionLanguage(chat) : undefined);
+	const url = liveDictationUrl(language);
 	if (!url) return mobileError("Deepgram is no longer chosen for dictation. Try again.", 409);
 	const grant = await deepgramToken();
-	return "token" in grant ? mobileJson({ token: grant.token, url }) : mobileError(grant.message, grant.status);
+	if (!("token" in grant)) return mobileError(grant.message, grant.status);
+	if (chat && language) keepSessionLanguage(chat.id, language);
+	return mobileJson({ token: grant.token, url });
+}
+
+function chooseLanguage(body: MobileRequest) {
+	const chat = lesson(body.id);
+	if (!chat) return mobileError("Lesson not found.", 404);
+	if (!isSpokenLanguage(body.language)) return mobileError("Choose German or English.");
+	if (isCourseHistory(chat.course)) return mobileError("Course history is read-only.", 409);
+	chooseSessionLanguage(chat.id, body.language);
+	return mobileJson({ ok: true });
 }
 
 export async function mobilePost(req: Request) {
@@ -358,7 +378,8 @@ export async function mobilePost(req: Request) {
 		if (body.courseId !== undefined && (typeof body.courseId !== "string" || !body.courseId)) return mobileError("Invalid course.");
 		return researchPost(body.request, body.courseId);
 	}
-	if (body.action === "dictate") return dictate();
+	if (body.action === "dictate") return dictate(body);
+	if (body.action === "set-dictation-language") return chooseLanguage(body);
 	if (["rename-session", "move-session", "create-folder", "rename-folder"].includes(body.action)) return organize(body);
 	if (body.action === "start-reasoning" || body.action === "defer-reasoning") {
 		const result = await startReasoning(body.token, undefined, body.action === "defer-reasoning");

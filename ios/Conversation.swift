@@ -51,6 +51,9 @@ struct Conversation: View {
     @State private var issue: String?
     @State private var offline: String?
     @State private var request = 0
+    /// Picked here and still on its way to the Mac.
+    @State private var pickedLanguage: String?
+    @State private var picking: Task<Void, Never>?
     @FocusState private var typing: Bool
 
     @ViewBuilder private func transcript(_ s: Session) -> some View {
@@ -209,7 +212,7 @@ struct Conversation: View {
             Task { if !sending { await refresh() } }
         }) {
             Notebook(client: client, id: id, session: session, practice: practice, sending: sending, notice: offline ?? issue ?? voice.error,
-                     label: session.map(draftLabel) ?? "", draft: $composer.draft, keepsKeyboard: $keepsKeyboard, voice: voice, dictate: dictate,
+                     label: session.map(draftLabel) ?? "", draft: $composer.draft, keepsKeyboard: $keepsKeyboard, voice: voice, dictate: dictate, language: language, speak: speak,
                      poll: { await poll(.notebook) }, send: { await send($0, skip: $1, saving: $2) }) { transcript in
                 if let transcript { composer.draft.text += (composer.draft.text.isEmpty ? "" : "\n") + transcript }
             }
@@ -366,8 +369,26 @@ struct Conversation: View {
     private func dictate() {
         audio.stop()
         issue = nil
-        let grant = session?.liveDictation == true ? client.dictation : nil
+        let spoken = language
+        let grant = session?.liveDictation == true ? { [client, id] in try await client.dictation(id, spoken) } : nil
         Task { await voice.start(live: grant) { composer.draft.hear($0) } }
+    }
+
+    /// Nothing if the device recognizes speech itself. It does that in its own language.
+    private var language: String? { session?.liveDictation == true ? pickedLanguage ?? session?.dictationLanguage : nil }
+
+    private func speak(_ next: String) {
+        pickedLanguage = next
+        issue = nil
+        // One after the other, so the last tap also arrives last.
+        picking = Task { [picking] in
+            await picking?.value
+            do {
+                _ = try await client.send(Receipt.self, ["action": "set-dictation-language", "id": id, "language": next])
+                if pickedLanguage == next { await refresh() }
+            } catch { if pickedLanguage == next { issue = error.localizedDescription } }
+            if pickedLanguage == next { pickedLanguage = nil }
+        }
     }
 
     // The keyboard moves along with the draft, so a running dictation goes on in the notebook.
@@ -393,6 +414,9 @@ struct Conversation: View {
                 .lineLimit(1...6).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.background, in: RoundedRectangle(cornerRadius: 19))
                 .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
+            if let language {
+                LanguageSwitch(language: language, choose: speak).frame(minWidth: 30, minHeight: 44).disabled(voice.active)
+            }
             MicButton(voice: voice, start: dictate).font(.title2).frame(minWidth: 40, minHeight: 44)
             Button { submit(s.action) } label: {
                 if sending { ProgressView() }

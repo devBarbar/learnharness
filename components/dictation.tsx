@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { DICTATION_SAMPLE_RATE } from "@/src/core";
+import { DICTATION_SAMPLE_RATE, type DictationLanguage } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { stopSpeech } from "@/components/speech-player";
@@ -128,8 +128,10 @@ export type Dictation = {
 	clearError: () => void;
 };
 
-export function useDictation({ append, destination = "primary", disabled = false }: {
+export function useDictation({ append, destination = "primary", disabled = false, language }: {
 	append: (text: string) => void;
+	/** The language of the session this belongs to. Without it, or without an answer, the one in Settings counts. */
+	language?: () => Promise<DictationLanguage | undefined>;
 	destination?: "primary" | "explicit";
 	disabled?: boolean;
 }): Dictation {
@@ -148,6 +150,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const levelRef = useRef(0);
 	const appendRef = useRef(append);
 	appendRef.current = append;
+	const languageRef = useRef(language);
+	languageRef.current = language;
 	useEffect(() => {
 		if (!primary) return;
 		const target = (text: string) => appendRef.current(text);
@@ -264,7 +268,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 			const config = await confirmRecordingConfig();
 			if (gen !== genRef.current) return;
 			if (!config) throw new DictationSetupError("Choose a dictation engine in Settings.", "dictation");
-			const session = await startDictationSession(config, {
+			const spoken = await languageRef.current?.();
+			if (gen !== genRef.current) return;
+			const session = await startDictationSession(spoken ? { ...config, language: spoken } : config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
 			}, controller.signal);
@@ -336,7 +342,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 }
 
 /** The meter is the only live recording feedback. */
-export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
+export function DictationBar({ dictation, disabled = false, languageSwitch }: { dictation: Dictation; disabled?: boolean; languageSwitch?: React.ReactNode }) {
 	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
@@ -359,7 +365,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		return () => ro.disconnect();
 	}, [active]);
 	if (!active) {
-		return <Hint label={error ?? "Dictate"} action={error ? undefined : "toggle-dictation"} side="top">
+		const button = <Hint label={error ?? "Dictate"} action={error ? undefined : "toggle-dictation"} side="top">
 			<button type="button" onClick={() => {
 				if (row) { clearError(); openSettings("keys", row); } else toggle();
 			}} disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : "Start dictation"} data-testid="dictation-toggle"
@@ -367,6 +373,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 				<MicIcon className="size-3.5" /><span className="max-w-full truncate">{error ?? "Dictate"}</span>
 			</button>
 		</Hint>;
+		return languageSwitch ? <div className="flex w-full min-w-0 items-center gap-1">{languageSwitch}<div className="min-w-0 flex-1">{button}</div></div> : button;
 	}
 	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
 		<Hint label="Stop dictation (Esc)" side="top">

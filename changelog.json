@@ -1,6 +1,14 @@
 {
 	"versions": [
 		{
+			"version": "1.20",
+			"date": "2026-12-30",
+			"app": true,
+			"points": [
+				"Choose German or English for dictation in each session, next to the microphone."
+			]
+		},
+		{
 			"version": "1.19",
 			"date": "2026-12-30",
 			"app": true,

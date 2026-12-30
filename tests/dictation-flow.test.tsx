@@ -77,6 +77,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		stops: 0,
 		appends: [] as string[],
 		claimed: undefined as ((text: string) => void) | undefined,
+		spoken: undefined as (() => Promise<"de" | "en" | undefined>) | undefined,
 	};
 	let initialRead = delayedRead;
 	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
@@ -128,7 +129,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 	function Harness() {
 		const claimed = state.claimed;
 		useDictationTarget(React.useCallback((text: string) => claimed?.(text), [claimed]), !!claimed);
-		latest = useDictation({ append: (text) => state.appends.push(text) });
+		latest = useDictation({ append: (text) => state.appends.push(text), language: state.spoken });
 		setting = useDictationLanguage();
 		state.active = useDictationActive();
 		return null;
@@ -506,4 +507,34 @@ test("microphone permission resolving after unmount immediately stops the late s
 	assert.equal(f.state.stops, 1);
 	assert.equal(Socket.all.length, 0);
 	assert.equal(isDictationActive(), false);
+});
+
+test("a session's own language goes to Deepgram; without one the language in Settings counts", async () => {
+	const f = await fixture("pl");
+	const answer = deferred<"de" | "en" | undefined>();
+	f.state.spoken = () => answer.promise;
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(Socket.all.length, 0, "must not open a socket in the wrong language first");
+	await act(async () => { answer.resolve("de"); });
+	assert.equal(Socket.all[0]!.language, "de");
+	assert.equal(f.state.record.dictation?.language, "pl");
+	// A dropped connection goes on in the same language.
+	await act(async () => { Socket.all[0]!.open(); Socket.all[0]!.end(1006); });
+	assert.equal(Socket.all[1]!.language, "de");
+	await act(async () => { f.dictation.cancel(); });
+	f.state.spoken = async () => undefined;
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(Socket.all.at(-1)!.language, "pl");
+	await act(async () => { f.dictation.cancel(); });
+	// Stopping while the language is still on its way opens nothing.
+	const late = deferred<"de" | "en" | undefined>();
+	f.state.spoken = () => late.promise;
+	await f.mount();
+	const before = Socket.all.length;
+	await act(async () => { f.dictation.toggle(); });
+	await act(async () => { f.dictation.cancel(); late.resolve("en"); });
+	assert.equal(Socket.all.length, before);
+	assert.equal(f.dictation.phase, "idle");
 });

@@ -15,7 +15,7 @@
  * keys return FORBIDDEN here.
  */
 import { isIP } from "node:net";
-import { deepgramListenUrl, selectedDictationEngine } from "../core/dictation.ts";
+import { deepgramListenUrl, selectedDictationEngine, type DictationLanguage } from "../core/dictation.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
 import { readSettingsSnapshot } from "../store/settings.ts";
 import { keyValue } from "./keys.ts";
@@ -81,9 +81,9 @@ export async function deepgramToken(): Promise<DeepgramToken> {
 /** Where the iPad and iPhone app sends a recording, or nothing if Deepgram
  * isn't the engine chosen for dictation. The app then recognizes speech on
  * the device, as it does without any engine. It never picks another cloud. */
-export function liveDictationUrl(): string | undefined {
+export function liveDictationUrl(language?: DictationLanguage): string | undefined {
 	const { settings, dictationRoutingValid } = readSettingsSnapshot();
 	const present = Boolean(keyValue("DEEPGRAM_API_KEY")?.trim());
 	if (!dictationRoutingValid || !present || selectedDictationEngine(settings?.dictation?.engine, present) !== "deepgram") return;
-	return deepgramListenUrl(resolveSettings(settings).dictation.language);
+	return deepgramListenUrl(language ?? resolveSettings(settings).dictation.language);
 }

@@ -570,6 +570,13 @@ export const chatStore: ChatStore = {
 		writeChat(record, true);
 		emit("chats-changed", {});
 	},
+	saveSpokenLanguage(id, language) {
+		const record = getStoredChat(id);
+		if (!record) throw new Error("Session no longer available.");
+		record.spokenLanguage = language;
+		writeChat(record, true);
+		emit("chats-changed", {});
+	},
 	saveTargetDate(id, date) {
 		const record = getStoredChat(id);
 		if (!record) throw new Error("Session no longer available.");

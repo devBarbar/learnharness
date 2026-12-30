@@ -153,6 +153,7 @@ Usage, images, plan state and side conversations are session-owned records.
 export interface ChatRecord {
     targetDate?: string | null;
     teaching?: import("../teaching-method.ts").TeachingSetting;
+    spokenLanguage?: "de" | "en";
     lessonSources?: import("../source-organization.ts").LessonSource[];
     id: string;
     course?: import("./research-course.ts").CourseBinding;
@@ -178,6 +179,7 @@ export interface ChatRecord {
 
 - [targetDate](#chatrecord-targetdate)
 - [teaching](#chatrecord-teaching)
+- [spokenLanguage](#chatrecord-spokenlanguage)
 - [lessonSources](#chatrecord-lessonsources)
 - [id](#chatrecord-id)
 - [course](#chatrecord-course)
@@ -209,6 +211,14 @@ Session-local preference. Trial assignments live on the starting verdict.
 
 ```ts
 teaching?: import("../teaching-method.ts").TeachingSetting;
+```
+
+### ChatRecord spokenLanguage
+
+The language dictated in this session. Absent until the learner picks one or first dictates here.
+
+```ts
+spokenLanguage?: "de" | "en";
 ```
 
 ### ChatRecord lessonSources

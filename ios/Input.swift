@@ -278,6 +278,23 @@ struct MicButton: View {
     }
 }
 
+/// The language of this session's dictation. A tap goes between German and English.
+struct LanguageSwitch: View {
+    let language: String
+    let choose: (String) -> Void
+    private var next: String { language.hasPrefix("de") ? "en" : "de" }
+
+    var body: some View {
+        Button { choose(next) } label: {
+            Text(language == "multi" ? "Auto" : String(language.prefix { $0 != "-" }).uppercased())
+                .font(.footnote.weight(.semibold)).lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xLarge)
+        }
+        .accessibilityLabel("Dictation language")
+        .accessibilityValue(language == "multi" ? "Automatic" : Locale(identifier: "en").localizedString(forIdentifier: language) ?? language)
+        .accessibilityHint(next == "de" ? "Switches to German" : "Switches to English")
+    }
+}
+
 struct DraftTools: View {
     @Binding var draft: String
     @Binding var working: Bool
