@@ -28,6 +28,7 @@ const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog, 
 const { expandAppWindow } = require("./window-expansion.cjs");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { attachContextMenu } = require("./context-menu.cjs");
+const { recoverPage } = require("./page-recovery.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
@@ -411,6 +412,7 @@ function createWindow(url, beforeLoad) {
 	});
 	attachContextMenu(win, { Menu });
 
+	recoverPage(win, { log });
 	beforeLoad?.(win);
 	void win.loadURL(url);
 	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
