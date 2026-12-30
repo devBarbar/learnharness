@@ -61,7 +61,7 @@ The + beside the draft opens handwriting and text import. Import text from a UTF
 
 ## Session progress
 
-Tap the chart in a lesson to check your progress or take a due check. **Take the check** also works while a question is open. The question is [set aside](getting-started.md#what-to-do-next) and comes back afterwards. If the target date has passed, tap **Keep reviewing without a date** to go on. Today offers a due check on its card. In **Progress**, choose a subject, a session and then a topic to see dated attempts, credit, confidence when available, and change since the first independent attempt. The Mac calculates these from your saved answers and tutor feedback. [How checks work](getting-started.md#session-progress).
+Tap the chart in a lesson to check your progress, pause or resume the lesson in **Continue learning**, or take a due check. **Take the check** also works while a question is open. The question is [set aside](getting-started.md#what-to-do-next) and comes back afterwards. If the target date has passed, tap **Keep reviewing without a date** to go on. Today offers a due check on its card. In **Progress**, choose a subject, a session and then a topic to see dated attempts, credit, confidence when available, and change since the first independent attempt. The Mac calculates these from your saved answers and tutor feedback. [How checks work](getting-started.md#session-progress).
 
 Under **Teaching experiment**, use the **Method** menu to [compare teaching methods](getting-started.md#compare-teaching-methods) or choose the approach you want for new topics. The selection follows this session between iPhone, iPad and desktop.
 

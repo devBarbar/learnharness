@@ -26,9 +26,10 @@ precondition(old.sessions == nil && old.cards == nil && old.sky == nil && old.ne
 let payload = #"""
 {"concepts":[],"timeline":[],"mix":[],"confident":0,"misses":0,
 "next":[{"kind":"check","id":"a","label":"Final check","title":"Rates","lesson":"Pharmacokinetics","reason":"Last study day","note":"Set aside","question":"q","action":"Take the check"},
+{"kind":"practice","id":"a","label":"Mixed practice","title":"Rates","reason":"Mix 4 saved ideas","action":"Start practice"},
 {"kind":"reasoning","label":"Reasoning review","title":"Connect ideas","reason":"4 ready","action":"Start review"}],
 "cards":{"reviews":5,"rated":2,"active":4,"again":1},
-"sessions":[{"id":"a","title":"Rates","targetDate":"2027-02-01","targetReached":false,"rated":1,"delayed":1,"independent":0,"score":0,"confidence":80,
+"sessions":[{"id":"a","title":"Rates","paused":true,"targetDate":"2027-02-01","targetReached":false,"rated":1,"delayed":1,"independent":0,"score":0,"confidence":80,
 "next":{"label":"Final check","reason":"Last study day","title":"Rates","ready":false,"followUp":true,"due":1790000000000},
 "topics":[{"id":"t","title":"Rates","checks":2,"attempts":[
 {"id":"c","kind":"One-week check","result":"missed","at":1788000000000,"confidence":80,"score":0,"change":-25,"elapsed":7,"gap":1432},
@@ -36,8 +37,8 @@ let payload = #"""
 """#
 let history = try decoder.decode(StudyHistory.self, from: Data(payload.utf8))
 let session = history.sessions!.first!
-precondition(history.next?.map(\.kind) == ["check", "reasoning"] && history.next?.first?.question == "q" && history.next?.last?.id == nil)
-precondition(session.teaching == nil && session.efficiency == nil && history.efficiency == nil)
+precondition(history.next?.map(\.kind) == ["check", "practice", "reasoning"] && history.next?.first?.question == "q" && history.next?.last?.id == nil)
+precondition(session.paused == true && session.teaching == nil && session.efficiency == nil && history.efficiency == nil)
 var lesson = (try JSONSerialization.jsonObject(with: Data(payload.utf8)) as! [String: Any])["sessions"] as! [[String: Any]]
 let measured: [String: Any] = ["topics": 1, "answers": 4, "gain": -20, "timedAnswers": 4, "timedTopics": 1,
                                "timedMs": 480000, "perTen": -50, "perHour": -150]

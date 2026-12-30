@@ -295,6 +295,27 @@ export function timeAgo(iso: string, now = new Date()): string {
 	return `${date.getFullYear()}-${mm}-${dd}`;
 }
 
+export async function toggleSessionPaused(
+	chatId: string,
+	paused: boolean,
+	fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+	try {
+		const res = await fetchImpl("/api/study", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ id: chatId, action: "set-paused", paused }),
+		});
+		if (!res.ok) {
+			const body = await res.json().catch(() => ({})) as { error?: string };
+			return { ok: false, error: body.error ?? "Couldn’t update this lesson. Try again." };
+		}
+		return { ok: true };
+	} catch {
+		return { ok: false, error: "Couldn’t update this lesson — network error." };
+	}
+}
+
 /** The row's second line: the state when a state exists (waiting/working),
  *  otherwise just how long ago. The message count is DROPPED (owner,
  *  typography round 5): it informed no decision — clutter. messageCount
@@ -302,11 +323,12 @@ export function timeAgo(iso: string, now = new Date()): string {
  *  ever wanted. */
 function sessionMeta(chat: ChatListItem): string {
 	if (chat.compacting) return `Compacting context · ${timeAgo(chat.updatedAt)}`;
+	if (chat.busy) return "Working…";
+	if (chat.paused) return `Paused · ${timeAgo(chat.updatedAt)}`;
 	if (chat.pendingQuestion) return `Waiting for input · ${timeAgo(chat.updatedAt)}`;
 	if ((chat.kind ?? "teach") === "practice" && chat.pendingProblem) {
 		return `Problem waiting · ${timeAgo(chat.updatedAt)}`;
 	}
-	if (chat.busy) return "Working…";
 	return timeAgo(chat.updatedAt);
 }
 
@@ -1124,6 +1146,31 @@ function SessionsSidebar() {
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent">
 							Move to folder…
 						</button>
+						{(() => {
+							const target = chats?.find((c) => c.id === ctxChatId);
+							if (!target || target.kind === "practice" || target.course) return null;
+							const nextPaused = !target.paused;
+							return (
+								<button
+									type="button"
+									data-testid="ctx-pause"
+									onClick={() => {
+										const chatId = ctxChatId;
+										setCtxChatId(null);
+										void toggleSessionPaused(chatId, nextPaused).then((result) => {
+											if (!result.ok) {
+												reportFolderFailure(result.error);
+												return;
+											}
+											setChats((prev) => prev?.map((c) => c.id === chatId ? { ...c, paused: nextPaused || undefined } : c) ?? prev);
+										});
+									}}
+									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+								>
+									{target.paused ? "Resume in Next" : "Pause in Next"}
+								</button>
+							);
+						})()}
 						{/* Export as Markdown (owner, release polish 2026-10-06): the
 					    session-markdown engine's user-facing debut — same-origin
 						    anchor download; the route's Content-Disposition names the

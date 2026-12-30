@@ -14,7 +14,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, timeAgo } from "../components/sidebar.tsx";
+import { SessionRow, timeAgo, toggleSessionPaused } from "../components/sidebar.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
@@ -175,5 +175,27 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 	it("a practice row with a posed problem says the problem is waiting", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
+	});
+
+	it("a paused teaching row shows Paused in meta, while Working takes priority when busy", () => {
+		assert.match(render(item({ paused: true, pendingQuestion: true })), /Paused ·/);
+		const busyPaused = render(item({ paused: true, busy: true }));
+		assert.match(busyPaused, /Working…/);
+		assert.doesNotMatch(busyPaused, /Paused ·/);
+	});
+
+	it("toggleSessionPaused sends set-paused and surfaces HTTP and network errors", async () => {
+		const calls: unknown[] = [];
+		const ok = await toggleSessionPaused("chat_1", true, (async (_url: unknown, init?: RequestInit) => {
+			calls.push(JSON.parse(String(init?.body)));
+			return Response.json({ id: "chat_1", paused: true });
+		}) as typeof fetch);
+		assert.deepEqual(ok, { ok: true });
+		assert.deepEqual(calls, [{ id: "chat_1", action: "set-paused", paused: true }]);
+		const httpErr = await toggleSessionPaused("chat_1", false, (async () => Response.json({ error: "Wait for the tutor to finish, then try again." }, { status: 409 })) as unknown as typeof fetch);
+		assert.deepEqual(httpErr, { ok: false, error: "Wait for the tutor to finish, then try again." });
+		const netErr = await toggleSessionPaused("chat_1", true, (async () => { throw new Error("offline"); }) as unknown as typeof fetch);
+		assert.equal(netErr.ok, false);
+		assert.match((netErr as { error: string }).error, /network error/i);
 	});
 });

@@ -467,3 +467,30 @@ test("a skipped, repeated or unscorable follow-up changes spacing without revoki
 		assert.equal(next?.stage, "apply");
 	}
 });
+
+test("pausing and resuming from Session progress toggles the check affordance cleanly", async () => {
+	let current = { ...sessionProgress(chat, [cold, guided, apply], 9 * day), open: undefined };
+	const puts: unknown[] = [];
+	const f = await mountPluginChrome({ activate() {} }, <SessionEvidenceButton chatId={chat.id} unsent={() => undefined} />, { pathname: "/", fetch: async (_url, init) => {
+		if (init?.method !== "PUT") return Response.json(current);
+		const body = JSON.parse(String(init.body)) as { paused?: boolean };
+		puts.push(body);
+		current = { ...current, paused: body.paused ? true : undefined };
+		return Response.json(current);
+	} });
+	try {
+		const dialog = document.querySelector("dialog")!;
+		dialog.showModal = () => { dialog.open = true; };
+		const press = (name: string) => f.click(Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === name)!);
+		await f.click(document.querySelector<HTMLButtonElement>('button[aria-label="Session progress"]')!);
+		assert.match(dialog.textContent!, /Included in Continue learning/);
+		assert.ok(Array.from(dialog.querySelectorAll("button")).some(b => b.textContent === "Take the check"));
+		await press("Pause in Next");
+		assert.deepEqual(puts[0], { id: chat.id, action: "set-paused", paused: true });
+		assert.match(dialog.textContent!, /Paused in Continue learning/);
+		assert.ok(!Array.from(dialog.querySelectorAll("button")).some(b => b.textContent === "Take the check"));
+		await press("Resume in Next");
+		assert.deepEqual(puts[1], { id: chat.id, action: "set-paused", paused: false });
+		assert.ok(Array.from(dialog.querySelectorAll("button")).some(b => b.textContent === "Take the check"));
+	} finally { await f.close(); }
+});

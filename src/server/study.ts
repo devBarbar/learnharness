@@ -5,9 +5,9 @@ import { projectSessionEvidence } from "../core/session-evidence.ts";
 import { efficiency } from "../core/learning-efficiency.ts";
 import { cardProgress, sessionProgress, type CardProgress, type SessionProgress } from "../core/session-progress.ts";
 import { getGraph } from "../core/graph.ts";
-import { chainsForSelection, formatChainLine } from "../core/chains.ts";
+import { chainsForSelection, formatChainLine, resolveTargetId } from "../core/chains.ts";
 import { newGraphContextMessage } from "../core/native-messages.ts";
-import { claimKey, studyObservations, studyReport, type Observation } from "../core/study.ts";
+import { claimKey, MIXED_PRACTICE_PROMPT, practiceConceptTouches, studyObservations, studyReport, type Observation, type PracticeConceptTouch } from "../core/study.ts";
 import { goalAssessments } from "./performance.ts";
 import { stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
@@ -24,7 +24,7 @@ import { performanceStoreStatKey } from "../store/performance.ts";
 import { fileStatKey, globalCache } from "../store/fs-cache.ts";
 
 import { getPluginHost } from "./plugins.ts";
-import { reviewDay, type ReviewFocus } from "../core/spaced-reasoning.ts";
+import { reviewDay, mixedPracticeAttempt, type MixedPracticeAttempt, type ReviewFocus } from "../core/spaced-reasoning.ts";
 import { nextReport } from "./next-step.ts";
 
 interface CardWorkResult {
@@ -108,8 +108,8 @@ export async function nextUp() {
 		return cache.value;
 	}
 	const { recent, dueCards } = await cardWork();
-	const { report, checks } = studyWork(recent);
-	const value = { next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0) };
+	const { report, checks, mixed, practiceTouches } = studyWork(recent);
+	const value = { next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0, { concepts: report.concepts, timeline: report.timeline, mixed, practiceTouches }) };
 	if (canCache) {
 		cache.key = key;
 		cache.expiresAt = earliestFutureDue(report.sessions, now);
@@ -158,7 +158,7 @@ export async function todayHistoryJson(): Promise<string> {
 async function computeTodayHistory() {
 	const { recent, cards, dueCards } = await cardWork();
 	const sources: SkySource[] = [];
-	const { report, graph, events, checks } = studyWork(recent, sources);
+	const { report, graph, events, checks, mixed, practiceTouches } = studyWork(recent, sources);
 	const organization = libraryFolders(), filed = filedSources(organization);
 	// Imported notes have no session.
 	for (const s of stores.graphStore.readSources()) sources.push({ id: s.id, kind: "notes", created: Date.parse(s.importedAt),
@@ -167,7 +167,7 @@ async function computeTodayHistory() {
 		const { subject, path } = filed.get(source.id) ?? {};
 		if (subject && path) source.subject = { id: subject, name: path[0]! };
 	}
-	return { ...report, cards, next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0), sky: buildSky(graph, sources, events, Date.now()),
+	return { ...report, cards, next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0, { concepts: report.concepts, timeline: report.timeline, mixed, practiceTouches }), sky: buildSky(graph, sources, events, Date.now()),
 		folders: Object.fromEntries(sources.flatMap(s => filed.has(s.id) ? [[s.id, filed.get(s.id)!]] : [])) };
 }
 
@@ -186,14 +186,21 @@ export function studyHistory(recent = new Set<string>()) {
 	return studyWork(recent).report;
 }
 
+export function studyMixedContext() {
+	const { report, mixed, practiceTouches } = studyWork(new Set());
+	return { sessions: report.sessions, titles: report.titles, concepts: report.concepts, timeline: report.timeline, mixed, practiceTouches };
+}
+
 function studyWork(recent: Set<string>, sources?: SkySource[]) {
 	const checks: Check[] = [];
 	const sessions: SessionProgress[] = [];
-	const { graph, events, lessons, titles } = studyEvidence(checks, sessions, sources);
+	const mixed: MixedPracticeAttempt[] = [];
+	const practiceTouches = new Map<string, number>();
+	const { graph, events, lessons, titles } = studyEvidence(checks, sessions, sources, mixed, practiceTouches);
 	// An old lesson awaiting its first sample must not bury an overdue follow-up.
 	const due = (session: SessionProgress) => session.next?.ready && session.next.followUp ? session.next.due : Infinity;
 	sessions.sort((a,b) => due(a) - due(b) || b.updatedAt.localeCompare(a.updatedAt));
-	return { graph, events, checks, report: { ...studyReport(graph.nodes, graph.chains, events, lessons, recent),
+	return { graph, events, checks, mixed, practiceTouches, report: { ...studyReport(graph.nodes, graph.chains, events, lessons, recent),
 		retention: retentionReport(checks), efficiency: efficiency(sessions.map(s => s.efficiency)), titles, sessions } };
 }
 
@@ -206,7 +213,7 @@ export function checkFocus(events: Observation[], conclusion: string, since: num
 	return check?.correct === false && check.focus ? check.focus : fallback;
 }
 
-export function studyEvidence(checks?: Check[], sessions?: SessionProgress[], sources?: SkySource[]) {
+export function studyEvidence(checks?: Check[], sessions?: SessionProgress[], sources?: SkySource[], mixedAttempts?: MixedPracticeAttempt[], practiceTouches?: Map<string, number>) {
 	const now = Date.now();
 	const graph = getGraph(stores.graphStore);
 	const nodes = new Map(graph.nodes.map(n => [n.id, n]));
@@ -228,25 +235,38 @@ export function studyEvidence(checks?: Check[], sessions?: SessionProgress[], so
 	const events: Observation[] = [];
 	const lessons = new Set<string>();
 	const titles: Record<string, string> = Object.create(null);
-	const perChatCache = globalCache<Map<string, { fileKey: string; evidence: ReturnType<typeof projectSessionEvidence>; checks: Check[] }>>("study-chat-evidence", () => new Map());
+	const perChatCache = globalCache<Map<string, { fileKey: string; evidence: ReturnType<typeof projectSessionEvidence>; checks: Check[]; mixed?: MixedPracticeAttempt; touches: PracticeConceptTouch[] }>>("study-chat-evidence", () => new Map());
 	stores.chatStore.listChats(record => {
 		const messages = projectNativePoseMessages(record);
 		const chat = { ...record, messages };
 		const fileKey = messages === record.messages ? getChatFileKey(record.id) : null;
 		let evidence: ReturnType<typeof projectSessionEvidence>;
 		let history: Check[];
+		let mixed: MixedPracticeAttempt | undefined;
+		let touches: PracticeConceptTouch[];
 		const cached = fileKey !== null ? perChatCache.get(record.id) : undefined;
 		if (cached && cached.fileKey === fileKey) {
 			evidence = cached.evidence;
 			history = checks && record.kind !== "practice" ? cached.checks : [];
+			mixed = cached.mixed;
+			touches = cached.touches;
 		} else {
 			evidence = projectSessionEvidence(chat);
 			const computedChecks = record.kind !== "practice" ? lessonChecks(chat, evidence?.events ?? [], true) : [];
+			mixed = record.kind === "practice" ? mixedPracticeAttempt(record.id, messages, record.sideChats, evidence) : undefined;
+			touches = record.kind === "practice" ? practiceConceptTouches(chat, evidence) : [];
 			if (fileKey !== null) {
 				if (perChatCache.size > 256) perChatCache.clear();
-				perChatCache.set(record.id, { fileKey, evidence, checks: computedChecks });
+				perChatCache.set(record.id, { fileKey, evidence, checks: computedChecks, mixed, touches });
 			}
 			history = checks && record.kind !== "practice" ? computedChecks : [];
+		}
+		if (mixed && mixedAttempts) mixedAttempts.push(mixed);
+		if (practiceTouches && touches.length) {
+			for (const t of touches) for (const raw of t.targets) {
+				const id = resolveTargetId(raw, graph.nodes) ?? raw;
+				practiceTouches.set(id, Math.max(practiceTouches.get(id) ?? 0, t.at));
+			}
 		}
 		if (sources) {
 			const active = new Set(chat.tree?.nodes.map(n => n.id));
@@ -279,13 +299,13 @@ export function studyEvidence(checks?: Check[], sessions?: SessionProgress[], so
 export function studySelection(ids: unknown, practice = false) {
 	if (!Array.isArray(ids) || !ids.length || ids.length > 64 || new Set(ids).size !== ids.length) return;
 	const { nodes } = getGraph(stores.graphStore);
-	const selection = nodes.filter(n => ids.includes(n.id));
-	if (selection.length !== ids.length) return;
 	const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+	const selection = ids.map(id => typeof id === "string" ? byId[id] : undefined).filter((n): n is NonNullable<typeof n> => !!n);
+	if (selection.length !== ids.length) return;
 	const lines = chainsForSelection(selection, stores.graphStore.readChains()).map(c => formatChainLine(c, byId));
 	const marker = newGraphContextMessage(selection.map(({ id, name, statement }) => ({ id, name, statement })), lines);
 	if (practice) {
-		const next = selection.length > 1 ? "Give me cumulative practice across these ideas. Mix methods without naming them and start with a gap in my previous work."
+		const next = selection.length > 1 ? MIXED_PRACTICE_PROMPT
 			: "Give me a fresh problem. " + (studyHistory().concepts.find(c => c.id === selection[0]!.id)?.next ?? "");
 		marker.details = { ...marker.details as object, starter: next };
 		marker.content += "\n[Prepared practice goal] " + next + " Follow the learner's actual message if they change direction.";

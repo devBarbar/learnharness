@@ -1,7 +1,8 @@
 import type { ChatRecord } from "./contracts/chat.ts";
-import { independentVerdict, isReadingRequest, practiceHelp } from "./practice-evidence.ts";
+import { independentVerdict, isReadingRequest, practiceEvidence, practiceHelp } from "./practice-evidence.ts";
 import type { GraphChain, GraphNode } from "./contracts/graph.ts";
 import { activeProblemOf, newGraphContextMessage, sendToUserText, type LhMessage } from "./native-messages.ts";
+import { projectSessionEvidence, type SessionEvidence } from "./session-evidence.ts";
 
 // Each scheduled attempt is a single practice session. Its frozen context and
 // acknowledged verdict are the ledger, including after a crash or compaction.
@@ -29,6 +30,80 @@ export function reasoningTarget(messages: readonly LhMessage[]): ReasoningTarget
 	const first = messages[0];
 	if (first?.role !== "custom" || first.customType !== "graph-context") return;
 	return (first.details as { reasoning?: ReasoningTarget } | undefined)?.reasoning;
+}
+
+export interface MixedPracticeTarget {
+	lessonId: string;
+}
+
+export interface MixedPracticeAttempt {
+	chatId: string;
+	lessonId: string;
+	startedAt: number;
+	concludedAt?: number;
+	dismissedAt?: number;
+}
+
+export function mixedPracticeTarget(messages: readonly LhMessage[]): MixedPracticeTarget | undefined {
+	const first = messages[0];
+	if (first?.role !== "custom" || first.customType !== "graph-context") return;
+	const mixed = (first.details as { mixedPractice?: unknown } | undefined)?.mixedPractice as { lessonId?: unknown } | undefined;
+	return typeof mixed?.lessonId === "string" && mixed.lessonId ? { lessonId: mixed.lessonId } : undefined;
+}
+
+export function mixedPracticeAttempt(
+	chatId: string,
+	messages: readonly LhMessage[],
+	sideChats?: ChatRecord["sideChats"],
+	precomputedEvidence?: SessionEvidence | null,
+): MixedPracticeAttempt | undefined {
+	const target = mixedPracticeTarget(messages);
+	if (!target) return;
+	const startedAt = messages[0]!.timestamp;
+	let concludedAt: number | undefined;
+	let dismissedAt: number | undefined;
+	const chatStub = { id: chatId, kind: "practice" as const, title: "", createdAt: "", updatedAt: "", messages: messages as LhMessage[], sideChats };
+	const evidence = precomputedEvidence !== undefined ? precomputedEvidence : projectSessionEvidence(chatStub);
+	const evaluatedConcludes = new Map<string, boolean>();
+	if (evidence) {
+		for (const e of evidence.events) {
+			if (e.kind !== "outcome" || !e.verdictPosition) continue;
+			const reply = messages[e.verdictPosition.messageIndex];
+			const block = reply?.role === "assistant" ? reply.content[e.verdictPosition.partIndex] : undefined;
+			if (block?.type !== "toolCall" || block.name !== "conclude") continue;
+			const assessment = practiceEvidence(chatStub, evidence, e, false);
+			if (assessment) evaluatedConcludes.set(block.id, assessment.skipped);
+		}
+	}
+	const concludeArgs = new Map<string, Record<string, unknown>>();
+	for (const m of messages) {
+		if (m.role === "assistant") {
+			for (const b of m.content) {
+				if (b.type === "toolCall" && b.name === "conclude") concludeArgs.set(b.id, b.arguments ?? {});
+			}
+		} else if (m.role === "toolResult" && m.toolName === "conclude" && !m.isError) {
+			const args = concludeArgs.get(m.toolCallId);
+			const outcome = (m.details as { outcome?: unknown } | undefined)?.outcome ?? args?.outcome;
+			if (outcome === "dismissed") {
+				// Synthetic dismissal acknowledgements never count as finished tests and must not overwrite the original dismissal day.
+				if (dismissedAt === undefined) dismissedAt = m.timestamp;
+			} else if (outcome === "movedOn" && (evaluatedConcludes.has(m.toolCallId)
+				? evaluatedConcludes.get(m.toolCallId)
+				: !args?.rung && !args?.missClass && !args?.retest)) {
+				// A clean unassisted movedOn skip consumes today's offer without counting as a finished test or triggering cooldown.
+				dismissedAt = Math.max(dismissedAt ?? 0, m.timestamp);
+			} else {
+				concludedAt = Math.max(concludedAt ?? 0, m.timestamp);
+			}
+		} else if (m.role === "custom" && m.customType === "problem-dismissed") {
+			dismissedAt = Math.max(dismissedAt ?? 0, m.timestamp);
+		}
+	}
+	return {
+		chatId, lessonId: target.lessonId, startedAt,
+		...(concludedAt !== undefined && { concludedAt }),
+		...(dismissedAt !== undefined && { dismissedAt }),
+	};
 }
 
 export function practiceGoal(messages: readonly LhMessage[]) {

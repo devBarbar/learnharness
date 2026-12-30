@@ -584,6 +584,14 @@ export const chatStore: ChatStore = {
 		writeChat(record, true);
 		emit("chats-changed", {});
 	},
+	savePaused(id, paused) {
+		const record = getStoredChat(id);
+		if (!record) throw new Error("Session no longer available.");
+		if (paused) record.paused = true;
+		else delete record.paused;
+		writeChat(record, true);
+		emit("chats-changed", {});
+	},
 	renameChat,
 	fileChat,
 	deleteChat,

@@ -100,12 +100,33 @@ export function EditSessionTarget({ session, saved }: { session: SessionProgress
 		} catch (e) { setError((e as Error).message); }
 		finally { setSaving(false); }
 	}
+	async function togglePaused() {
+		if (saving) return;
+		setSaving(true);
+		setError("");
+		try {
+			const nextPaused = !session.paused;
+			const updated = await put(session, { action: "set-paused", paused: nextPaused });
+			if (Boolean(updated.paused) !== nextPaused) throw new Error("Couldn’t save. Please retry.");
+			saved(updated);
+		} catch (e) { setError((e as Error).message); }
+		finally { setSaving(false); }
+	}
 	return <div className="mb-4 border-b pb-3">
 		<SessionTarget value={date} change={v => { setError(""); setDate(v); }} disabled={saving} />
 		{date !== (session.targetDate ?? "") && <button type="button" disabled={saving}
 			className="rounded-lg bg-primary px-3 py-1.5 text-primary-foreground" onClick={() => save()}>
 			{saving ? "Saving…" : date ? "Update schedule" : "Remove deadline"}
 		</button>}
+		<div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+			<span className="text-muted-foreground">
+				{session.paused ? "Paused in Continue learning" : "Included in Continue learning"}
+			</span>
+			<button type="button" disabled={saving} onClick={() => void togglePaused()}
+				className="rounded-lg border px-2.5 py-1 font-medium hover:bg-muted disabled:opacity-60">
+				{session.paused ? "Resume in Next" : "Pause in Next"}
+			</button>
+		</div>
 		{session.teaching && <TeachingExperiment report={session.teaching} choose={save} disabled={saving || date !== (session.targetDate ?? "")} />}
 		{saving && <p role="status">Saving…</p>}
 		{error && <p role="alert">{error}</p>}

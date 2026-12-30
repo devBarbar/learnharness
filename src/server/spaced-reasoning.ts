@@ -49,7 +49,7 @@ export function reasoningLibrary() {
 			}
 			return record.messages;
 		});
-		const teaching = new Set(chats.filter(c => c.kind === "teach").map(c => c.id));
+		const teaching = new Set(chats.filter(c => c.kind === "teach" && !c.paused).map(c => c.id));
 		// A repeated assertion may have a different raw id. Use the same first
 		// assertion identity and union of provenance as the lesson graph.
 		const assertions = stores.graphStore.readChains();

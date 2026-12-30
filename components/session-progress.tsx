@@ -22,7 +22,8 @@ function SessionResults({ session, saved, start, starting }: { session: SessionP
 			<p className="font-semibold">{next.label} · {next.ready ? "Ready" : new Date(next.due).toLocaleString()}</p>
 			<p>{next.title}</p>
 			{next.reason && <p className="mt-1 text-xs text-muted-foreground">{next.reason}</p>}
-			{next.ready && (open === "failed" ? <p className="mt-1">Your last answer is still waiting for feedback. Get that first.</p>
+			{next.ready && (session.paused ? <p className="mt-1 text-xs text-muted-foreground">Paused in Continue learning. Resume above to take scheduled checks.</p>
+				: open === "failed" ? <p className="mt-1">Your last answer is still waiting for feedback. Get that first.</p>
 				: open === "check" ? <p className="mt-1">This session has a check open. Answer it first.</p>
 				: !start ? <p className="mt-1 text-xs">Continue in the session first.</p> : <>
 					{open === "question" && <p className="mt-1">{setAsideNote}</p>}

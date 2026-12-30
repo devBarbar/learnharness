@@ -152,6 +152,7 @@ Usage, images, plan state and side conversations are session-owned records.
 ```ts
 export interface ChatRecord {
     targetDate?: string | null;
+    paused?: boolean;
     teaching?: import("../teaching-method.ts").TeachingSetting;
     spokenLanguage?: "de" | "en";
     lessonSources?: import("../source-organization.ts").LessonSource[];
@@ -178,6 +179,7 @@ export interface ChatRecord {
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [targetDate](#chatrecord-targetdate)
+- [paused](#chatrecord-paused)
 - [teaching](#chatrecord-teaching)
 - [spokenLanguage](#chatrecord-spokenlanguage)
 - [lessonSources](#chatrecord-lessonsources)
@@ -203,6 +205,14 @@ Session target as YYYY-MM-DD. Explicit null clears a date from the opening conve
 
 ```ts
 targetDate?: string | null;
+```
+
+### ChatRecord paused
+
+Excluded from Continue learning (rotation, due checks, reviews, mixed practice) until resumed.
+
+```ts
+paused?: boolean;
 ```
 
 ### ChatRecord teaching
@@ -421,6 +431,7 @@ export interface ChatSummary {
     createdAt: string;
     updatedAt: string;
     kind: ChatKind;
+    paused?: boolean;
     messageCount: number;
     phase: Phase3;
     pendingQuestion: boolean;
@@ -439,6 +450,7 @@ export interface ChatSummary {
 - [createdAt](#chatsummary-createdat)
 - [updatedAt](#chatsummary-updatedat)
 - [kind](#chatsummary-kind)
+- [paused](#chatsummary-paused)
 - [messageCount](#chatsummary-messagecount)
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
@@ -481,6 +493,14 @@ Normalized kind (absent record field reads as teach).
 
 ```ts
 kind: ChatKind;
+```
+
+### ChatSummary paused
+
+Excluded from Continue learning until resumed.
+
+```ts
+paused?: boolean;
 ```
 
 ### ChatSummary messageCount

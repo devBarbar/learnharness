@@ -163,3 +163,62 @@ export function studyReport(nodes: GraphNode[], chains: GraphChain[], observatio
 }
 
 export type StudyReport = ReturnType<typeof studyReport> & { titles: Record<string, string> };
+
+export const MIXED_PRACTICE_PROMPT = "Give me cumulative practice across these ideas. Mix methods without naming them and start with a gap in my previous work.";
+
+export interface PracticeConceptTouch {
+	at: number;
+	targets: string[];
+}
+
+/** Collects all targeted concept IDs for each non-skipped concluded practice
+ * problem, including multi-target problems whose mastery attribution stays
+ * empty in `Observation.concepts`. Used for Mixed Practice cooldowns only. */
+export function practiceConceptTouches(chat: ChatRecord, precomputedEvidence?: SessionEvidence | null): PracticeConceptTouch[] {
+	if (chat.kind !== "practice") return [];
+	const evidence = precomputedEvidence !== undefined ? precomputedEvidence : projectSessionEvidence(chat);
+	if (!evidence) return [];
+	const target = reasoningTarget(chat.messages);
+	const wholeTask = practiceGoal(chat.messages)?.kind === "attempt";
+	const review = reasoningAttempt(chat.id, chat.messages, chat.sideChats);
+	const touches: PracticeConceptTouch[] = [];
+	for (const e of evidence.events) {
+		if (!e.pose || !e.atMs || e.dismissed || e.dontKnow) continue;
+		if (e.kind !== "outcome" || !e.outcome || !["solved", "solvedWithHints", "movedOn", "surrendered"].includes(e.outcome)) continue;
+		if (review && (!review.result || review.result.outcome === "skipped")) continue;
+		const pose = chat.messages[e.pose.messageIndex];
+		if (pose?.role !== "assistant") continue;
+		const block = pose.content[e.pose.partIndex];
+		if (block?.type !== "toolCall") continue;
+		const assessment = practiceEvidence(chat, evidence, e, !!target?.unaidedOpening || wholeTask);
+		if (!assessment || (!review && assessment.skipped) || (!assessment.submitted && !review && (e.outcome === "solved" || e.outcome === "solvedWithHints"))) continue;
+		const args = block.arguments;
+		const ids = Array.isArray(args.target) ? args.target.filter((id): id is string => typeof id === "string") : [];
+		const targets = target ? [...new Set([...target.targets, ...ids])] : ids;
+		if (targets.length) touches.push({ at: e.atMs, targets });
+	}
+	return touches;
+}
+
+/** Selects up to 6 interleaved concepts from a single teaching lesson,
+ * preferring higher-priority gaps and related ideas. Falls back to all
+ * lesson concepts if excluding today's seen items leaves fewer than two. */
+export function pickLessonMix(
+	concepts: readonly StudyReport["concepts"][number][],
+	lessonId: string,
+	seen: ReadonlySet<string> = new Set(),
+	limit = 6,
+): string[] {
+	const all = concepts.filter(c => c.sources.includes(lessonId));
+	if (all.length < 2) return [];
+	const fresh = all.filter(c => !seen.has(c.id));
+	const pool = fresh.length >= 2 ? fresh : all;
+	const seed = pool[0]!;
+	const related = new Set(seed.related);
+	const mix = new Set<string>([seed.id]);
+	for (const c of [...pool.filter(c => related.has(c.id)), ...pool]) {
+		if (mix.size >= limit) break;
+		mix.add(c.id);
+	}
+	return [...mix];
+}

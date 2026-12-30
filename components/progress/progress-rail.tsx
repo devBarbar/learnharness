@@ -105,18 +105,19 @@ function NextCheck({ session, title, refresh, onSetup }: Pick<RailProps, "refres
 		}
 	}
 	// An open check or an answer without feedback comes first, in the lesson.
-	const ready = next.ready && open !== "check" && open !== "failed";
+	const ready = !session.paused && next.ready && open !== "check" && open !== "failed";
 	return <div className="flex items-center gap-3 rounded-lg bg-card p-3.5">
 		<Mark level="unscored" next size={26} />
 		<div className="min-w-0 flex-1">
-			<p className="font-semibold">{next.label}{next.ready ? " ready" : ""}</p>
+			<p className="font-semibold">{next.label}{next.ready && !session.paused ? " ready" : ""}</p>
 			<p className={quiet + " break-words"}>{next.title}{!next.ready && ". Opens " + when(next.due)}</p>
 			{title && <p className={quiet + " truncate"} title={title}>{title}</p>}
+			{session.paused && <p className={quiet + " mt-1 text-pretty"}>Paused in Continue learning. Open Session progress to resume.</p>}
 			{ready && open === "question" && <p className={quiet + " mt-1 text-pretty"}>{setAsideNote}</p>}
 			{error && <p role="alert" className="mt-1 text-sm text-destructive">{error}</p>}
 		</div>
 		{ready ? <button type="button" disabled={starting} onClick={start} className={primary + " shrink-0"}>{starting ? "Opening…" : "Take the check"}</button>
-			: <Link href={"/chat/" + session.id} className={next.ready ? primary : secondary}>{next.ready ? "Continue" : "Open"}</Link>}
+			: <Link href={"/chat/" + session.id} className={next.ready && !session.paused ? primary : secondary}>{next.ready && !session.paused ? "Continue" : "Open"}</Link>}
 	</div>;
 }
 
@@ -126,9 +127,11 @@ export function bySoonest(sessions: SessionProgress[], sky: Sky | undefined, tod
 	return sessions.map((s, i) => ({ s, i })).sort((a, b) => (left(a.s) === left(b.s) ? 0 : left(a.s) - left(b.s)) || a.i - b.i).map(({ s }) => s);
 }
 
-/** A follow-up that is ready comes first, then the soonest target. */
-const nextOf = (sessions: SessionProgress[], sky: Sky | undefined) =>
-	sessions.find(s => s.next?.ready && s.next.followUp) ?? bySoonest(sessions, sky, new Date()).find(s => s.next);
+/** A follow-up that is ready comes first, then the soonest target. Paused sessions stay muted. */
+const nextOf = (sessions: SessionProgress[], sky: Sky | undefined) => {
+	const active = sessions.filter(s => !s.paused);
+	return active.find(s => s.next?.ready && s.next.followUp) ?? bySoonest(active, sky, new Date()).find(s => s.next);
+};
 
 /** A session in the list of its subject, with one bead for each topic. */
 function SessionRow({ report: { sessions, sky, folders }, id, open }: Pick<RailProps, "report" | "open"> & { id: string }) {

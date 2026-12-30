@@ -1,6 +1,16 @@
 {
 	"versions": [
 		{
+			"version": "1.21",
+			"date": "2026-12-30",
+			"app": true,
+			"points": [
+				"Continue learning now rotates across your active lessons instead of sticking to the last one, with up to two other active lessons below to pick from.",
+				"Pause or resume any lesson from Session progress or the sidebar menu to mute it from Continue learning without losing progress.",
+				"Mixed practice for an active lesson appears automatically on the Next card once it has at least two saved ideas and hasn’t been practised in two days."
+			]
+		},
+		{
 			"version": "1.20",
 			"date": "2026-12-30",
 			"app": true,

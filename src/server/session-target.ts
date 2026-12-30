@@ -62,6 +62,16 @@ export function sessionReport(id: unknown, edit?: unknown, view?: string | null)
 		chat.teaching = { mode, revision: revision + 1 };
 		try { stores.chatStore.saveTeaching(chat.id, chat.teaching); }
 		catch { return reply({ error: "Couldn’t save the method. Try again." }, 500); }
+	} else if (edit && typeof edit === "object" && "action" in edit && edit.action === "set-paused") {
+		const { paused } = edit as { paused?: unknown };
+		if (typeof paused !== "boolean")
+			return reply({ error: "Choose whether to pause this lesson." }, 400);
+		if (isTurnRunning(chat.id) || compactionInFlight(chat.id))
+			return reply({ error: "Wait for the tutor to finish, then try again." }, 409);
+		try { stores.chatStore.savePaused(chat.id, paused); }
+		catch { return reply({ error: "Couldn’t update this lesson. Try again." }, 500); }
+		if (paused) chat.paused = true;
+		else delete chat.paused;
 	} else if (edit !== undefined) {
 		const { targetDate, previous } = edit as { targetDate?: unknown; previous?: unknown } ?? {};
 		if (targetDate !== null && (!validTarget(targetDate) || targetDate <= studyDate(now)))

@@ -345,6 +345,7 @@ export function sessionProgress(chat: ChatRecord, checks: Check[], now: number) 
 		? Math.round(rated.reduce((n,c) => n + c[field]!, 0) / rated.length) : undefined;
 	return {
 		id: chat.id, title: chat.title, updatedAt: chat.updatedAt, studied: studiedAt(chat, checks), topics,
+		...(chat.paused ? { paused: true as boolean } : {}),
 		teaching: methodReport(chat.teaching, trials),
 		efficiency: efficiency(measurements),
 		targetDate: window?.date, finalWindow: window && now < window.final ? window.final : undefined, targetReached: !!window && now >= window.end,

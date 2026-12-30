@@ -277,8 +277,11 @@ private extension [SessionProgress] {
             return x == y ? a.offset < b.offset : x < y
         }.map(\.element)
     }
-    /// A follow-up that is ready comes first.
-    var check: SessionProgress? { first { $0.next?.ready == true && $0.next?.followUp == true } ?? soonest.first { $0.next != nil } }
+    /// A follow-up that is ready comes first. Paused sessions stay muted.
+    var check: SessionProgress? {
+        let active = filter { $0.paused != true }
+        return active.first { $0.next?.ready == true && $0.next?.followUp == true } ?? active.soonest.first { $0.next != nil }
+    }
 }
 
 /// The page's main button, in the ink of the stars.
@@ -389,16 +392,19 @@ private struct NextCheck: View {
     var body: some View {
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 14))
         Panel {
+            let paused = session.paused == true
+            let ready = next.ready && !paused
             layout {
                 HStack(spacing: 14) {
                     SkyMark(level: "unscored", next: true, size: 30)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(next.label + (next.ready ? " ready" : "")).font(.headline)
+                        Text(next.label + (ready ? " ready" : "")).font(.headline)
                         Text(next.title + (next.ready ? "" : ". Opens " + when(next.due))).font(.subheadline).foregroundStyle(.secondary)
                         if let title { Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+                        if paused { Text("Paused in Continue learning. Open Session progress to resume.").font(.caption).foregroundStyle(.secondary) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Button(next.ready ? "Continue" : "Open") { open(session.id) }.buttonStyle(InkButton(filled: next.ready)).fixedSize()
+                Button(ready ? "Continue" : "Open") { open(session.id) }.buttonStyle(InkButton(filled: ready)).fixedSize()
             }
         }
     }

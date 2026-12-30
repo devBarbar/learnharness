@@ -91,6 +91,7 @@ struct Home: View {
     @State private var skippedSources: [String] = []
     @State private var reasoning: ReasoningQueue?
     @State private var starting: NextStep?
+    @State private var openedPractice = Set<String>()
     @State private var openingReview = false
     @State private var startError: String?
     @State private var libraryRequest = 0
@@ -341,7 +342,8 @@ struct Home: View {
                     ProgressPage(route: route, report: report, open: { path.append($0) }, practice: { begin("practice", $0) }, reload: loadStudy)
                 }
                 else {
-                    Conversation(client: client, id: id, opening: opening?.id == id ? opening : nil, practice: lessons?.first { $0.id == id }?.kind == "practice",
+                    Conversation(client: client, id: id, opening: opening?.id == id ? opening : nil,
+                                 practice: openedPractice.contains(id) || lessons?.first { $0.id == id }?.kind == "practice",
                                  canMove: folders != nil, editVersion: editVersion, edit: { editing = $0 }, reload: load,
                                  openLesson: { next in
                                      if let index = path.lastIndex(of: next) { path.removeSubrange((index + 1)...) }
@@ -558,6 +560,10 @@ struct Home: View {
             }
             do {
                 let opened = try await client.send(Created.self, body)
+                if step.kind == "practice" || step.kind == "review" {
+                    openedPractice.insert(opened.id)
+                    await load()
+                }
                 if path.isEmpty { path.append(opened.id) }
             } catch {
                 await loadStudy()
@@ -573,6 +579,7 @@ struct Home: View {
         defer { openingReview = false }
         do {
             let created = try await client.send(Created.self, ["action": "start-reasoning", "token": token])
+            openedPractice.insert(created.id)
             await load()
             if path.isEmpty { path.append(created.id) }
         } catch {

@@ -391,21 +391,22 @@ test("the picture of a saved answer survives a failed mark, more writing and del
 	assert.deepEqual(notebookStore.readImage(id, notebook[0]!.file), png("first"));
 });
 
-test("a check in an old lesson does not become the lesson to continue", async () => {
+test("a check in an old lesson does not count as studying it, so rotation order stays until the learner studies it", async () => {
 	const { nextReport } = await import("../src/server/next-step.ts");
 	const current = lesson([...probed, ...answered("today", now - 60 * minute, {}, 60)]);
 	const old = lesson([...due(), ...answered("just-now", now - minute, { checkpoint: "followup" }, 100)]);
 	const checks = [current, old].flatMap(id => lessonChecks(chatStore.getChat(id)!));
 	const sessions = [current, old].map(id => sessionProgress(chatStore.getChat(id)!, checks.filter(c => c.chatId === id), now));
-	assert.equal(nextReport(sessions, checks, {}).find(s => s.kind === "lesson")?.id, current);
-	// Nor does a first check on something practised there long ago.
+	// `old` was studied 5 days ago (the just-now check doesn't advance studiedAt), so `old` comes first in rotation, followed by `current`.
+	assert.deepEqual(nextReport(sessions, checks, {}).filter(s => s.kind === "lesson").map(s => s.id), [old, current]);
+	// Nor does a first check on something practised long ago advance studiedAt.
 	const practised = lesson([...probed, ...answered("then", now - 9 * day, {}, 60), ...answered("measured", now - minute, { checkpoint: "start" }, 60)]);
 	const more = [...checks, ...lessonChecks(chatStore.getChat(practised)!)];
 	const all = [...sessions, sessionProgress(chatStore.getChat(practised)!, more.filter(c => c.chatId === practised), now)];
-	assert.equal(nextReport(all, more, {}).find(s => s.kind === "lesson")?.id, current);
+	assert.deepEqual(nextReport(all, more, {}).filter(s => s.kind === "lesson").map(s => s.id), [practised, old, current]);
 });
 
-test("through a whole check in an older lesson, the lesson to continue stays the same until the learner goes on there", async () => {
+test("through a whole check in an older lesson, rotation keeps it first until the learner continues studying there", async () => {
 	const { nextReport } = await import("../src/server/next-step.ts");
 	const open = { nodeId: "b", question: "Why does speed double?" };
 	const current = lesson([...probed, ...answered("today", now - 60 * minute, {}, 60)]);
@@ -421,10 +422,12 @@ test("through a whole check in an older lesson, the lesson to continue stays the
 	const started = [...before, put, { id: "u", role: "user", content: checkpointRequest, timestamp: now - 9 * minute } as LhMessage];
 	const check = answered("check", now - 8 * minute, { checkpoint: "followup" }, 100);
 	const back = [...started, ...check, ask("again", now - 6 * minute, open)];
+	// Until the learner actually studies `old`, `old` remains least-recently-studied (2d ago < 60m ago).
 	for (const [step, messages] of Object.entries({ before, generating: started, waiting: [...started, check[0]!], answered: [...started, ...check.slice(0, 2)], graded: [...started, ...check], back }))
-		assert.equal(next(messages), current, step);
-	assert.equal(next([...back, ...answered("again", now - 5 * minute, open, 60).slice(1)]), old);
-	assert.equal(next([...started, ...check, { id: "own", role: "user", content: "Why is that?", timestamp: now - minute } as LhMessage]), old);
+		assert.equal(next(messages), old, step);
+	// Once the learner answers a lesson question or writes in `old`, `old` moves to the back and `current` rotates to the front.
+	assert.equal(next([...back, ...answered("again", now - 5 * minute, open, 60).slice(1)]), current);
+	assert.equal(next([...started, ...check, { id: "own", role: "user", content: "Why is that?", timestamp: now - minute } as LhMessage]), current);
 });
 
 test("a summary never hides an answer that still waits for its feedback", async () => {
@@ -529,4 +532,487 @@ test("the unsent page travels with the question that is set aside", () => {
 		notebook: [attachment], answeredAt: new Date(now).toISOString() } as never);
 	const wire = toLlmMessages([ask("open", now, {}), result] as never, { vision: true, image: () => ({ data: "x", mimeType: "image/png" }) as never });
 	assert.match(JSON.stringify(wire), /"type":"image"/);
+});
+
+test("multi-session rotation prioritizes deadlines then least-recently-studied, and pausing mutes everything cleanly", async () => {
+	const base = { id: "a", title: "OS", updatedAt: "2026-01-01", topics: [] } as unknown as SessionProgress;
+	const sess = (id: string, title: string, studied: number, over: object = {}) => ({ ...base, id, title, studied, ...over }) as SessionProgress;
+	const sessions = [
+		sess("os", "Operating Systems", now - minute),
+		sess("dm", "Discrete Math", now - 4 * day),
+		sess("afd", "AfD", now - 2 * day),
+		sess("exam", "Exam Prep", now - 10 * minute, { targetDate: "2027-01-15" }),
+	];
+	const lessons = sessions.map(s => ({ id: s.id, title: s.title, waiting: false, studied: s.studied }));
+	// Deadline first, then least-recently-studied (dm 4d ago, then afd 2d ago); 3 slots total.
+	assert.deepEqual(
+		nextSteps({ sessions, lessons, now }).map(s => `${s.kind}:${s.id}`),
+		["lesson:exam", "lesson:dm", "lesson:afd"],
+	);
+	// Pausing `exam` and `dm` drops both from rotation and checks, surfacing `afd` then `os`.
+	const paused = sessions.map(s => s.id === "exam" || s.id === "dm" ? { ...s, paused: true, next: { stage: "followup" as const, label: "Follow-up", title: "T", reason: "r", due: 1, ready: true, followUp: true } } : s);
+	assert.deepEqual(
+		nextSteps({ sessions: paused, lessons, now }).map(s => `${s.kind}:${s.id}`),
+		["lesson:afd", "lesson:os"],
+	);
+	// Pausing all sessions falls back to the paused-library prompt without losing data.
+	const allPaused = sessions.map(s => ({ ...s, paused: true }));
+	const fallback = nextSteps({ sessions: allPaused, lessons, now });
+	assert.equal(fallback.length, 1);
+	assert.equal(fallback[0]!.kind, "start");
+	assert.match(fallback[0]!.label, /paused/i);
+	// Mixed practice is surfaced when offered, suppressed once practised today or when its lesson is paused.
+	const practice = { id: "dm", title: "Discrete Math", concepts: 4 };
+	assert.deepEqual(
+		nextSteps({ sessions, lessons, practice, now }).map(s => `${s.kind}:${s.id}`),
+		["practice:dm", "lesson:exam", "lesson:dm"],
+	);
+	assert.deepEqual(
+		nextSteps({ sessions, lessons, practice, practised: true, now }).map(s => `${s.kind}:${s.id}`),
+		["lesson:exam", "lesson:dm", "lesson:afd"],
+	);
+	assert.deepEqual(
+		nextSteps({ sessions: paused, lessons, practice, now }).map(s => `${s.kind}:${s.id}`),
+		["lesson:afd", "lesson:os"],
+	);
+});
+
+test("pausing a lesson via sessionReport preserves updatedAt, mutes Next and spaced reasoning, and resumes cleanly", async () => {
+	const { sessionReport } = await import("../src/server/session-target.ts");
+	const { reasoningLibrary } = await import("../src/server/spaced-reasoning.ts");
+	const id = lesson([...due()]);
+	const beforeUpdatedAt = chatStore.getChat(id)!.updatedAt;
+	// Add a live reasoning chain from this lesson to verify spaced reasoning is muted while paused.
+	const { graphStore } = stores;
+	graphStore.appendNode({ id: "n_p1", name: "P1", statement: "Premise 1", aliases: [], createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: id, messageId: "answer-start" }] });
+	graphStore.appendNode({ id: "n_c1", name: "C1", statement: "Conclusion 1", aliases: [], createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: id, messageId: "answer-apply" }] });
+	graphStore.appendChain({ id: "ch_1", premises: ["n_p1"], conclusion: "n_c1", createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: id, messageId: "answer-apply" }] });
+
+	const bad = await sessionReport(id, { action: "set-paused", paused: "yes" });
+	assert.equal(bad.status, 400);
+	const pausedRes = await sessionReport(id, { action: "set-paused", paused: true });
+	assert.equal(pausedRes.status, 200);
+	assert.equal((await pausedRes.json()).paused, true);
+	assert.equal(chatStore.getChat(id)!.updatedAt, beforeUpdatedAt, "pausing does not alter updatedAt");
+	assert.equal(chatStore.listChats().find(c => c.id === id)?.paused, true);
+	// Paused lesson does not appear in Next or spaced reasoning, and startNext refuses it.
+	const whilePaused = await todayHistory();
+	assert.ok(!whilePaused.next.some(s => s.id === id), "paused lesson is excluded from Next");
+	assert.equal(reasoningLibrary().first?.chain.conclusion === "n_c1", false, "paused lesson chain is muted from spaced reasoning");
+	const refused = await startNext({ kind: "check", id });
+	assert.equal("error" in refused && refused.status, 409);
+
+	// Resuming restores checks and spaced reasoning immediately.
+	const resumedRes = await sessionReport(id, { action: "set-paused", paused: false });
+	assert.equal(resumedRes.status, 200);
+	assert.equal((await resumedRes.json()).paused, undefined);
+	assert.equal(chatStore.getChat(id)!.paused, undefined);
+	const afterResume = await todayHistory();
+	assert.ok(afterResume.next.some(s => s.id === id), "resumed lesson returns to Next");
+});
+
+test("within-subject Mixed Practice appears after 2+ saved concepts, starts once, resumes same day, and caps at 1/day", async () => {
+	const { graphStore } = stores;
+	const { nextUp } = await import("../src/server/study.ts");
+	// Create a clean lesson with no due checks (already solved recently) and 2 saved concepts.
+	const dm = lesson([...probed, ...answered("ok", now - 2 * minute, {}, 100)]);
+	chatStore.renameChat(dm, "Discrete Math");
+	for (const idx of [1, 2]) {
+		graphStore.appendNode({
+			id: `n_dm_${idx}`, name: `Idea ${idx}`, statement: `Statement ${idx}`, aliases: [],
+			createdAt: new Date(now - day).toISOString(), provenance: [{ chatId: dm, messageId: "answer-ok" }],
+		});
+	}
+	// Pause any earlier lessons from prior tests so `dm` is the sole active candidate here.
+	for (const c of chatStore.listChats()) {
+		if (c.kind === "teach" && c.id !== dm && !c.paused) chatStore.savePaused(c.id, true);
+	}
+	const firstOffer = (await nextUp()).next.find(s => s.kind === "practice");
+	assert.ok(firstOffer, "offers within-subject mixed practice");
+	assert.equal(firstOffer!.id, dm);
+	assert.equal(firstOffer!.action, "Start practice");
+
+	// Tapping Start practice creates one practice chat and poses a problem.
+	let runs = 0;
+	const poseProblem: typeof handleChatInput = async (chatId, input) => {
+		runs++;
+		assert.equal(input.type, "text");
+		const existing = chatStore.getChat(chatId)!;
+		const posed = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Solve cold", mode: "recall", target: ["n_dm_1", "n_dm_2"], modelSolution: "Solution" }, { id: "prob_1" })], { stopReason: "toolUse", timestamp: now }), id: "msg_prob_1" } as LhMessage;
+		const res = { id: "res_prob_1", role: "toolResult", toolCallId: "prob_1", toolName: "problem", timestamp: now, isError: false, content: [], details: {} } as LhMessage;
+		chatStore.saveMessages(chatId, [...existing.messages, { id: "u_1", role: "user", content: input.text, timestamp: now } as LhMessage, posed, res]);
+		return new Response("ok", { status: 200 });
+	};
+	const started = await startNext({ kind: "practice", id: dm }, poseProblem);
+	assert.ok("id" in started, JSON.stringify(started));
+	assert.equal(runs, 1);
+	const practiceChat = chatStore.getChat(started.id)!;
+	assert.equal(practiceChat.kind, "practice");
+	assert.match(practiceChat.title, /Mixed practice · Discrete Math/);
+
+	// While unfinished today, Next switches to "Continue practice" and tapping reopens the same chat without a second run.
+	const resumeOffer = (await nextUp()).next.find(s => s.kind === "practice");
+	assert.equal(resumeOffer?.action, "Continue practice");
+	const resumed = await startNext({ kind: "practice", id: dm }, poseProblem);
+	assert.deepEqual(resumed, { id: started.id });
+	assert.equal(runs, 1, "resuming does not start a second turn or duplicate chat");
+
+	// Concluding a problem satisfies today's 1/day mixed practice cap.
+	const concluded = [
+		...practiceChat.messages,
+		{ ...fauxAssistantMessage([fauxToolCall("conclude", { outcome: "solved", verdict: "Great", rung: null, missClass: null, retest: false }, { id: "c_1" })], { stopReason: "toolUse", timestamp: now + 1000 }), id: "msg_c_1" } as LhMessage,
+		{ id: "res_c_1", role: "toolResult", toolCallId: "c_1", toolName: "conclude", timestamp: now + 1000, isError: false, content: [], details: { outcome: "solved" } } as LhMessage,
+	];
+	chatStore.saveMessages(started.id, concluded);
+	const afterDone = (await nextUp()).next.find(s => s.kind === "practice");
+	assert.equal(afterDone, undefined, "capped at one mixed practice per day once concluded");
+	// Stale replay on a second device after completion is refused with 409 and makes no model call.
+	const staleReplay = await startNext({ kind: "practice", id: dm }, poseProblem);
+	assert.equal("error" in staleReplay && staleReplay.status, 409);
+	assert.equal(runs, 1);
+});
+
+test("Mixed Practice enforces global daily cap across lessons, overnight endings, multi-target cooldowns, folder filing, error handling, and dailyTests separation", async () => {
+	const { graphStore, sourceOrganizationStore } = stores;
+	const { nextUp } = await import("../src/server/study.ts");
+	const { newGraphContextMessage, newThinkingMessage } = await import("../src/core/native-messages.ts");
+	const { placementOf } = await import("../src/core/source-organization.ts");
+	const { sourceDirectory } = await import("../src/server/source-organization.ts");
+	const { reviewDay } = await import("../src/core/spaced-reasoning.ts");
+
+	// Pause all existing lessons so this test controls its exact multi-lesson universe.
+	for (const c of chatStore.listChats()) {
+		if (c.kind === "teach" && !c.paused) chatStore.savePaused(c.id, true);
+		if (c.kind === "practice") chatStore.deleteChat(c.id);
+	}
+	const makeLesson = (title: string, prefix: string, studiedAtMs: number) => {
+		const id = lesson([...probed, ...answered("ok", studiedAtMs, {}, 100)]);
+		chatStore.renameChat(id, title);
+		for (const i of [1, 2]) {
+			graphStore.appendNode({
+				id: `${prefix}_${i}`, name: `${title} ${i}`, statement: `Claim ${prefix}_${i}`, aliases: [],
+				createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: id, messageId: "answer-ok" }],
+			});
+		}
+		return id;
+	};
+	const dm = makeLesson("Discrete Math II", "n_m2_dm", now - 2 * day);
+	const os = makeLesson("Operating Systems II", "n_m2_os", now - day);
+	const { createdFolderId } = sourceDirectory.change({ action: "create-folder", name: "CS", parentId: null });
+	sourceDirectory.change({ action: "move", kind: "source", id: dm, parentId: createdFolderId! });
+
+	// 1. Multi-target ordinary practice (<48h) on DM triggers DM's 2-day cooldown, so OS is offered instead.
+	const ordinary = chatStore.createChat("Manual practice", "practice");
+	const multiAt = now - 12 * 3_600_000;
+	const multiPose = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Combine both", mode: "composition", target: ["n_m2_dm_1", "n_m2_dm_2"], modelSolution: "Sol" }, { id: "mp_1" })], { stopReason: "toolUse", timestamp: multiAt }), id: "msg_mp_1" } as LhMessage;
+	const multiPoseRes = { id: "res_mp_1", role: "toolResult", toolCallId: "mp_1", toolName: "problem", timestamp: multiAt, isError: false, content: [], details: {} } as LhMessage;
+	const multiThink = { ...newThinkingMessage("mp_1", "My full answer"), timestamp: multiAt + minute } as LhMessage;
+	const multiConclude = { ...fauxAssistantMessage([fauxToolCall("conclude", { outcome: "solved", verdict: "Correct", rung: null, missClass: null, retest: false }, { id: "mc_1" })], { stopReason: "toolUse", timestamp: multiAt + 2 * minute }), id: "msg_mc_1" } as LhMessage;
+	const multiConcludeRes = { id: "res_mc_1", role: "toolResult", toolCallId: "mc_1", toolName: "conclude", timestamp: multiAt + 2 * minute, isError: false, content: [], details: { outcome: "solved" } } as LhMessage;
+	chatStore.saveMessages(ordinary.id, [multiPose, multiPoseRes, multiThink, multiConclude, multiConcludeRes]);
+
+	const whileDmCooling = (await nextUp()).next.find(s => s.kind === "practice");
+	assert.equal(whileDmCooling?.id, os, "multi-target practice puts DM in 2-day cooldown, offering OS");
+	// Server also refuses a stale direct start for DM during its 2-day cooldown.
+	const dmRefused = await startNext({ kind: "practice", id: dm }, async () => assert.fail("must not call model during cooldown"));
+	assert.equal("error" in dmRefused && dmRefused.status, 409);
+
+	// Moving that multi-target practice past 48h makes DM eligible again (pause OS briefly to verify DM is offered).
+	const oldAt = now - 3 * day;
+	chatStore.saveMessages(ordinary.id, [
+		{ ...multiPose, timestamp: oldAt }, { ...multiPoseRes, timestamp: oldAt },
+		{ ...multiThink, timestamp: oldAt + minute },
+		{ ...multiConclude, timestamp: oldAt + 2 * minute }, { ...multiConcludeRes, timestamp: oldAt + 2 * minute },
+	]);
+	chatStore.savePaused(os, true);
+	assert.equal((await nextUp()).next.find(s => s.kind === "practice")?.id, dm, "DM eligible again after 48h cooldown");
+	chatStore.savePaused(os, false);
+
+	// 2. Fresh start inherits DM's folder and stamps Strong model; throwing runner returns clean 500 without leaving empty shell.
+	const throwing: typeof handleChatInput = async () => { throw new Error("provider boom"); };
+	const beforeCount = chatStore.listChats().length;
+	const boom = await startNext({ kind: "practice", id: dm }, throwing);
+	assert.equal("error" in boom && boom.status, 500);
+	assert.equal(chatStore.listChats().length, beforeCount, "failed start cleans up empty practice chat");
+
+	const okStart = await startNext({ kind: "practice", id: dm }, async (chatId, input) => {
+		const rec = chatStore.getChat(chatId)!;
+		const p = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Solve", mode: "recall", target: ["n_m2_dm_1", "n_m2_dm_2"], modelSolution: "S" }, { id: "p_dm" })], { stopReason: "toolUse", timestamp: now }), id: "m_p_dm" } as LhMessage;
+		const pr = { id: "r_p_dm", role: "toolResult", toolCallId: "p_dm", toolName: "problem", timestamp: now, isError: false, content: [], details: {} } as LhMessage;
+		chatStore.saveMessages(chatId, [...rec.messages, { id: "u_dm", role: "user", content: input.type === "text" ? input.text : "", timestamp: now } as LhMessage, p, pr]);
+		return new Response("ok", { status: 200 });
+	});
+	assert.ok("id" in okStart);
+	const created = chatStore.getChat(okStart.id)!;
+	assert.equal(created.settings?.model?.id, "z-ai/glm-5.3-flash", "stamps strong model");
+	assert.equal(placementOf(sourceOrganizationStore.read(), created.id)?.folderId, createdFolderId, "filed in source lesson folder");
+
+	// Throwing during resume of an empty-shell mixed practice also returns clean 500 (never unhandled rejection).
+	chatStore.saveMessages(created.id, [created.messages[0]!]);
+	const resumeBoom = await startNext({ kind: "practice", id: dm }, throwing);
+	assert.equal("error" in resumeBoom && resumeBoom.status, 500);
+
+	// 3. Overnight dismissal (started yesterday, dismissed today): consumes daily cap across BOTH lessons,
+	//    blocks stale start for OS, and does NOT increment dailyTests.
+	const todayStart = reviewDay(now);
+	const yesterday = todayStart - 2 * 3_600_000;
+	const marker = newGraphContextMessage([{ id: "n_m2_dm_1", name: "DM 1", statement: "S" }], []);
+	marker.timestamp = yesterday;
+	marker.details = { ...(marker.details as object), mixedPractice: { lessonId: dm } };
+	chatStore.saveMessages(created.id, [
+		marker,
+		{ id: "d_1", role: "custom", customType: "problem-dismissed", content: "Dismissed", display: false, timestamp: todayStart + 60_000, details: { problemCallId: "p_dm" } } as LhMessage,
+	]);
+	assert.equal((await nextUp()).next.find(s => s.kind === "practice"), undefined, "overnight dismissal suppresses OS too");
+	const osBlocked = await startNext({ kind: "practice", id: os }, async () => assert.fail("daily cap must block OS"));
+	assert.equal("error" in osBlocked && osBlocked.status, 409);
+
+	// With 4 finished tests + 1 overnight dismissal, a due check STILL beats the lesson (dismissal != finished test).
+	const dueLesson = lesson([...due()]);
+	// Add 4 finished review checks today (on other nodes/checks) to sit at done === 4.
+	const fourToday: Check[] = [1, 2, 3, 4].map(i => ({ chatId: dueLesson, nodeId: "a", title: "Rates", answerId: `t_${i}`, checkpoint: "followup", posed: todayStart + i * 1000, at: todayStart + i * 1000 + 100, grade: "independent", scorePercent: 100 }));
+	const { nextReport } = await import("../src/server/next-step.ts");
+	const dueProg = sessionProgress(chatStore.getChat(dueLesson)!, lessonChecks(chatStore.getChat(dueLesson)!), now);
+	const dmProg = sessionProgress(chatStore.getChat(dm)!, lessonChecks(chatStore.getChat(dm)!), now);
+	const osProg = sessionProgress(chatStore.getChat(os)!, lessonChecks(chatStore.getChat(os)!), now);
+	const dismissedCtx = { concepts: [], mixed: [{ chatId: created.id, lessonId: dm, startedAt: yesterday, dismissedAt: todayStart + 60_000 }], practiceTouches: new Map<string, number>() };
+	assert.equal(nextReport([dueProg, dmProg, osProg], fourToday, {}, 0, false, dismissedCtx)[0]?.kind, "check", "dismissal does not push lesson ahead of due check at 4 tests");
+	// An actual overnight conclusion DOES count as the 5th finished test and promotes the top rotated lesson to slot 0.
+	const concludedCtx = { concepts: [], mixed: [{ chatId: created.id, lessonId: dm, startedAt: yesterday, concludedAt: todayStart + 60_000 }], practiceTouches: new Map<string, number>() };
+	const promoted = nextReport([dueProg, dmProg, osProg], fourToday, {}, 0, false, concludedCtx);
+	assert.equal(promoted[0]?.kind, "lesson", "concluded mixed practice counts as 5th test and promotes rotated lesson");
+});
+
+test("synthetic dismissal conclusions never count as finished tests, and unfinished chats cannot bypass the global daily cap", async () => {
+	const { graphStore } = stores;
+	const { nextUp } = await import("../src/server/study.ts");
+	const { nextReport } = await import("../src/server/next-step.ts");
+	const { concludedByDismissalPair, newGraphContextMessage, newProblemDismissedMarker } = await import("../src/core/native-messages.ts");
+	const { mixedPracticeAttempt, reviewDay } = await import("../src/core/spaced-reasoning.ts");
+
+	for (const c of chatStore.listChats()) {
+		if (c.kind === "teach" && !c.paused) chatStore.savePaused(c.id, true);
+		if (c.kind === "practice") chatStore.deleteChat(c.id);
+	}
+	const makeLesson = (title: string, prefix: string, studiedAtMs: number) => {
+		const id = lesson([...probed, ...answered("ok", studiedAtMs, {}, 100)]);
+		chatStore.renameChat(id, title);
+		for (const i of [1, 2]) {
+			graphStore.appendNode({
+				id: `${prefix}_${i}`, name: `${title} ${i}`, statement: `Claim ${prefix}_${i}`, aliases: [],
+				createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: id, messageId: "answer-ok" }],
+			});
+		}
+		return id;
+	};
+	const a = makeLesson("Lesson A", "n_s3_a", now - 3 * day);
+	const b = makeLesson("Lesson B", "n_s3_b", now - 2 * day);
+	const todayStart = reviewDay(now);
+	const yesterday = todayStart - 3 * 3_600_000;
+
+	// 1. Yesterday's dismissal acknowledged today via concludedByDismissalPair must keep concludedAt undefined
+	//    and keep dismissedAt on yesterday (so it does NOT consume today's allowance, 48h cooldown, or dailyTests).
+	const markerY = newGraphContextMessage([{ id: "n_s3_a_1", name: "A1", statement: "S" }], []);
+	markerY.timestamp = yesterday;
+	markerY.details = { ...(markerY.details as object), mixedPractice: { lessonId: a } };
+	const dismissedY = { ...newProblemDismissedMarker("prob_y"), timestamp: yesterday + minute } as LhMessage;
+	const [ackCall, ackRes] = concludedByDismissalPair("prob_y");
+	const ackedToday = [markerY, dismissedY, { ...ackCall, timestamp: todayStart + minute } as LhMessage, { ...ackRes, timestamp: todayStart + minute } as LhMessage];
+	const parsedY = mixedPracticeAttempt("chat_y", ackedToday)!;
+	assert.equal(parsedY.concludedAt, undefined, "synthetic dismissal conclusion is never a finished test");
+	assert.equal(parsedY.dismissedAt, yesterday + minute, "preserves original dismissal timestamp");
+
+	const chatY = chatStore.createChat("Mixed practice · Lesson A", "practice");
+	chatStore.saveMessages(chatY.id, ackedToday);
+	assert.equal((await nextUp()).next.find(s => s.kind === "practice")?.id, a, "yesterday's dismissal acknowledged today does not trigger cooldown or consume today");
+
+	// Same-day dismissal + synthetic conclusion consumes today's offer without incrementing dailyTests.
+	const markerToday = newGraphContextMessage([{ id: "n_s3_b_1", name: "B1", statement: "S" }], []);
+	markerToday.timestamp = todayStart + 1000;
+	markerToday.details = { ...(markerToday.details as object), mixedPractice: { lessonId: b } };
+	const dismissedToday = { ...newProblemDismissedMarker("prob_b"), timestamp: todayStart + 2000 } as LhMessage;
+	const [ackCallB, ackResB] = concludedByDismissalPair("prob_b");
+	const chatB = chatStore.createChat("Mixed practice · Lesson B", "practice");
+	chatStore.saveMessages(chatB.id, [markerToday, dismissedToday, { ...ackCallB, timestamp: todayStart + 3000 } as LhMessage, { ...ackResB, timestamp: todayStart + 3000 } as LhMessage]);
+	const parsedB = mixedPracticeAttempt(chatB.id, chatStore.getChat(chatB.id)!.messages)!;
+	assert.equal(parsedB.concludedAt, undefined);
+	assert.equal(parsedB.dismissedAt, todayStart + 2000);
+	const dueLesson = lesson([...due()]);
+	const fourToday: Check[] = [1, 2, 3, 4].map(i => ({ chatId: dueLesson, nodeId: "a", title: "Rates", answerId: `d_${i}`, checkpoint: "followup", posed: todayStart + i * 1000, at: todayStart + i * 1000 + 100, grade: "independent", scorePercent: 100 }));
+	const dueProg = sessionProgress(chatStore.getChat(dueLesson)!, lessonChecks(chatStore.getChat(dueLesson)!), now);
+	const aProg = sessionProgress(chatStore.getChat(a)!, lessonChecks(chatStore.getChat(a)!), now);
+	assert.equal(nextReport([dueProg, aProg], fourToday, {}, 0, false, { concepts: [], mixed: [parsedB], practiceTouches: new Map() })[0]?.kind, "check");
+
+	// 2. Unfinished chat for A (both active-problem and marker-only) cannot bypass the global daily limit once B consumed today.
+	const openA = chatStore.createChat("Mixed practice · Lesson A", "practice");
+	const markerA = newGraphContextMessage([{ id: "n_s3_a_1", name: "A1", statement: "S" }], []);
+	markerA.timestamp = todayStart + 500;
+	markerA.details = { ...(markerA.details as object), mixedPractice: { lessonId: a } };
+	// Marker-only variant
+	chatStore.saveMessages(openA.id, [markerA]);
+	const blockedMarker = await startNext({ kind: "practice", id: a }, async () => assert.fail("must not invoke model when daily cap already consumed"));
+	assert.equal("error" in blockedMarker && blockedMarker.status, 409);
+	// Active-problem variant
+	const activeProb = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Solve", mode: "recall", target: ["n_s3_a_1", "n_s3_a_2"], modelSolution: "S" }, { id: "p_a" })], { stopReason: "toolUse", timestamp: todayStart + 600 }), id: "m_pa" } as LhMessage;
+	const activeRes = { id: "r_pa", role: "toolResult", toolCallId: "p_a", toolName: "problem", timestamp: todayStart + 600, isError: false, content: [], details: {} } as LhMessage;
+	chatStore.saveMessages(openA.id, [markerA, activeProb, activeRes]);
+	const blockedActive = await startNext({ kind: "practice", id: a }, async () => assert.fail("must not reopen unfinished A when B already consumed daily cap"));
+	assert.equal("error" in blockedActive && blockedActive.status, 409);
+});
+
+test("Mixed Practice cooldown resolves proposition names and normalized IDs, and only finished reviews/checks count toward dailyTests", async () => {
+	const { graphStore } = stores;
+	const { nextUp } = await import("../src/server/study.ts");
+	const { nextReport } = await import("../src/server/next-step.ts");
+	const { newThinkingMessage } = await import("../src/core/native-messages.ts");
+	const { reasoningMarker, reviewDay } = await import("../src/core/spaced-reasoning.ts");
+
+	for (const c of chatStore.listChats()) {
+		if (c.kind === "teach" && !c.paused) chatStore.savePaused(c.id, true);
+		if (c.kind === "practice") chatStore.deleteChat(c.id);
+	}
+	const lName = lesson([...probed, ...answered("ok", now - 2 * day, {}, 100)]);
+	chatStore.renameChat(lName, "Induction Lesson");
+	graphStore.appendNode({ id: "n_f1_a", name: "Strong Induction", statement: "Base + strong step", aliases: [], createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: lName, messageId: "answer-ok" }] });
+	graphStore.appendNode({ id: "n_f1_b", name: "Well-Ordering", statement: "Nonempty subset has min", aliases: [], createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: lName, messageId: "answer-ok" }] });
+
+	const lDebris = lesson([...probed, ...answered("ok", now - 2 * day, {}, 100)]);
+	chatStore.renameChat(lDebris, "Graph Theory Lesson");
+	graphStore.appendNode({ id: "n_f1_c", name: "Euler Tour", statement: "Even degrees", aliases: [], createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: lDebris, messageId: "answer-ok" }] });
+	graphStore.appendNode({ id: "n_f1_d", name: "Hamilton Path", statement: "Visits all vertices", aliases: [], createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: lDebris, messageId: "answer-ok" }] });
+
+	// 1. Practice problem targeting proposition NAME ("Strong Induction") and debris-wrapped ID (":n_f1_c") suppresses both lessons for 48h.
+	const pChat = chatStore.createChat("Practice", "practice");
+	const recentAt = now - 6 * 3_600_000;
+	const p1 = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Prove", mode: "recall", target: ["Strong Induction", ":n_f1_c"], modelSolution: "Sol" }, { id: "p_name" })], { stopReason: "toolUse", timestamp: recentAt }), id: "mp_name" } as LhMessage;
+	const pr1 = { id: "rp_name", role: "toolResult", toolCallId: "p_name", toolName: "problem", timestamp: recentAt, isError: false, content: [], details: {} } as LhMessage;
+	const t1 = { ...newThinkingMessage("p_name", "My proof"), timestamp: recentAt + minute } as LhMessage;
+	const c1 = { ...fauxAssistantMessage([fauxToolCall("conclude", { outcome: "solved", verdict: "Correct", rung: null, missClass: null, retest: false }, { id: "c_name" })], { stopReason: "toolUse", timestamp: recentAt + 2 * minute }), id: "mc_name" } as LhMessage;
+	const cr1 = { id: "rc_name", role: "toolResult", toolCallId: "c_name", toolName: "conclude", timestamp: recentAt + 2 * minute, isError: false, content: [], details: { outcome: "solved" } } as LhMessage;
+	chatStore.saveMessages(pChat.id, [p1, pr1, t1, c1, cr1]);
+
+	assert.equal((await nextUp()).next.find(s => s.kind === "practice"), undefined, "name and debris-wrapped target IDs both trigger 48h cooldown");
+	for (const id of [lName, lDebris]) {
+		const refused = await startNext({ kind: "practice", id }, async () => assert.fail("must not start during cooldown"));
+		assert.equal("error" in refused && refused.status, 409);
+	}
+
+	// 2. An unfinished reasoning review (submitted: true, no conclude result) and an ungraded check (needsGrade: true)
+	//    must NOT count toward dailyTests; once the review concludes today, done reaches 5 and promotes the lesson.
+	const todayStart = reviewDay(now);
+	const dueId = lesson([...due()]);
+	graphStore.appendNode({ id: "n_f2_p", name: "Premise F2", statement: "P", aliases: [], createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: dueId, messageId: "answer-start" }] });
+	graphStore.appendNode({ id: "n_f2_c", name: "Conclusion F2", statement: "C", aliases: [], createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: dueId, messageId: "answer-apply" }] });
+	graphStore.appendChain({ id: "ch_f2", premises: ["n_f2_p"], conclusion: "n_f2_c", createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: dueId, messageId: "answer-apply" }] });
+	const nodesMap = new Map(graphStore.readNodes().map(n => [n.id, n]));
+	const rMarker = reasoningMarker({ id: "ch_f2", premises: ["n_f2_p"], conclusion: "n_f2_c", createdAt: new Date(now - 3 * day).toISOString(), provenance: [] }, nodesMap, []);
+	rMarker.timestamp = todayStart + 1000;
+	const rPose = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Apply chain", mode: "composition", target: ["n_f2_p", "n_f2_c"], modelSolution: "Sol" }, { id: "rp_f2" })], { stopReason: "toolUse", timestamp: todayStart + 2000 }), id: "mrp_f2" } as LhMessage;
+	const rPoseRes = { id: "rrp_f2", role: "toolResult", toolCallId: "rp_f2", toolName: "problem", timestamp: todayStart + 2000, isError: false, content: [], details: {} } as LhMessage;
+	const rThink = { ...newThinkingMessage("rp_f2", "Working on it..."), timestamp: todayStart + 3000 } as LhMessage;
+	const rChat = chatStore.createChat("Spaced reasoning · #1", "practice");
+	chatStore.saveMessages(rChat.id, [rMarker, rPose, rPoseRes, rThink]);
+
+	const threeGradedOneUngraded: Check[] = [
+		...[1, 2, 3].map(i => ({ chatId: dueId, nodeId: "a", title: "Rates", answerId: `g_${i}`, checkpoint: "followup" as const, posed: todayStart + i * 1000, at: todayStart + i * 1000 + 100, grade: "independent" as const, scorePercent: 100 })),
+		{ chatId: dueId, nodeId: "a", title: "Rates", answerId: "g_ungraded", checkpoint: "followup" as const, posed: todayStart + 4000, at: todayStart + 4100, needsGrade: true },
+	];
+	const dueProg = sessionProgress(chatStore.getChat(dueId)!, lessonChecks(chatStore.getChat(dueId)!), now);
+	const nameProg = sessionProgress(chatStore.getChat(lName)!, lessonChecks(chatStore.getChat(lName)!), now);
+	const mixedDoneCtx = { concepts: [], mixed: [{ chatId: "m_1", lessonId: lName, startedAt: todayStart + 500, concludedAt: todayStart + 600 }], practiceTouches: new Map<string, number>() };
+	// 3 graded checks + 1 concluded mixed practice = 4 finished tests; unfinished review + ungraded check do not push to 5, and review stays resumable.
+	const whileOpen = nextReport([dueProg, nameProg], threeGradedOneUngraded, {}, 0, false, mixedDoneCtx);
+	assert.equal(whileOpen[0]?.kind, "check", "unfinished review and ungraded check do not promote lesson at 4 finished tests");
+	assert.equal(whileOpen[1]?.kind, "review", "unfinished review stays resumable on Next");
+
+	// Concluding the reasoning review brings finished tests to 5 and promotes the top rotated lesson to slot 0.
+	const rConclude = { ...fauxAssistantMessage([fauxToolCall("conclude", { outcome: "solved", verdict: "Great", rung: null, missClass: null, retest: false }, { id: "rc_f2" })], { stopReason: "toolUse", timestamp: todayStart + 5000 }), id: "mrc_f2" } as LhMessage;
+	const rConcludeRes = { id: "rrc_f2", role: "toolResult", toolCallId: "rc_f2", toolName: "conclude", timestamp: todayStart + 5000, isError: false, content: [], details: { outcome: "solved" } } as LhMessage;
+	chatStore.saveMessages(rChat.id, [rMarker, rPose, rPoseRes, rThink, rConclude, rConcludeRes]);
+	const afterFinish = nextReport([dueProg, nameProg], threeGradedOneUngraded, {}, 0, false, mixedDoneCtx);
+	assert.equal(afterFinish[0]?.kind, "lesson", "completing the 5th finished test promotes the rotated lesson");
+
+	// 3. Calendar-day wording: 21:40 yesterday checked at 08:30 today reads "yesterday", not "earlier today".
+	const evening = new Date(2026, 11, 29, 21, 40, 0).getTime();
+	const morning = new Date(2026, 11, 30, 8, 30, 0).getTime();
+	const s1 = { id: "l1", title: "OS", updatedAt: "2026-12-29", topics: [], studied: evening } as unknown as SessionProgress;
+	const s2 = { id: "l2", title: "Math", updatedAt: "2026-12-30", topics: [], studied: morning - minute } as unknown as SessionProgress;
+	const cal = nextSteps({ sessions: [s1, s2], lessons: [{ id: "l1", title: "OS", waiting: false, studied: evening }, { id: "l2", title: "Math", waiting: false, studied: morning - minute }], now: morning });
+	assert.match(cal[0]!.reason, /Last studied yesterday\./);
+});
+
+test("clean movedOn skip suppresses today without counting as a finished test or triggering cooldown, while assisted movedOn counts", async () => {
+	const { graphStore } = stores;
+	const { nextUp } = await import("../src/server/study.ts");
+	const { nextReport } = await import("../src/server/next-step.ts");
+	const { newGraphContextMessage, newThinkingMessage } = await import("../src/core/native-messages.ts");
+	const { mixedPracticeAttempt, reviewDay } = await import("../src/core/spaced-reasoning.ts");
+
+	for (const c of chatStore.listChats()) {
+		if (c.kind === "teach" && !c.paused) chatStore.savePaused(c.id, true);
+		if (c.kind === "practice") chatStore.deleteChat(c.id);
+	}
+	const lSkip = lesson([...probed, ...answered("ok", now - 2 * day, {}, 100)]);
+	chatStore.renameChat(lSkip, "Combinatorics");
+	for (const i of [1, 2, 3, 4]) {
+		graphStore.appendNode({
+			id: `n_mv_${i}`, name: `Comb ${i}`, statement: `Rule ${i}`, aliases: [],
+			createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: lSkip, messageId: "answer-ok" }],
+		});
+	}
+	const todayStart = reviewDay(now);
+	const makeMixed = (chatTitle: string, startMs: number, endMs: number, args: Record<string, unknown>, withWork = false) => {
+		const m = newGraphContextMessage([{ id: "n_mv_1", name: "Comb 1", statement: "Rule 1" }], []);
+		m.timestamp = startMs;
+		m.details = { ...(m.details as object), mixedPractice: { lessonId: lSkip } };
+		const p = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Count", mode: "recall", target: ["n_mv_1", "n_mv_2"], modelSolution: "Sol" }, { id: "pmv" })], { stopReason: "toolUse", timestamp: startMs + 100 }), id: "m_pmv" } as LhMessage;
+		const pr = { id: "r_pmv", role: "toolResult", toolCallId: "pmv", toolName: "problem", timestamp: startMs + 100, isError: false, content: [], details: {} } as LhMessage;
+		const work = withWork ? [
+			{ ...newThinkingMessage("pmv", "Stuck"), timestamp: startMs + 200 } as LhMessage,
+			{ ...fauxAssistantMessage([fauxText("Try counting complements.")], { timestamp: startMs + 300 }), id: "m_hint" } as LhMessage,
+		] : [];
+		const c = { ...fauxAssistantMessage([fauxToolCall("conclude", { outcome: "movedOn", verdict: "Moved on", rung: null, missClass: null, retest: false, ...args }, { id: "cmv" })], { stopReason: "toolUse", timestamp: endMs }), id: "m_cmv" } as LhMessage;
+		const cr = { id: "r_cmv", role: "toolResult", toolCallId: "cmv", toolName: "conclude", timestamp: endMs, isError: false, content: [], details: { outcome: "movedOn" } } as LhMessage;
+		const chat = chatStore.createChat(chatTitle, "practice");
+		chatStore.saveMessages(chat.id, [m, p, pr, ...work, c, cr]);
+		return chat.id;
+	};
+
+	// 1. Clean unassisted movedOn skip today: dismissedAt set, concludedAt undefined -> suppresses today, does NOT promote at 4 checks.
+	const cleanId = makeMixed("Mixed practice · Combinatorics", todayStart + 1000, todayStart + 2000, {});
+	const parsedClean = mixedPracticeAttempt(cleanId, chatStore.getChat(cleanId)!.messages)!;
+	assert.equal(parsedClean.concludedAt, undefined, "clean movedOn skip is not a finished test");
+	assert.equal(parsedClean.dismissedAt, todayStart + 2000);
+	assert.equal((await nextUp()).next.find(s => s.kind === "practice"), undefined, "clean movedOn skip still suppresses today's offer");
+
+	const dueId = lesson([...due()]);
+	const fourToday: Check[] = [1, 2, 3, 4].map(i => ({ chatId: dueId, nodeId: "a", title: "Rates", answerId: `mv_${i}`, checkpoint: "followup", posed: todayStart + i * 1000, at: todayStart + i * 1000 + 100, grade: "independent", scorePercent: 100 }));
+	const dueProg = sessionProgress(chatStore.getChat(dueId)!, lessonChecks(chatStore.getChat(dueId)!), now);
+	const skipProg = sessionProgress(chatStore.getChat(lSkip)!, lessonChecks(chatStore.getChat(lSkip)!), now);
+	assert.equal(nextReport([dueProg, skipProg], fourToday, {}, 0, false, { concepts: [], mixed: [parsedClean], practiceTouches: new Map() })[0]?.kind, "check", "clean movedOn skip does not advance dailyTests");
+
+	// Moving that clean movedOn skip to yesterday leaves Combinatorics eligible today (no 48h cooldown).
+	chatStore.deleteChat(cleanId);
+	const yesterday = todayStart - 4 * 3_600_000;
+	const cleanYId = makeMixed("Mixed practice · Combinatorics", yesterday, yesterday + 1000, {});
+	assert.equal((await nextUp()).next.find(s => s.kind === "practice")?.id, lSkip, "yesterday's clean movedOn skip does not trigger 48h cooldown");
+	chatStore.deleteChat(cleanYId);
+
+	// 2. Assisted movedOn (with submitted work + hint or missClass) DOES count as a finished test and promotes lesson at 5.
+	const assistedId = makeMixed("Mixed practice · Combinatorics", todayStart + 1000, todayStart + 3000, { missClass: "cue" }, true);
+	const parsedAssisted = mixedPracticeAttempt(assistedId, chatStore.getChat(assistedId)!.messages)!;
+	assert.equal(parsedAssisted.concludedAt, todayStart + 3000, "assisted movedOn counts as concluded");
+	assert.equal(nextReport([dueProg, skipProg], fourToday, {}, 0, false, { concepts: [], mixed: [parsedAssisted], practiceTouches: new Map() })[0]?.kind, "lesson", "assisted movedOn counts as 5th test");
+	chatStore.deleteChat(assistedId);
+
+	// 3. Advertised Mixed Practice concept count matches pickLessonMix when re-entry concepts were seen today.
+	const reMsg = { id: "re_1", role: "toolResult", toolCallId: "rc_1", toolName: "reentry_record", timestamp: todayStart + 500, isError: false, content: [], details: { chainId: "ch_re_1", outcome: "held" } } as LhMessage;
+	const reMsg2 = { id: "re_2", role: "toolResult", toolCallId: "rc_2", toolName: "reentry_record", timestamp: todayStart + 600, isError: false, content: [], details: { chainId: "ch_re_2", outcome: "held" } } as LhMessage;
+	graphStore.appendChain({ id: "ch_re_1", premises: ["n_mv_2"], conclusion: "n_mv_1", createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: lSkip, messageId: "answer-ok" }] });
+	graphStore.appendChain({ id: "ch_re_2", premises: ["n_mv_3"], conclusion: "n_mv_2", createdAt: new Date(now - 3 * day).toISOString(), provenance: [{ chatId: lSkip, messageId: "answer-ok" }] });
+	chatStore.saveMessages(lSkip, [...chatStore.getChat(lSkip)!.messages, reMsg, reMsg2]);
+	chatStore.savePaused(dueId, true);
+	const offer = (await nextUp()).next.find(s => s.kind === "practice");
+	assert.ok(offer);
+	assert.match(offer!.reason, /Mix 2 saved ideas/, "advertises exact selected count after excluding 2 re-entry concepts seen today");
 });

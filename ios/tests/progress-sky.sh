@@ -43,6 +43,7 @@ cd ios
   echo '}'
   sed -n '/^extension StudyHistory {/,/^}/p' Study.swift
   sed -n '/^typealias Sky/p; /^private let turn/p; /^enum SkyFocus: /,/^}/p; /^extension Sky {/,/^}/p; /^extension Sky.Lesson/p; /^extension Sky.Topic {/,/^}/p' Sky.swift
+  sed -n '/^private extension SessionProgress {/,/^}/p; /^private extension \[SessionProgress\] {/,/^}/p' ProgressScreen.swift
   cat <<'SWIFT'
 struct Reading: Decodable {
     struct Moment: Decodable { let at, angle, position, replay: Double; let counts: [[Int]]; let levels: [String] }
@@ -77,5 +78,13 @@ for reading in readings {
     precondition(Sky.days(until: "2026-12-24") == reading.away)
 }
 print("The phone reads the sky like the desktop")
+let checkPair = #"""
+[{"id":"paused","title":"Paused","paused":true,"rated":1,"delayed":1,"independent":0,"topics":[],
+  "next":{"label":"Follow-up check","title":"Mutex","ready":true,"followUp":true,"due":1790000000000}},
+ {"id":"active","title":"Active","rated":1,"delayed":1,"independent":0,"topics":[],
+  "next":{"label":"Follow-up check","title":"Induction","ready":true,"followUp":true,"due":1790000001000}}]
+"""#
+let decodedPair = try JSONDecoder().decode([SessionProgress].self, from: Data(checkPair.utf8))
+precondition(decodedPair.check?.id == "active")
 SWIFT
 } | swift -

@@ -143,6 +143,7 @@ struct SessionProgress: Decodable, Identifiable {
         let trials: [Trial]
     }
     let teaching: Teaching?
+    let paused: Bool?
     let targetDate: String?
     let targetReached: Bool?
     let finalWindow: Double?
@@ -261,7 +262,9 @@ struct ProgressDetails: View {
                 Text(next.title)
                 if let reason = next.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
                 if next.ready {
-                    if let start {
+                    if progress.paused == true {
+                        Text("Paused in Continue learning. Resume above to take scheduled checks.").font(.caption).foregroundStyle(.secondary)
+                    } else if let start {
                         Button(progress.open == "check" ? "Answer the check" : "Take the check") { start(next) }.buttonStyle(.borderedProminent)
                         if progress.open == "question" {
                             Text("The question you left open is set aside. Your tutor comes back to it afterwards.").font(.caption).foregroundStyle(.secondary)
@@ -464,6 +467,10 @@ struct LessonProgressSheet: View {
                         if target != progress.targetDate {
                             Button(target == nil ? "Remove deadline" : "Update schedule") { Task { await save(progress) } }
                         }
+                        Toggle("Include in Continue learning", isOn: Binding(
+                            get: { !(progress.paused ?? false) },
+                            set: { include in Task { await savePaused(!include) } }
+                        ))
                     }.disabled(saving)
                     if let report = progress.teaching {
                         TeachingExperiment(report: report, disabled: saving || target != progress.targetDate) { mode in
@@ -501,6 +508,20 @@ struct LessonProgressSheet: View {
             }
             progress = updated
             target = updated.targetDate
+        } catch { saveError = error.localizedDescription }
+    }
+    private func savePaused(_ paused: Bool) async {
+        guard !saving else { return }
+        saving = true
+        saveError = nil
+        defer { saving = false }
+        do {
+            let updated = try await client.send(SessionProgress.self, ["action": "set-paused", "id": id, "paused": paused])
+            guard updated.id == id, (updated.paused ?? false) == paused else {
+                saveError = "Reopen Progress and try again."
+                return
+            }
+            progress = updated
         } catch { saveError = error.localizedDescription }
     }
     private func load() async {

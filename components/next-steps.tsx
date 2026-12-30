@@ -13,12 +13,14 @@ export const cardsPath = pluginViewPath("flashcards", "library");
 
 const card = "mb-2 rounded-2xl border bg-card font-ui shadow-sm";
 
+const stepKey = (step: NextStep) => `${step.kind}:${step.id ?? ""}`;
+
 /** What to do now, decided by the server. The first step is the obvious one. */
 export function NextSteps({ disabled, onSetup, focusTopic }: { disabled?: boolean; onSetup?: () => void; focusTopic: () => void }) {
 	const router = useRouter();
 	const { value, failed, refresh, hold } = useFresh<{ next: NextStep[] }>("/api/study?view=next");
 	const [error, setError] = useState("");
-	const [starting, setStarting] = useState<NextStep["kind"]>();
+	const [starting, setStarting] = useState<string>();
 
 	async function start(step: NextStep) {
 		if (hold.current || disabled) return;
@@ -27,7 +29,7 @@ export function NextSteps({ disabled, onSetup, focusTopic }: { disabled?: boolea
 		if (step.kind === "cards") return router.push(cardsPath);
 		if (onSetup) return onSetup();
 		hold.current = true;
-		setStarting(step.kind);
+		setStarting(stepKey(step));
 		setError("");
 		try { router.push("/chat/" + await startNext(step, step.id && unsentText(step.id, step.question))); }
 		catch (e) {
@@ -59,15 +61,15 @@ export function NextSteps({ disabled, onSetup, focusTopic }: { disabled?: boolea
 			</div>
 			<button type="button" disabled={disabled || !!starting} onClick={() => start(first)}
 				className="shrink-0 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50">
-				{starting === first.kind ? "Opening…" : first.action}
+				{starting === stepKey(first) ? "Opening…" : first.action}
 			</button>
 		</div>
 		{error && <p role="alert" className="px-4 pb-3 text-sm text-destructive">{error}</p>}
-		{others.map(step => <button key={step.kind + step.id} type="button" disabled={disabled || !!starting} onClick={() => start(step)} title={step.note ?? step.reason}
+		{others.map(step => <button key={stepKey(step)} type="button" disabled={disabled || !!starting} onClick={() => start(step)} title={step.note ?? step.reason}
 			className="flex w-full items-baseline gap-3 border-t px-4 py-2 text-left transition-colors last:rounded-b-2xl enabled:hover:bg-accent disabled:opacity-50">
 			<span className="min-w-32 shrink-0 text-xs text-muted-foreground">{step.label}</span>
 			<span className="min-w-0 flex-1 truncate font-prose">{step.title}</span>
-			{starting === step.kind ? <span className="text-xs text-muted-foreground">Opening…</span> : <><span className="sr-only">{step.action}</span><ChevronRight className="size-4 shrink-0 self-center text-muted-foreground" aria-hidden /></>}
+			{starting === stepKey(step) ? <span className="text-xs text-muted-foreground">Opening…</span> : <><span className="sr-only">{step.action}</span><ChevronRight className="size-4 shrink-0 self-center text-muted-foreground" aria-hidden /></>}
 		</button>)}
 	</section>;
 }

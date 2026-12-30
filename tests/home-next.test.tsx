@@ -65,6 +65,22 @@ test("rows open the lesson and the cards, and a missing model opens setup instea
 	} finally { await f.close(); }
 });
 
+test("mixed practice step calls startNext and routes to the created practice chat", async () => {
+	const sent: unknown[] = [];
+	const practiceStep: NextStep = { kind: "practice", id: "chat_dm", label: "Mixed practice", title: "Discrete Math", reason: "Mix 4 saved ideas.", action: "Start practice" };
+	const otherLesson: NextStep = { kind: "lesson", id: "chat_os", label: "Other lesson", title: "Operating Systems", reason: "Last studied 2 days ago.", action: "Continue" };
+	const f = await mount(<NextSteps focusTopic={() => {}} />, (_url, body) => {
+		if (!body) return Response.json({ next: [practiceStep, lesson, otherLesson] });
+		sent.push(body);
+		return Response.json({ id: "chat_mix_1" });
+	});
+	try {
+		await f.press("Start practice");
+		assert.deepEqual(sent, [{ kind: "practice", id: "chat_dm", title: "Discrete Math", label: "Mixed practice", question: null }]);
+		assert.deepEqual(f.paths, ["/chat/chat_mix_1"]);
+	} finally { await f.close(); }
+});
+
 test("the card holds its place while loading and offers another try after a failure", async () => {
 	let answer!: (response: Response) => void, loads = 0, focused = 0;
 	const f = await mount(<NextSteps focusTopic={() => focused++} />, () => ++loads === 1 ? new Promise<Response>(resolve => { answer = resolve; })

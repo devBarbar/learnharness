@@ -459,3 +459,30 @@ test("the disc stays on screen and clear of the heading and the legend", () => {
 		else assert.ok(y - outer - tall >= 90, `stacked heading at ${width} × ${height}`);
 	}
 });
+
+test("Progress overview skips paused due checks in favor of active lessons, and paused lesson view hides Take the check", async () => {
+	const pausedChat: ChatRecord = { ...chat, id: "chat_paused", title: "Paused OS", paused: true, messages: [prose("p_taught", ago(29))] };
+	const activeChat: ChatRecord = { ...chat, id: "chat_active", title: "Active Math", messages: [prose("a_taught", ago(29))] };
+	const pausedChecks = checks.map(c => ({ ...c, chatId: pausedChat.id, title: "Mutexes" }));
+	const activeChecks = checks.map(c => ({ ...c, chatId: activeChat.id, title: "Induction" }));
+	const pausedSession = sessionProgress(pausedChat, pausedChecks, now);
+	const activeSession = sessionProgress(activeChat, activeChecks, now);
+	assert.equal(pausedSession.paused, true);
+	assert.equal(pausedSession.next?.ready, true);
+	assert.equal(activeSession.next?.ready, true);
+	const sky = buildSky({ nodes: [], chains: [] }, [skySource(pausedChat, pausedChecks, [], now), skySource(activeChat, activeChecks, [], now)], [], now);
+	const r = report({
+		sessions: [pausedSession, activeSession],
+		titles: { [pausedChat.id]: pausedChat.title, [activeChat.id]: activeChat.title },
+		sky,
+	});
+	const f = await open(() => Response.json(r));
+	try {
+		// Overview features Active Math's due check, NOT Paused OS's.
+		assert.match(f.text(), /Follow-up check readyRatesActive MathTake the check/);
+		// Drilling into Paused OS shows the paused notice and NO "Take the check" button.
+		await f.press(/Paused OS/);
+		assert.match(f.text(), /Paused in Continue learning/);
+		assert.ok(![...f.dialog.querySelectorAll("button")].some(b => b.textContent?.trim() === "Take the check"));
+	} finally { await f.close(); }
+});

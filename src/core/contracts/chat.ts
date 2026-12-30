@@ -24,6 +24,8 @@ export type ChatKind = "teach" | "practice";
 export interface ChatRecord {
 	/** Session target as YYYY-MM-DD. Explicit null clears a date from the opening conversation. */
 	targetDate?: string | null;
+	/** Excluded from Continue learning (rotation, due checks, reviews, mixed practice) until resumed. */
+	paused?: boolean;
 	/** Session-local preference. Trial assignments live on the starting verdict. */
 	teaching?: import("../teaching-method.ts").TeachingSetting;
 	/** The language dictated in this session. Absent until the learner picks one or first dictates here. */
@@ -315,6 +317,8 @@ export interface ChatSummary {
 	updatedAt: string;
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
+	/** Excluded from Continue learning until resumed. */
+	paused?: boolean;
 	messageCount: number;
 	/** Transcript-derived phase: probe ends at successful probe_done completion;
 	 * plan ends at the first node-tagged teaching question call, not its answer. */

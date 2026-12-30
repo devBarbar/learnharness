@@ -21,10 +21,12 @@ Optional web search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama se
 
 ## What to do next
 
-Home on the desktop and **Today** on iPhone and iPad show the same card. It names one thing to do now, says why, and has one button. Up to two other suggestions stand below it. Continuing your last lesson is always one of the three.
+Home on the desktop and **Today** on iPhone and iPad show the same card. It names one thing to do now, says why, and has one button. Up to two other suggestions stand below it. Continuing an active lesson is always one of the three.
 
-- A due check comes first. Then one reasoning review a day, due flashcards, and a topic you practised at least a day ago that no check has measured yet.
-- After five reviews and checks in a day your lesson moves to the top. If nothing is due, the card offers the lesson. In an empty library it offers your first one.
+- A due check comes first. Then one reasoning review a day, one within-subject mixed practice a day (for an active lesson with at least two saved ideas that hasn’t been practised in two days), due flashcards, and a topic you practised at least a day ago that no check has measured yet.
+- Active lessons rotate by upcoming target date first, then least recently studied—instead of sticking to your last lesson—with up to two other active lessons listed below when space allows.
+- After five finished tests in a day your top rotated lesson moves to the top. If nothing is due, the card offers your active lessons. In an empty library it offers your first one.
+- Pause or resume any lesson from **Session progress** (on desktop, iPhone or iPad) or from the desktop sidebar’s right-click menu. Paused lessons stay muted on the Next card and in Progress check banners without losing any progress, plans or saved ideas.
 - **Take the check** works even if a question is still open in that lesson. The question is set aside with your unfinished text and new notebook pages. It isn’t counted as skipped. After the check the tutor comes back to it, and your text and pages are there again.
 - An open check, or an answer that never got its feedback, comes first. The button then only opens the lesson.
 

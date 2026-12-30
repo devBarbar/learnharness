@@ -400,6 +400,10 @@ test("the installed 1.16 app can read the study view", async () => {
 	const dated = lesson([...probed, ...answered("other", now - 2 * day, { nodeId: "b" }, 60)]);
 	const { status } = await post({ id: dated, action: "set-target-date", targetDate: new Date(now + 9 * day).toISOString().slice(0, 10), previous: null });
 	assert.equal(status, 200);
+	assert.equal((await post({ id: dated, action: "set-paused", paused: true })).status, 200);
+	assert.equal((await get("view=session-progress&id=" + dated)).paused, true);
+	assert.ok(!(await get("view=study")).next.some((s: { id?: string }) => s.id === dated));
+	assert.equal((await post({ id: dated, action: "set-paused", paused: false })).status, 200);
 	for (const n of ["a", "b"]) graphStore.appendNode({ id: "n_" + n, name: n, statement: "Statement " + n, aliases: [], createdAt: new Date(now - day).toISOString(), provenance: [{ chatId: id, messageId: "answer-start" }] });
 	const study = await get("view=study"), seen = new Set<string>();
 	assert.deepEqual(misfits(study, studyShape, "study", seen), []);
