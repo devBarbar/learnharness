@@ -10,7 +10,7 @@ export async function register() {
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
-		if (process.env.NODE_ENV === "test") return;
+		if (process.env.NODE_ENV === "test" || process.env.LH_DISABLE_TAILSCALE === "1" || process.env.DISABLE_TAILSCALE === "1") return;
 		// iPad companion: a companion left switched on re-points its Tailscale
 		// serve entry at this launch's port. Not awaited — boot never waits on
 		// the Tailscale CLI.

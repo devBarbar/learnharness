@@ -66,8 +66,9 @@ async function fixture(pathname: string, component: React.ReactNode, messages = 
 		},
 		fetch: async (input, init) => {
 			const url = String(input);
-			// Window focus reports the open notebook independently of answer submissions.
+			// Window focus and home folder-source lookup are independent of session/answer submissions.
 			if (url === "/api/companion/admin/focus") return Response.json({ ok: true });
+			if (url === "/api/lesson-sources") return Response.json({ folders: [] });
 			if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "parakeet" } }, dictationEngine: "parakeet" });
 			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
 			if (url === "/api/stt/transcribe/parakeet") { uploads++; return new Promise<Response>(resolve => { rejectClip = resolve; }); }

@@ -8,10 +8,10 @@ fi
 for asset in prose.html prose.js plan.html plan.js katex.min.css; do
   [[ -s "Renderer/$asset" ]] || { echo "Run node scripts/build-ios-renderer.mjs before copying ios to the Mac."; exit 1; }
 done
-: "${LEARNING_HOST:?Set LEARNING_HOST to the desktop Tailscale DNS name}"
+LEARNING_HOST=${LEARNING_HOST:-learnharness.tail945cf5.ts.net}
 [[ "$LEARNING_HOST" =~ ^[a-z0-9.-]+\.ts\.net$ ]] || exit 2
-LEARNING_PORT=${LEARNING_PORT:-8443}
-LEARNING_PAIRING_ID=${LEARNING_PAIRING_ID:-$LEARNING_HOST}
+LEARNING_PORT=${LEARNING_PORT:-8448}
+LEARNING_PAIRING_ID=${LEARNING_PAIRING_ID:-desktop-1dnvkh1.tail945cf5.ts.net}
 [[ "$LEARNING_PORT" =~ ^[1-9][0-9]{3,4}$ && "$LEARNING_PORT" -ge 1024 && "$LEARNING_PORT" -le 65535 ]] || exit 2
 [[ "$LEARNING_PAIRING_ID" =~ ^[a-z0-9.-]+\.ts\.net$ ]] || exit 2
 CACHE="$HOME/Library/Caches/learnharness-ios"

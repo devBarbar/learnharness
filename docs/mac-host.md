@@ -11,7 +11,7 @@ From the Mac's synced main checkout run `bash scripts/deploy-mac.sh`. This build
 - Live library and notebook files are in `~/.local/share/learnharness/data`. The library's external course folder was copied to `~/.local/share/learnharness/sources`. Make future edits to those Mac files. The former Windows OneDrive library is a snapshot.
 - Keep provider files beside the data directory, including `auth.json`. Keep the Planner Evidence configuration in `~/.config/learnharness/server.env` with mode 600. Use the production Railway address for evidence. Claude Code runs as the signed-in Mac user.
 - The process listens on 127.0.0.1 port 3180. Tailscale Serve forwards only the restricted mobile and notebook surface on HTTPS port 8448. Keep 8443 reserved for the existing unrelated service.
-- Check `launchctl print gui/$(id -u)/dev.barbar.learningharness.server` and `~/Library/Logs/learningharness.log`. Check the local page at http://127.0.0.1:3180 and verify a remote request to /api/mobile without a token returns 403.
+- Check `launchctl print gui/$(id -u)/dev.barbar.learningharness.server | grep -E "state =|pid =|working directory|path ="` (filter output so environment secrets are never printed) and `~/Library/Logs/learningharness.log`. Check the local page at http://127.0.0.1:3180 and verify a remote request to /api/mobile without a token returns 403.
 - Back up the Mac data and sources together. To roll back, stop the agent before restoring a snapshot. Reconcile any newer changes first.
 
 ### Version numbers and What’s new

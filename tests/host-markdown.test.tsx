@@ -251,13 +251,22 @@ it("HostMarkdown uses only the private adapter and never paints callbacks from r
 	} finally { await f.close(); }
 });
 
-it("ctx.ui colors the same source as native code fences in both themes without taking over its DOM", async () => {
+it("ctx.ui colors the same source as native code fences in both themes without taking over its DOM", async t => {
+	// Keep Shiki's 500ms tokenizeTimeLimit and the plugin highlight budget from
+	// truncating token colors under heavy parallel-test CPU load.
+	t.mock.method(performance, "now", () => 0);
+	t.mock.method(Date, "now", () => 0);
 	const text = "const answer = 42; // 🎨";
 	let ui!: PluginUi, activation!: AbortSignal;
 	const f = await fixture({ activate(ctx) { ui = ctx.ui; activation = ctx.signal; } });
 	try {
-		// Warm each independent adapter so the assertion isn't timed against
-		// cold grammar compilation or a browser's paint scheduling.
+		// Warm each independent adapter on a throwaway snippet first so cold
+		// grammar compilation under load never hits Shiki's 500ms line cutoff
+		// and poisons @streamdown/code's cache entry for `text`.
+		await new Promise(resolve => {
+			const ready = nativeCode.highlight({ code: "const warmup = 0;", language: "js", themes: nativeCode.getThemes() }, resolve);
+			if (ready) resolve(ready);
+		});
 		await new Promise(resolve => {
 			const ready = nativeCode.highlight({ code: text, language: "js", themes: nativeCode.getThemes() }, resolve);
 			if (ready) resolve(ready);
