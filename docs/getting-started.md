@@ -101,7 +101,7 @@ Choose an engine under **Settings → Providers → Dictation**. Existing Deepgr
 
 | Engine | Setup and audio processing |
 | --- | --- |
-| Deepgram | Add a [Deepgram API key](https://console.deepgram.com/) with the **Member role or higher** and choose a language. Audio streams directly from the browser to Deepgram using a [short-lived token](https://developers.deepgram.com/reference/auth/tokens/grant). A `403` while obtaining a token may mean the key's role is insufficient. |
+| Deepgram | Add a [Deepgram API key](https://console.deepgram.com/) with the **Member role or higher** and choose a language. Audio streams directly from the browser, or from the iPad and iPhone app, to Deepgram using a [short-lived token](https://developers.deepgram.com/reference/auth/tokens/grant). A `403` while obtaining a token may mean the key's role is insufficient. |
 | Parakeet (on-device) | Click **Download** to install the [speech model](parakeet-model.md) (about 670 MB). No API key or bundled model; recognition runs on the machine running LearnHarness and automatically identifies one of 25 European languages. The model can be removed from the same settings. |
 | Custom transcription server | Enter the full OpenAI-compatible API base URL (for example `http://localhost:8000/v1`), model name, and optional API key. LearnHarness sends audio to `<base URL>/audio/transcriptions`. Localhost is the machine running LearnHarness, not necessarily your browser's machine. Changing the base URL clears the transcription server key. |
 | OpenAI | Add an OpenAI API key or reuse your existing OpenAI model key. Audio is sent to OpenAI. |

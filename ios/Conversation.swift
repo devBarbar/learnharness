@@ -15,6 +15,7 @@ struct Conversation: View {
     @State private var showCourse = false
     @State private var choosingTutor = false
     @StateObject private var audio = TutorAudio()
+    @StateObject private var voice = VoiceDraft()
     @EnvironmentObject private var preferences: PreferenceSync
     private var autoRead: Bool { preferences.autoRead }
     @State private var passage: URL?
@@ -46,7 +47,6 @@ struct Conversation: View {
     @State private var arrivals = 0
     @State private var titleWidth: CGFloat = 200
     @State private var composing = false
-    @State private var voicePreview = ""
     @State private var confirmingSkip = false
     @State private var issue: String?
     @State private var offline: String?
@@ -77,7 +77,7 @@ struct Conversation: View {
 
     private func prose(_ entries: [Session.Entry], _ s: Session) -> some View {
         Prose(entries: entries, onListen: { key in
-            guard !composing else { return }
+            guard !composing, !voice.active else { return }
             audio.listen(key, client: client, id: id)
         }, onDemo: { id in
             typing = false
@@ -180,9 +180,9 @@ struct Conversation: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
                     TutorAudioControls(audio: audio)
-                    if !voicePreview.isEmpty { Label(voicePreview, systemImage: "waveform").font(.callout).lineLimit(3).truncationMode(.head) }
+                    if !voice.partial.isEmpty { Label(voice.partial, systemImage: "waveform").font(.callout).lineLimit(3).truncationMode(.head) }
                     if composer.draft.text.utf16.count > 32000 { Text("Shorten the draft to 32,000 characters before sending.").foregroundStyle(.red) }
-                    if let error = offline ?? issue {
+                    if let error = offline ?? issue ?? voice.error {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
                     if offline != nil, unconfirmed != nil {
@@ -208,8 +208,8 @@ struct Conversation: View {
             typing = keepsKeyboard
             Task { if !sending { await refresh() } }
         }) {
-            Notebook(client: client, id: id, session: session, practice: practice, sending: sending, notice: offline ?? issue,
-                     label: session.map(draftLabel) ?? "", draft: $composer.draft, keepsKeyboard: $keepsKeyboard,
+            Notebook(client: client, id: id, session: session, practice: practice, sending: sending, notice: offline ?? issue ?? voice.error,
+                     label: session.map(draftLabel) ?? "", draft: $composer.draft, keepsKeyboard: $keepsKeyboard, voice: voice, dictate: dictate,
                      poll: { await poll(.notebook) }, send: { await send($0, skip: $1, saving: $2) }) { transcript in
                 if let transcript { composer.draft.text += (composer.draft.text.isEmpty ? "" : "\n") + transcript }
             }
@@ -281,9 +281,20 @@ struct Conversation: View {
         }
         .onChange(of: autoRead) { _, enabled in if !enabled { audio.stop() } }
         .onChange(of: composing) { _, active in if active { audio.stop() } }
+        .onChange(of: voice.active) { _, active in if active { audio.stop() } }
         .onChange(of: composer.draft) { _, _ in store() }
         .environment(\.typingDraft, typing)
-        .onDisappear { audio.stop() }
+        .onDisappear {
+            audio.stop()
+            guard surface == .lesson, demo == nil, voice.active else { return }
+            var left = composer
+            Task { [voice] in
+                await voice.finished {
+                    left.draft.hear($0)
+                    Drafts.save(left.draft, id, left.slot)
+                }
+            }
+        }
         .sheet(isPresented: $showingSources) {
             NavigationStack {
                 List(session?.lessonSources ?? []) { SourceRow(source: $0) }
@@ -352,6 +363,13 @@ struct Conversation: View {
         DispatchQueue.main.async { reader.scrollTo(target, anchor: target == "end" ? .bottom : .top) }
     }
 
+    private func dictate() {
+        audio.stop()
+        issue = nil
+        let grant = session?.liveDictation == true ? client.dictation : nil
+        Task { await voice.start(live: grant) { composer.draft.hear($0) } }
+    }
+
     // The keyboard moves along with the draft, so a running dictation goes on in the notebook.
     private func openNotebook() {
         keepsKeyboard = typing
@@ -369,18 +387,19 @@ struct Conversation: View {
     // close the keyboard and end a dictation. What is said meanwhile is the next draft.
     private func field(_ s: Session) -> some View {
         HStack(alignment: .bottom, spacing: 6) {
-            DraftTools(draft: $composer.draft.text, working: $composing, preview: $voicePreview, issue: $issue,
+            DraftTools(draft: $composer.draft.text, working: $composing, issue: $issue,
                        write: s.course == nil ? openNotebook : nil)
             TextField(draftLabel(s), text: $composer.draft.text, axis: .vertical)
                 .lineLimit(1...6).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.background, in: RoundedRectangle(cornerRadius: 19))
                 .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
+            MicButton(voice: voice, start: dictate).font(.title2).frame(minWidth: 40, minHeight: 44)
             Button { submit(s.action) } label: {
                 if sending { ProgressView() }
                 else { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
             }.accessibilityLabel("Send")
                 .frame(minWidth: 44, minHeight: 44)
-                .disabled(offline != nil || composing || sending || !s.accepts(composer.draft))
+                .disabled(offline != nil || composing || sending || !(s.accepts(composer.draft) || voice.active && !s.busy))
         }
     }
 
@@ -434,7 +453,7 @@ struct Conversation: View {
             let shown = session.map { [String($0.items.count), $0.asked ?? "", String($0.busy), String($0.failed)] }
             if shown != [String(next.items.count), next.asked ?? "", String(next.busy), String(next.failed)] { arrivals += 1 }
             let changed = session != nil && next.metadata != session?.metadata
-            audio.update(next, client: client, id: id, enabled: autoRead && !composing && next.readOnly != true)
+            audio.update(next, client: client, id: id, enabled: autoRead && !composing && !voice.active && next.readOnly != true)
             session = next
             offline = nil
             if starts { await send("text") }
@@ -492,6 +511,7 @@ struct Conversation: View {
         sending = true
         request += 1
         issue = nil
+        await voice.finished()
         let taken = composer.take()
         keep(taken.draft, taken.slot)
         let question = session.question.map { $0.resumes ?? $0.id }
@@ -520,6 +540,18 @@ struct Conversation: View {
         request += 1
         issue = nil
         target = "end"
+        if voice.active {
+            // What was just said belongs to this message.
+            await voice.finished()
+            let checks = ["answer", "thinking", "text"].contains(action) && words == nil && saving == nil && !skip
+            // If words got lost, the learner looks at the draft before it goes out.
+            if voice.error != nil || (checks && !session.accepts(composer.draft)) {
+                sending = false
+                if voice.error == nil { issue = session.missing(composer.draft) }
+                return voice.error ?? issue
+            }
+        }
+        voice.error = nil
         var taken: (slot: String, draft: Draft)?
         if words == nil && ["answer", "thinking", "text", "skip-reasoning"].contains(action) {
             taken = composer.take()

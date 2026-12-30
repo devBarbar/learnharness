@@ -1,6 +1,15 @@
 {
 	"versions": [
 		{
+			"version": "1.19",
+			"date": "2026-12-30",
+			"app": true,
+			"points": [
+				"On iPad and iPhone, tap the microphone in a lesson or the notebook to dictate without the keyboard, so you can write while you speak.",
+				"With Deepgram, your words appear while you speak, also when you mix languages."
+			]
+		},
+		{
 			"version": "1.18",
 			"date": "2026-12-29",
 			"points": [

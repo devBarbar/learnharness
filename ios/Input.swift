@@ -72,19 +72,37 @@ struct SpeechBuffer {
     }
 }
 
+/// Speech for the lesson's draft. Its words go through `hear`: phrase by phrase with Deepgram, at the end when
+/// the device itself listens. It needs no keyboard and goes on between the lesson and its notebook.
 @MainActor
 final class VoiceDraft: ObservableObject {
-    @Published var active = false
-    @Published var partial = ""
+    @Published private(set) var active = false {
+        // The hand may rest on the page for minutes. A locked screen would end the recording.
+        didSet { UIApplication.shared.isIdleTimerDisabled = active }
+    }
+    @Published private(set) var finishing = false
+    /// What the device has understood so far.
+    @Published private(set) var partial = ""
     @Published var error: String?
     private let engine = AVAudioEngine()
     private var recognition: SFSpeechRecognitionTask?
     private var stream: SFSpeechAudioBufferRecognitionRequest?
+    private var live: Task<Void, Never>?
+    private var feed: AsyncStream<Data>.Continuation?
+    private var hear: (String) -> Void = { _ in }
+    private var ended: [CheckedContinuation<Void, Never>] = []
     private var generation = 0
     private var buffer = SpeechBuffer()
-    @Published var finishing = false
 
-    func start() async {
+    init() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
+        center.addObserver(self, selector: #selector(left), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(changedMicrophone), name: .AVAudioEngineConfigurationChange, object: engine)
+    }
+
+    /// With `grant` the recording goes to Deepgram, without it stays on the device.
+    func start(live grant: (() async throws -> LiveSpeech.Grant)?, hear: @escaping (String) -> Void) async {
         guard !active else { return }
         generation += 1
         let token = generation
@@ -92,72 +110,122 @@ final class VoiceDraft: ObservableObject {
         buffer = SpeechBuffer()
         partial = ""
         error = nil
+        self.hear = hear
+        let microphone = await AVAudioApplication.requestRecordPermission()
+        guard token == generation else { return }
+        guard microphone else { return fail("Allow the microphone for this app in the Settings app to dictate.") }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: grant == nil ? .measurement : .default)
+            try session.setActive(true)
+            if let grant { try send(grant, token) } else { try await recognize(token) }
+        } catch { if token == generation { fail(error.localizedDescription) } }
+    }
+
+    private func send(_ grant: @escaping () async throws -> LiveSpeech.Grant, _ token: Int) throws {
+        let (audio, feed) = AsyncStream.makeStream(of: Data.self)
+        self.feed = feed
+        // The microphone is on before the connection is. LiveSpeech keeps what is said meanwhile.
+        try capture()
+        let speech = LiveSpeech(grant: grant) { [weak self] words in
+            if let self, self.generation == token { self.hear(words) }
+        }
+        live = Task { [weak self] in
+            var problem: String?
+            do { try await speech.run(audio) } catch { problem = error.localizedDescription }
+            guard let self, self.generation == token else { return }
+            if let problem { self.fail(problem) } else { self.stop() }
+        }
+    }
+
+    private func recognize(_ token: Int) async throws {
         let authorization = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
         guard token == generation else { return }
-        guard authorization == .authorized, await AVAudioApplication.requestRecordPermission(),
+        guard authorization == .authorized,
               let recognizer = SFSpeechRecognizer(), recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
-            if token == generation {
-                error = "On-device dictation is unavailable. Check microphone and speech permissions or use keyboard dictation."
-                stop()
-            }
-            return
+            throw Failure(error: "On-device dictation is unavailable. Check microphone and speech permissions or use keyboard dictation.")
         }
-        guard token == generation else { return }
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement)
-            try session.setActive(true)
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.requiresOnDeviceRecognition = true
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0 && format.channelCount > 0 else { throw Failure(error: "Microphone unavailable.") }
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
-            stream = request
-            try engine.start()
-            recognition = recognizer.recognitionTask(with: request) { [weak self] result, failure in
-                let transcript = result?.bestTranscription.formattedString
-                let segments = result?.bestTranscription.segments
-                let start = segments?.first?.timestamp
-                let end = segments?.last.map { $0.timestamp + $0.duration }
-                let final = result?.isFinal == true
-                Task { @MainActor in
-                    guard let self, self.generation == token else { return }
-                    if let transcript {
-                        self.partial = self.buffer.receive(transcript, start: start, end: end, now: Date().timeIntervalSinceReferenceDate)
-                    }
-                    if failure != nil && self.partial.isEmpty { self.error = "No speech recognized. Try again." }
-                    if failure != nil || final { self.stop() }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        stream = request
+        try capture()
+        recognition = recognizer.recognitionTask(with: request) { [weak self] result, failure in
+            let transcript = result?.bestTranscription.formattedString
+            let segments = result?.bestTranscription.segments
+            let start = segments?.first?.timestamp
+            let end = segments?.last.map { $0.timestamp + $0.duration }
+            let final = result?.isFinal == true
+            Task { @MainActor in
+                guard let self, self.generation == token else { return }
+                if let transcript {
+                    self.partial = self.buffer.receive(transcript, start: start, end: end, now: Date().timeIntervalSinceReferenceDate)
                 }
+                if failure != nil && self.partial.isEmpty { self.error = "No speech recognized. Try again." }
+                if failure != nil || final { self.stop() }
             }
-        } catch { self.error = error.localizedDescription; stop() }
+        }
     }
 
-    // A user stop flushes pending audio. Keep partial results if the OS
-    // never sends a final callback, and tear down immediately on background.
+    private func capture() throws {
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0 && format.channelCount > 0 else { throw Failure(error: "Microphone unavailable.") }
+        if let feed {
+            guard let convert = LiveSpeech.converter(from: format) else { throw Failure(error: "Microphone unavailable.") }
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+                if let sound = convert(buffer) { feed.yield(sound) }
+            }
+        } else if let stream {
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in stream.append(buffer) }
+        }
+        try engine.start()
+    }
+
+    /// Stops listening. The last words still arrive.
     func finish() {
         guard active, !finishing else { return }
-        guard stream != nil else { stop(); return }
+        guard stream != nil || feed != nil else { return stop() }
         finishing = true
-        let token = generation
         endAudio()
+        // The system may never send its final result. LiveSpeech always comes to an end.
+        guard live == nil else { return }
+        let token = generation
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             if self?.generation == token { self?.stop() }
         }
     }
 
-    private func endAudio() {
-        if let stream {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-            stream.endAudio()
-            self.stream = nil
+    /// Stops listening and waits for the last words. `hear` takes them if the lesson is no longer open.
+    func finished(hear: ((String) -> Void)? = nil) async {
+        guard active else { return }
+        if let hear { self.hear = hear }
+        await withCheckedContinuation {
+            ended.append($0)
+            finish()
         }
     }
 
+    private func endAudio() {
+        defer { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        guard stream != nil || feed != nil else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        stream?.endAudio()
+        stream = nil
+        feed?.finish()
+        feed = nil
+    }
+
+    private func fail(_ problem: String) {
+        error = problem
+        stop()
+    }
+
+    /// Ends at once. What was understood stays.
     func stop() {
         guard active else { return }
         generation += 1
@@ -165,19 +233,56 @@ final class VoiceDraft: ObservableObject {
         endAudio()
         recognition?.cancel()
         recognition = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        live?.cancel()
+        live = nil
+        if !partial.isEmpty { hear(partial) }
+        partial = ""
+        hear = { _ in }
         active = false
+        let waiting = ended
+        ended = []
+        waiting.forEach { $0.resume() }
+    }
+
+    @objc nonisolated private func interrupted(_ note: Notification) {
+        let kind = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        guard kind == AVAudioSession.InterruptionType.began.rawValue else { return }
+        Task { @MainActor in finish() }
+    }
+
+    // The app has a few seconds left. That is enough for the last words from Deepgram.
+    @objc nonisolated private func left() {
+        Task { @MainActor in if live == nil { stop() } else { finish() } }
+    }
+
+    /// Headphones came or went. The engine has stopped by itself.
+    @objc nonisolated private func changedMicrophone() {
+        Task { @MainActor in
+            guard active, !finishing, stream != nil || feed != nil, !engine.isRunning else { return }
+            if feed == nil || (try? capture()) == nil { finish() }
+        }
+    }
+}
+
+/// Starts and stops dictation. Beside the draft in the lesson and in the notebook.
+struct MicButton: View {
+    @ObservedObject var voice: VoiceDraft
+    let start: () -> Void
+
+    var body: some View {
+        Button { if voice.active { voice.finish() } else { start() } } label: {
+            if voice.finishing { ProgressView() }
+            else if voice.active { Label("Stop dictation", systemImage: "stop.circle.fill").foregroundStyle(.red) }
+            else { Label("Dictate", systemImage: "mic") }
+        }.labelStyle(.iconOnly).disabled(voice.finishing)
     }
 }
 
 struct DraftTools: View {
     @Binding var draft: String
     @Binding var working: Bool
-    @Binding var preview: String
     @Binding var issue: String?
     let write: (() -> Void)?
-    @Environment(\.scenePhase) private var phase
-    @StateObject private var voice = VoiceDraft()
     @State private var document = false
     @State private var photo: PhotosPickerItem?
     @State private var importing = false
@@ -186,13 +291,10 @@ struct DraftTools: View {
 
     var body: some View {
         ZStack {
-            if voice.active {
-                Button { voice.finish() } label: { Label("Stop dictation", systemImage: "stop.circle.fill").foregroundStyle(.red) }.disabled(voice.finishing)
-            } else if importing { ProgressView() }
+            if importing { ProgressView() }
             else {
                 Menu {
                     if let write { Button(action: write) { Label("Write in notebook", systemImage: "pencil.tip") } }
-                    Button { Task { await voice.start() } } label: { Label("Dictate", systemImage: "mic") }
                     Button { document = true } label: { Label("Attach text from file or PDF", systemImage: "paperclip") }
                     Button { choose = true } label: { Label("Read text from photo", systemImage: "photo") }
                 } label: { Label("Input options", systemImage: "plus.circle.fill") }
@@ -215,27 +317,12 @@ struct DraftTools: View {
                 photo = nil
             }
         }
-        .onChange(of: voice.active) { _, active in
-            working = active
-            preview = active ? "Listening…" : ""
-            if !active { finishVoice() }
-        }
-        .onChange(of: voice.partial) { _, value in if voice.active && !value.isEmpty { preview = value } }
-        .onChange(of: phase) { _, value in if value == .background { voice.stop() } }
-        .onDisappear { voice.stop(); finishVoice(); working = false; preview = "" }
+        .onDisappear { working = false }
         .alert("Insert extracted text?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                presenting: pending) { extracted in
             Button("Insert") { draft += (draft.isEmpty ? "" : "\n\n") + extracted }
             Button("Cancel", role: .cancel) {}
         } message: { extracted in Text("Review the text before sending. Only text is included.\n\n" + String(extracted.prefix(220))) }
-    }
-
-    private func finishVoice() {
-        if let error = voice.error { issue = error; voice.error = nil }
-        if !voice.partial.isEmpty {
-            draft += (draft.isEmpty ? "" : " ") + voice.partial
-            voice.partial = ""
-        }
     }
 
     private func attach(_ read: @escaping @Sendable () async throws -> String) async {

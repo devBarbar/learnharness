@@ -36,6 +36,7 @@ import { deleteIdleSessions } from "../chats.ts";
 import { refreshConnectionCatalog } from "../model-catalog.ts";
 import { parseTutorChoice, tutorCatalog, tutorSelection } from "./mobile-models.ts";
 import { mobileSpeech } from "./mobile-speech.ts";
+import { deepgramToken, liveDictationUrl } from "../deepgram-token.ts";
 import { changelog } from "../../core/changelog.ts";
 import { getChatFileKey } from "../../store/chats.ts";
 import { globalCache } from "../../store/fs-cache.ts";
@@ -122,7 +123,8 @@ export async function mobileGet(req: Request) {
 		if (!busy) settleSentPages(chat.id, chat.messages);
 		pages = busy ? 0 : new Set(answerPages(chat.messages, stores.notebookStore.read(chat.id)).map(a => a.pageId)).size;
 	} catch { /* The answer itself reports a notebook that can't be read. */ }
-	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder, selection.modelVersion, pages])).digest("hex");
+	const liveDictation = Boolean(liveDictationUrl());
+	const metadata = createHash("sha256").update(JSON.stringify([chat.title, folder, selection.modelVersion, pages, liveDictation])).digest("hex");
 	if ((!params.has("metadata") || params.get("metadata") === metadata) &&
 		params.get("revision") === revision(chat) && params.get("busy") === String(busy) && params.get("failed") === String(failed)) {
 		return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
@@ -131,7 +133,7 @@ export async function mobileGet(req: Request) {
 	// Polling and writes always use the durable record's revision.
 	const projectedMessages = projectNativePoseMessages(chat);
 	const session = cachedMobileSession({ ...chat, messages: projectedMessages }, projectedMessages === chat.messages);
-	return mobileJson({ ...session, ...selection, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, canRetry: !!owed, pages, failureReason, metadata, folder });
+	return mobileJson({ ...session, ...selection, lessonSources: chat.lessonSources, course: chat.course, revision: revision(chat), busy, failed, canRetry: !!owed, pages, liveDictation, failureReason, metadata, folder });
 }
 
 type CardLibrary = {
@@ -332,6 +334,14 @@ function remove(body: MobileRequest) {
 	}
 }
 
+/** One recording's way to Deepgram: a token that soon expires, never the key. */
+async function dictate() {
+	const url = liveDictationUrl();
+	if (!url) return mobileError("Deepgram is no longer chosen for dictation. Try again.", 409);
+	const grant = await deepgramToken();
+	return "token" in grant ? mobileJson({ token: grant.token, url }) : mobileError(grant.message, grant.status);
+}
+
 export async function mobilePost(req: Request) {
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
 	if (/^multipart\/form-data\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) {
@@ -348,6 +358,7 @@ export async function mobilePost(req: Request) {
 		if (body.courseId !== undefined && (typeof body.courseId !== "string" || !body.courseId)) return mobileError("Invalid course.");
 		return researchPost(body.request, body.courseId);
 	}
+	if (body.action === "dictate") return dictate();
 	if (["rename-session", "move-session", "create-folder", "rename-folder"].includes(body.action)) return organize(body);
 	if (body.action === "start-reasoning" || body.action === "defer-reasoning") {
 		const result = await startReasoning(body.token, undefined, body.action === "defer-reasoning");

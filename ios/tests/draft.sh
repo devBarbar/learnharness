@@ -17,6 +17,14 @@ func keep(_ draft: Draft, _ slot: String) { Drafts.save(draft, "one", slot, in: 
     c.move(to: slot, aside: aside, stored: load, offered: offered, keep: keep)
 }
 
+// Dictated phrases follow what is there, with one space between.
+var spoken = Draft()
+spoken.hear("Also, die Ableitung")
+spoken.hear("is two x.")
+spoken.text += "\n"
+spoken.hear("Next")
+precondition(spoken.text == "Also, die Ableitung is two x.\nNext")
+
 var c = Composer()
 precondition(!arrive(&c, "q1") && c.slot == "q1")
 c.draft = Draft(text: "First answer", choices: ["a"], confidence: 70)

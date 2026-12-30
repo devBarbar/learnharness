@@ -119,6 +119,8 @@ struct Session: Decodable {
     let canRetry: Bool?
     /// Notebook pages that would go along with the next answer. Missing on an older desktop.
     let pages: Int?
+    /// Deepgram is chosen for dictation on the Mac. Missing on an older desktop.
+    let liveDictation: Bool?
     /// The question put aside for a check.
     let aside: String?
     /// The IDs of what this app sent lately. Missing on an older desktop.
@@ -347,6 +349,9 @@ struct Client {
         guard !text.isEmpty else { throw Failure(error: "No writing was recognized. Try again or type your answer.") }
         return text
     }
+
+    /// The way to Deepgram for one recording. The key stays on the Mac.
+    func dictation() async throws -> LiveSpeech.Grant { try await send(LiveSpeech.Grant.self, ["action": "dictate"]) }
 
     struct Unchanged: Error {}
     func listen(id: String, key: String, receive: @MainActor (SpeechPart) -> Void) async throws {

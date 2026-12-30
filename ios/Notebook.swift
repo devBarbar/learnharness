@@ -12,6 +12,8 @@ struct Notebook: View {
     let label: String
     @Binding var draft: Draft
     @Binding var keepsKeyboard: Bool
+    @ObservedObject var voice: VoiceDraft
+    let dictate: () -> Void
     let poll: () async -> Void
     let send: (_ action: String, _ skip: Bool, _ saving: (() async throws -> Int)?) async -> String?
     let finish: (String?) -> Void
@@ -145,6 +147,7 @@ struct Notebook: View {
         HStack(spacing: 4) {
             field(lines: 2).background(.background, in: RoundedRectangle(cornerRadius: 19))
                 .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
+            micButton.frame(width: 44, height: 44)
             sendButton.buttonStyle(FullPlace()).frame(width: 44, height: 44)
             if typing { hideKeyboard }
         }.padding(.horizontal).padding(.vertical, 8)
@@ -167,6 +170,7 @@ struct Notebook: View {
                     // Text with line breaks would show a slice of the line above and below.
                     field(lines: 1).mask { Rectangle().padding(.vertical, draft.text.contains("\n") ? 8 : 0) }
                     if typing { hideKeyboard }
+                    micButton.frame(width: 44, height: 40)
                 }
                 .background(.white).clipShape(Capsule())
                 .overlay(Capsule().stroke(typing ? AnyShapeStyle(.tint) : AnyShapeStyle(.black.opacity(0.15)), lineWidth: 1.5))
@@ -214,6 +218,10 @@ struct Notebook: View {
     private var transcribeButton: some View {
         Button("Transcribe", systemImage: "text.viewfinder") { Task { await close(transcribing: true) } }.labelStyle(.titleOnly)
             .disabled(working != nil || sending || loadFailed || web == nil)
+    }
+
+    private var micButton: some View {
+        MicButton(voice: voice, start: dictate).font(.title3).buttonStyle(FullPlace())
     }
 
     private var hideKeyboard: some View {
@@ -433,8 +441,14 @@ private struct DraftField: UIViewRepresentable {
     func updateUIView(_ view: UIScrollView, context: Context) {
         let field = context.coordinator.field
         guard field.text != text else { return }
+        // Spoken words arrive at the end. A caret further up stays where the learner is typing.
+        let caret = field.selectedRange
+        let follows = !field.isFirstResponder || caret.location >= (field.text as NSString).length
         field.text = text
-        (view as? OneLine)?.showCaret()
+        if !follows { field.selectedRange = caret }
+        if let line = view as? OneLine { line.showCaret() }
+        // The newest words stay in sight.
+        else if follows { DispatchQueue.main.async { field.scrollRangeToVisible(NSRange(location: (field.text as NSString).length, length: 0)) } }
     }
 
     // The same height at any length. A field that grows would shrink or cover the page.

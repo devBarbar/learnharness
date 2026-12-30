@@ -11,6 +11,11 @@ struct Draft: Codable, Equatable {
 
     var isEmpty: Bool { text.isEmpty && choices.isEmpty && confidence == nil }
 
+    /// Spoken words go to the end, also while something is typed further up.
+    mutating func hear(_ words: String) {
+        text += (text.last.map(\.isWhitespace) ?? true ? "" : " ") + words
+    }
+
     /// Writing that was here first stays in front.
     func followed(by later: Draft) -> Draft {
         var result = self
