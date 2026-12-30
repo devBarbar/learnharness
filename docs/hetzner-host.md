@@ -66,4 +66,13 @@ LEARNING_HOST=learnharness.tail945cf5.ts.net LEARNING_PORT=8448 \
   BUILD_NUMBER=$(date -u +%y%m%d%H%M) bash ios/testflight.sh --upload
 ```
 
-- **Mac / Windows desktop browser or Electron client:** Open an SSH tunnel to the VPS (`ssh -N -L 3180:127.0.0.1:3180 lh@learnharness.tail945cf5.ts.net`) or build the client-only Electron wrapper with `--config.extraMetadata.learningHost=lh@learnharness.tail945cf5.ts.net`.
+- **Mac desktop app:** Build the client with the SSH alias, so it uses the key and host key from `~/.ssh/config`. The app opens its own tunnel when it starts. Reopen it after the connection was lost, for example after a long sleep.
+
+```sh
+npx --no-install electron-builder --config electron-client.yml --mac dir --arm64 --publish never \
+  --config.extraMetadata.learningHost=lh@learnharness-vps
+codesign -fs - --deep "dist/client/mac-arm64/Barbar Learning Harness.app"
+```
+
+- **Windows desktop app:** Build it as in [Mac hosting](mac-host.md#desktop-clients) with the same `learningHost`. The PC needs the alias, the key and a verified host key.
+- **Browser:** Open a tunnel with `ssh -N -L 3180:127.0.0.1:3180 learnharness-vps` and go to http://127.0.0.1:3180.

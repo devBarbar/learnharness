@@ -23,9 +23,9 @@ async function connectHost({ destination, freePort, app, disconnected }) {
 	};
 	app.once("before-quit", stop);
 	if (destination !== "local") {
-		tunnel = spawn("ssh.exe", tunnelArgs(destination, port), { windowsHide: true });
+		tunnel = spawn(process.platform === "win32" ? "ssh.exe" : "ssh", tunnelArgs(destination, port), { windowsHide: true });
 		const failed = () => {
-			startup.abort(new Error("Lost the SSH connection to the MacBook."));
+			startup.abort(new Error("Lost the SSH connection to the Learning Harness server."));
 			if (connected) {
 				connected = false;
 				disconnected();
