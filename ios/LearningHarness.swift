@@ -313,7 +313,7 @@ struct Home: View {
                 case .today: today
                 case .library: library
                 case .progress:
-                    ProgressScreen(report: report, issue: studyError, path: $path, covered: creating || showSettings,
+                    ProgressScreen(client: client, report: report, issue: studyError, path: $path, covered: creating || showSettings,
                                    practice: { begin("practice", $0) }, start: { begin("teach") }, reload: loadStudy)
                 case .cards: Decks(client: client, active: path.isEmpty && phase == .active)
                 }

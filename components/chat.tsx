@@ -149,6 +149,7 @@ import {
 	questionNeedsReveal,
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
+import { useStudyTime } from "@/components/study-time";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 
 /**
@@ -351,6 +352,7 @@ export function Chat({
 	const panelContextReader = useRef<(() => Extract<PluginPageActionContext, { surface: "session" }> | undefined) | undefined>(undefined);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, frameRef: pageFrameRef, panelRef: rightPanelRef,
 		panelView: ["session", chatId], readSessionPanel: () => panelContextReader.current?.() });
+	useStudyTime(pathname === `/chat/${encodeURIComponent(chatId)}` ? "session" : undefined, chatId);
 	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();

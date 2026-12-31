@@ -24,10 +24,14 @@ export interface RecallTurn {
 	smaller?: boolean;
 }
 
+/** Shared with the second grading (subagents/second-grader.ts). A new wording
+ *  changes what a score means: raise secondRubric there with it. */
+export const scoringRule = "Award 0–100% for what the question asked, measured against the committed solution. The asked result with its decisive reason earns 100%. Anything the question did not ask for belongs in the feedback and never costs points. Before awarding partial credit, identify the exact correct step in the learner’s own words. Never award points for a different argument you could make on their behalf. A false rule alone earns 0%.";
+
 const verdict = Type.Object({
 	grade: Type.Union(grades.map(value => Type.Literal(value))),
 	scorePercent: Type.Union([Type.Integer({ minimum: 0, maximum: 100 }), Type.Null()], {
-		description: "Award 0–100% for what the question asked, measured against the committed solution. The asked result with its decisive reason earns 100%. Anything the question did not ask for belongs in the feedback and never costs points. Before awarding partial credit, identify the exact correct step in the learner’s own words. Never award points for a different argument you could make on their behalf. A false rule alone earns 0%. Use null only for unscorable evidence. Ignore self-rated confidence.",
+		description: scoringRule + " Use null only for unscorable evidence. Ignore self-rated confidence.",
 	}),
 	miss: Type.Optional(Type.String({ maxLength: 300, description: "For partial, missed or misconception: one sentence naming the step that was missing or wrong. Only you will see it, before the next check on this topic." })),
 	pause: Type.Optional(Type.Boolean({ description: "Set true if the learner asked for just one check and then to stop, for a requested pause, a progress summary or a lesson wrap-up without another question. Asking for the next checkpoint is not a request to stop." })),

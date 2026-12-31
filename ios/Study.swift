@@ -618,6 +618,30 @@ struct StudyHistory: Decodable {
         let ideas: [Idea]
     }
     let sky: Sky?
+    /// Whether the learner is learning. src/core/learning-proof.ts explains each field. Missing on an older server.
+    struct Proof: Decodable {
+        struct Fact: Decodable { let label, value: String; let note: String? }
+        struct Topic: Decodable, Identifiable {
+            struct First: Decodable { let at: Double; let score: Int }
+            struct Later: Decodable { let at: Double; let score, days: Int; let alone: Bool }
+            let id, title, session: String
+            let first: First
+            let later: Later?
+        }
+        struct Result: Decodable, Identifiable {
+            let id, date, name: String
+            let percent: Double?
+            let passed: Bool?
+            var outcome: String {
+                [percent.map { $0.formatted(.number.precision(.fractionLength(0...1))) + "%" }, passed.map { $0 ? "Passed" : "Not passed" }].compactMap { $0 }.joined(separator: ", ")
+            }
+        }
+        let title, note, method: String
+        let facts: [Fact]
+        let topics: [Topic]
+        let results: [Result]
+    }
+    let proof: Proof?
 }
 
 extension StudyHistory {

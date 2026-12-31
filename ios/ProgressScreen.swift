@@ -37,6 +37,7 @@ struct ProgressLinks {
 // MARK: The screen
 
 struct ProgressScreen: View {
+    let client: Client
     let report: StudyHistory?
     let issue: String?
     @Binding var path: [String]
@@ -205,7 +206,7 @@ struct ProgressScreen: View {
         } else if let area = report.sky?.area(focus) {
             SubjectStory(report: report, id: area.id, links: links { $0() }, visit: visit)
         } else {
-            Overview(report: report, width: width, links: links { $0() }, visit: visit) { places = [.subject($0)] }
+            Overview(report: report, width: width, client: client, reload: reload, links: links { $0() }, visit: visit) { places = [.subject($0)] }
         }
     }
 
@@ -285,7 +286,7 @@ private extension [SessionProgress] {
 }
 
 /// The page's main button, in the ink of the stars.
-private struct InkButton: ButtonStyle {
+struct InkButton: ButtonStyle {
     var filled = true
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.subheadline.weight(.semibold)).multilineTextAlignment(.center).padding(.horizontal, 17).frame(minHeight: 44)
@@ -295,7 +296,7 @@ private struct InkButton: ButtonStyle {
     }
 }
 
-private struct Panel<Content: View>: View {
+struct Panel<Content: View>: View {
     var inset = 16.0
     @ViewBuilder let content: Content
     var body: some View {
@@ -303,7 +304,7 @@ private struct Panel<Content: View>: View {
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
     }
 }
-private struct Heading: View {
+struct Heading: View {
     let title: String
     var note: String?
     var body: some View {
@@ -517,6 +518,8 @@ private struct SubjectStory: View {
 private struct Overview: View {
     let report: StudyHistory
     let width: Double
+    let client: Client
+    let reload: () async -> Void
     let links: ProgressLinks
     let visit: (String) -> Void
     let enter: (String) -> Void
@@ -525,6 +528,7 @@ private struct Overview: View {
     var body: some View {
         VStack(spacing: 32) {
             if let session = report.sessions?.check, let next = session.next { NextCheck(session: session, next: next, title: report.label(session.id, session.title), open: links.open) }
+            if let proof = report.proof { LearningProof(proof: proof, client: client, reload: reload) }
             SessionList(report: report, visit: visit, enter: enter)
             if let value = report.efficiency { LearningEfficiency(value: value) }
             certainty

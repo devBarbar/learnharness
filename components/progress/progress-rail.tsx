@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { daysUntil, folderPath, levelAt, sessionLabel, setAsideNote, skyEnd, type CardProgress, type Filed, type RetentionReport, type SessionProgress, type Sky, type SkyLesson, type SkyTopic, type StudyReport } from "@/src/core";
+import { daysUntil, folderPath, levelAt, sessionLabel, setAsideNote, skyEnd, type CardProgress, type Filed, type LearningProof, type RetentionReport, type SessionProgress, type Sky, type SkyLesson, type SkyTopic, type StudyReport } from "@/src/core";
 import { HostMarkdown } from "@/components/host-markdown";
 import { gradeLabel, readinessNote } from "@/components/plan-readiness";
 import { Retention } from "@/components/retention";
@@ -14,11 +14,14 @@ import { KeepReviewing } from "@/components/session-target";
 import { checkOf, startNext } from "@/components/start-next";
 import { LearningEfficiency } from "@/components/learning-efficiency";
 import { dateText } from "./dates";
+import { LearningProofView } from "./learning-proof";
 import { Beads, CardField, cardsPerDot, Certainty, Mark, MemoryCurve, span } from "./progress-charts";
 import { count } from "./sky-chart";
 
 export type ProgressReport = StudyReport & { sessions?: SessionProgress[]; cards?: CardProgress; retention?: RetentionReport; sky?: Sky;
 	efficiency?: SessionProgress["efficiency"];
+	/** Whether the learner is learning. Missing if its saved data can't be read. */
+	proof?: LearningProof;
 	/** The folders around each session, by its id. */
 	folders?: Record<string, Filed> };
 export type Page =
@@ -167,12 +170,13 @@ function SessionList({ report, open }: Pick<RailProps, "report" | "open">) {
 }
 
 export function Overview({ report, open, practice, disabled, refresh, onSetup }: RailProps) {
-	const { sky, sessions = [], cards, retention, timeline, confident, misses } = report;
+	const { sky, sessions = [], cards, retention, timeline, confident, misses, proof } = report;
 	const next = nextOf(sessions, sky);
 	const featured = report.concepts.find(c => c.priority > 1);
 	const answers = timeline.flatMap(a => a.confidence === undefined || a.correct === undefined ? [] : [{ confidence: a.confidence, correct: a.correct }]);
 	return <>
 		{next && <NextCheck session={next} title={sessionLabel(next.title, folderOf(report, next.id))} refresh={refresh} onSetup={onSetup} />}
+		{proof && <Section title={proof.title} note={proof.note}><LearningProofView proof={proof} refresh={refresh} /></Section>}
 		<Section title="Sessions">
 			{!sessions.length && <p className={quiet}>Start a teaching session with a goal to see your work here.</p>}
 			<SessionList report={report} open={open} />

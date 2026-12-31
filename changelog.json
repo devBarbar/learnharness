@@ -1,6 +1,17 @@
 {
 	"versions": [
 		{
+			"version": "1.22",
+			"date": "2026-12-31",
+			"app": true,
+			"points": [
+				"Progress now answers “Is it working?” by comparing your first try on each topic with your latest check at least a day later.",
+				"Scored checks are graded a second time by AI that doesn’t know when you answered or what the tutor gave, so the answer doesn’t rest on the tutor alone.",
+				"The time you actively study is counted on every device.",
+				"Add real exam and mock results in Progress."
+			]
+		},
+		{
 			"version": "1.21",
 			"date": "2026-12-30",
 			"app": true,

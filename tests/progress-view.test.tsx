@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { LearningProofView } from "../components/progress/learning-proof.tsx";
+import { studyClock } from "../components/study-time.ts";
+import { learningProof } from "../src/core/learning-proof.ts";
 import { ProgressButton } from "../components/study-today.tsx";
 import { Beads, CardField, cardsPerDot, Certainty, MemoryCurve } from "../components/progress/progress-charts.tsx";
 import { bySoonest, type ProgressReport } from "../components/progress/progress-rail.tsx";
@@ -485,4 +488,66 @@ test("Progress overview skips paused due checks in favor of active lessons, and 
 		assert.match(f.text(), /Paused in Continue learning/);
 		assert.ok(![...f.dialog.querySelectorAll("button")].some(b => b.textContent?.trim() === "Take the check"));
 	} finally { await f.close(); }
+});
+
+/** The start check of the fixture and one that was solved alone two days after the application. */
+const proven = () => learningProof({ checks: [...checks, { ...start, answerId: "later", checkpoint: "followup", posed: ago(24), at: ago(24) + 1, grade: "independent", scorePercent: 90 },
+	{ ...start, nodeId: "b", title: "Speed", answerId: "start-b", scorePercent: 10 }], sessions: [sessionProgress(chat, checks, now)], second: {}, cards: { count: 4, held: 3 }, now,
+	study: [{ at: now - 1, seconds: 90, where: "session", device: "ipad" }], results: [{ id: "r", at: now, date: "2026-02-03", name: "Mock exam", percent: 61, passed: false }] });
+
+test("“Is it working?” shows every pair, what is missing and the real results", () => {
+	const markup = renderToStaticMarkup(<LearningProofView proof={proven()} refresh={() => {}} />), text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+	assert.match(text, /Rates 40% → 90% Rates of change · 1 day later · solved alone/);
+	// The topic without a later check waits behind the button.
+	assert.match(text, /Show all 2 topics/);
+	assert.doesNotMatch(text, /Speed/);
+	assert.match(text, /Solved alone a day or more later 1 of 1 .*Cards remembered a day or more later 3 of 4 .*Topics still missing that later check 1 .*Active study time, last 7 days 2 min/);
+	assert.match(text, /Mock exam (?:3 Feb|Feb 3,) 2026 61%, Not passed Remove Add a result/);
+	assert.match(text, /How this is measured Each topic is compared with itself/);
+	const early = proven();
+	assert.match(renderToStaticMarkup(<LearningProofView proof={{ ...early, topics: early.topics.filter(t => !t.later), results: [] }} refresh={() => {}} />).replace(/<[^>]+>/g, " "), /Speed\s+10%.*No later check yet/);
+});
+
+test("a result is added from Progress, and a failed save keeps what was typed", async () => {
+	const sent: unknown[] = [];
+	let failing = true, reloads = 0;
+	const f = await mountPluginChrome({ activate() {} }, <LearningProofView proof={{ ...proven(), results: [] }} refresh={() => reloads++} />, { pathname: "/", fetch: async (url, init) => {
+		assert.equal(url, "/api/learning");
+		sent.push(JSON.parse(String(init!.body)));
+		return failing ? Response.json({ error: "Couldn’t save. Try again." }, { status: 500 }) : Response.json({ ok: true });
+	} });
+	try {
+		await f.click([...document.querySelectorAll("button")].find(b => b.textContent === "Add a result")!);
+		const form = document.querySelector("form")!;
+		for (const [name, value] of [["name", "Exam "], ["date", "2027-02-01"], ["percent", "72.5"]]) form.querySelector<HTMLInputElement>(`[name="${name}"]`)!.value = value!;
+		const submit = () => act(async () => { form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		await submit();
+		assert.match(document.body.textContent!, /Couldn’t save\. Try again\./);
+		assert.ok(document.querySelector("form"));
+		failing = false;
+		await submit();
+		assert.deepEqual(sent.at(-1), { action: "add-result", name: "Exam", date: "2027-02-01", percent: 72.5 });
+		assert.equal(document.querySelector("form"), null);
+		assert.equal(reloads, 1);
+	} finally { await f.close(); }
+});
+
+test("study time counts attention, not an open window", () => {
+	let at = 0;
+	const sent: number[] = [], clock = studyClock(seconds => sent.push(seconds), () => at);
+	/** What this many seconds add. */
+	const run = (seconds: number, watching = true, busy = false) => {
+		const before = sent.length;
+		for (let i = 0; i < seconds / 5; i++) { at += 5000; clock.beat(watching, busy); }
+		clock.flush();
+		return sent.slice(before).reduce((a, b) => a + b, 0);
+	};
+	assert.equal(run(120), 120);
+	assert.deepEqual(sent, [60, 60]);
+	assert.equal(run(600), 55, "without a touch it ends after three minutes");
+	assert.equal(run(120, true, true), 120, "listening and dictating need no touch");
+	clock.touch();
+	assert.equal(run(120, false), 0, "another window is in front");
+	at += 3_600_000;
+	assert.equal(run(5, true, true), 0, "the computer slept");
 });

@@ -7,7 +7,7 @@
  * defaults) applies at the capture.
  */
 
-import type { Usage } from "@earendil-works/pi-ai";
+import type { ImageContent, Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
@@ -55,6 +55,8 @@ export async function runSubmitAgent<T>(opts: {
 	fill: (input: any) => T;
 	systemPrompt: string;
 	prompt: string;
+	/** Pictures that belong to the prompt. */
+	images?: ImageContent[];
 	engine: PiEngine | undefined;
 	signal: AbortSignal | undefined;
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void;
@@ -109,7 +111,9 @@ export async function runSubmitAgent<T>(opts: {
 			role: opts.role,
 			engine: opts.engine,
 			systemPrompt: opts.systemPrompt,
-			prompt: opts.prompt,
+			...(opts.images?.length
+				? { messages: [{ role: "user" as const, content: [{ type: "text" as const, text: opts.prompt }, ...opts.images], timestamp: Date.now() }] }
+				: { prompt: opts.prompt }),
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,

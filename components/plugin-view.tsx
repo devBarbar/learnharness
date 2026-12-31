@@ -10,6 +10,7 @@ import { SettingsIcon } from "lucide-react";
 import { TopBar } from "@/components/top-bar";
 import { PluginTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
+import { useStudyTime } from "@/components/study-time";
 import { Hint } from "@/components/ui/hint";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ export function PluginViewScreen({ pluginId, viewId }: { pluginId: string; viewI
 	const loading = snapshot.loading || plugin?.phase === "loading";
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === viewPath, viewKey: viewPath, bodyRef, frameRef, panelRef,
 		panelView: ["plugin-view", pluginId, viewId], panelAvailable: !loading && !!view && !!plugin?.info.enabled });
+	useStudyTime(pluginId === "flashcards" && pathname === viewPath ? "cards" : undefined);
 	usePluginShortcutPage(viewPath, () => view && plugin?.info.enabled && pathname === viewPath
 		? { surface: "plugin-view", pluginId, viewId } : undefined);
 	const unavailable = !plugin ? "Plugin is not installed." : !plugin.info.enabled ? "This plugin is disabled." : "This plugin view is not available.";

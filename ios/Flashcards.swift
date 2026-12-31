@@ -79,6 +79,7 @@ struct Flashcards: View {
         }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("Review")
             .task { if review == nil { await run("next-review") } }
             .onDisappear { audio.stop() }
+            .recordsStudyTime(client, "cards") { audio.playing }
     }
 
     @ViewBuilder private func aiControls(_ card: Review.Card) -> some View {

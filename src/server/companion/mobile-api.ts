@@ -1,5 +1,6 @@
 import { sessionReport } from "../session-target.ts";
 import { readGoals, changeGoals } from "../performance.ts";
+import { changeLearning, learningActions } from "../learning.ts";
 import { isCourseHistory } from "../../core/contracts/research-course.ts";
 import { browseSources, createWithSources, folderSources, uploadSource } from "../lesson-sources.ts";
 import { createHash } from "node:crypto";
@@ -373,6 +374,7 @@ export async function mobilePost(req: Request) {
 	if (body.action === "browse-sources") return browseSources(body);
 	if (body.action === "folder-sources" || body.action === "save-folder-sources") return folderSources(body);
 	if (body.action === "set-target-date" || body.action === "set-teaching" || body.action === "set-paused") return sessionReport(body.id, body);
+	if (learningActions.includes(body.action)) return changeLearning(body);
 	if (body.action === "goals") return changeGoals(body.request);
 	if (body.action === "research") {
 		if (body.courseId !== undefined && (typeof body.courseId !== "string" || !body.courseId)) return mobileError("Invalid course.");

@@ -39,6 +39,7 @@ Type=simple
 User=lh
 WorkingDirectory=/home/lh/releases/$REV/.next/standalone
 EnvironmentFile=/home/lh/.config/learnharness/server.env
+Environment=TZ=Europe/Berlin
 Environment=HOSTNAME=127.0.0.1
 Environment=PORT=3180
 Environment=LH_COMPANION_PORT=8448

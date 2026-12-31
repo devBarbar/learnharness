@@ -1,8 +1,10 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
 import { lessonChecks, retentionReport, type Check } from "../core/retention.ts";
 import { projectSessionEvidence } from "../core/session-evidence.ts";
 import { efficiency } from "../core/learning-efficiency.ts";
+import { cardRecall, learningProof, type CardRecall, type LearningProof } from "../core/learning-proof.ts";
 import { cardProgress, sessionProgress, type CardProgress, type SessionProgress } from "../core/session-progress.ts";
 import { getGraph } from "../core/graph.ts";
 import { chainsForSelection, formatChainLine, resolveTargetId } from "../core/chains.ts";
@@ -31,6 +33,7 @@ interface CardWorkResult {
 	recent: Set<string>;
 	cards: CardProgress | undefined;
 	dueCards: number;
+	recall?: CardRecall;
 }
 
 interface CachedCardWork {
@@ -58,7 +61,7 @@ async function cardWork(): Promise<CardWorkResult> {
 		return cache.entry.value;
 	}
 	const recent = new Set<string>();
-	let cards: CardProgress | undefined, dueCards = 0;
+	let cards: CardProgress | undefined, dueCards = 0, recall: CardRecall | undefined;
 	try {
 		const host = await getPluginHost();
 		const data = await host.call("flashcards", "get-state", {}) as Parameters<typeof cardProgress>[0];
@@ -69,8 +72,10 @@ async function cardWork(): Promise<CardWorkResult> {
 		dueCards = Math.min(sum(data.decks), sum(data.statistics?.due?.slice(0, 2)));
 		const today = reviewDay(now);
 		for (const p of data.propositions) if (p.cues.some(c => !c.deleted && (c.lastReviewedAt ?? 0) >= today)) recent.add(p.id);
+		// The plugin's view leaves its review log out.
+		recall = cardRecall((JSON.parse(fs.readFileSync(FLASHCARDS_FILE, "utf8")) as { reviews: Parameters<typeof cardRecall>[0] }).reviews);
 	} catch { /* Optional, disabled or unavailable. Study history is independent of cards. */ }
-	const value: CardWorkResult = { recent, cards, dueCards };
+	const value: CardWorkResult = { recent, cards, dueCards, recall };
 	if (canCache) {
 		cache.entry = { sig: flashcardsStatKey(now), expiresAt: now + CARD_WORK_TTL_MS, value };
 	}
@@ -85,6 +90,7 @@ function studySnapshotKey(now: number): string {
 		sourceOrganizationStatKey(),
 		performanceStoreStatKey(),
 		flashcardsStatKey(now),
+		stores.learningStore.statKey(),
 	].join("##");
 }
 
@@ -155,8 +161,17 @@ export async function todayHistoryJson(): Promise<string> {
 	return cache.json;
 }
 
+/** Never blocks the rest of Progress, which needs none of these files. */
+function proofOf(checks: Check[], sessions: SessionProgress[], cards: CardRecall | undefined): LearningProof | undefined {
+	const now = Date.now(), { learningStore } = stores;
+	try {
+		return learningProof({ checks, sessions, cards, now, second: learningStore.readSecond(),
+			study: learningStore.readStudy(now - 7 * 86_400_000), results: learningStore.readResults() });
+	} catch (error) { console.error("[learning] Could not read the saved data:", error); }
+}
+
 async function computeTodayHistory() {
-	const { recent, cards, dueCards } = await cardWork();
+	const { recent, cards, dueCards, recall } = await cardWork();
 	const sources: SkySource[] = [];
 	const { report, graph, events, checks, mixed, practiceTouches } = studyWork(recent, sources);
 	const organization = libraryFolders(), filed = filedSources(organization);
@@ -167,7 +182,7 @@ async function computeTodayHistory() {
 		const { subject, path } = filed.get(source.id) ?? {};
 		if (subject && path) source.subject = { id: subject, name: path[0]! };
 	}
-	return { ...report, cards, next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0, { concepts: report.concepts, timeline: report.timeline, mixed, practiceTouches }), sky: buildSky(graph, sources, events, Date.now()),
+	return { ...report, cards, proof: proofOf(checks, report.sessions, recall), next: nextReport(report.sessions, checks, report.titles, dueCards, recent.size > 0, { concepts: report.concepts, timeline: report.timeline, mixed, practiceTouches }), sky: buildSky(graph, sources, events, Date.now()),
 		folders: Object.fromEntries(sources.flatMap(s => filed.has(s.id) ? [[s.id, filed.get(s.id)!]] : [])) };
 }
 

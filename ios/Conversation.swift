@@ -348,6 +348,7 @@ struct Conversation: View {
             }.task(id: phase) { if phase == .active { await poll(.plan) } }
         }
         .task(id: phase) { if phase == .active { await poll(.lesson) } }
+        .recordsStudyTime(client, "session", chat: id) { voice.active || audio.playing }
     }
 
     private enum Surface { case lesson, plan, notebook }

@@ -91,6 +91,7 @@ struct Notebook: View {
         .environment(\.typingDraft, typing)
         .interactiveDismissDisabled()
         .task(id: phase) { if phase == .active { await poll() } }
+        .recordsStudyTime(client, "session", chat: id) { voice.active }
         .onAppear { showingTurn = fillsScreen && session?.asked != nil }
         .onChange(of: web) { _, _ in announce() }
         .onChange(of: session?.asked) { _, _ in announce() }

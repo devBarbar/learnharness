@@ -7,6 +7,7 @@
 export * from "./chat-handler.ts";
 export { researchGet, researchPost, researchDelete, researchPaper } from "./research-courses.ts";
 export { sessionReport } from "./session-target.ts";
+export { changeLearning } from "./learning.ts";
 export { nextUp, nextUpJson, todayHistory, todayHistoryJson } from "./study.ts";
 export { reasoningLibrary, startReasoning } from "./spaced-reasoning.ts";
 export { startNext } from "./next-step.ts";

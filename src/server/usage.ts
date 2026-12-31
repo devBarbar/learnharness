@@ -7,6 +7,7 @@ import { graphSourcesStatKey } from "../store/graph.ts";
 import { jobsSignature, savedJobsForUsage } from "../store/jobs.ts";
 import { sourceOrganizationStatKey } from "../store/source-organization.ts";
 import { globalCache } from "../store/fs-cache.ts";
+import { learningStore } from "../store/learning.ts";
 import { apiRate, estimateCalls, estimateJob, graphUsage, sessionEstimate } from "./api-estimate.ts";
 import { sessionCost } from "./pricing.ts";
 import { stores } from "./stores.ts";
@@ -40,7 +41,7 @@ function calendarDay(date: Date) {
 export async function usageReport(signal: AbortSignal): Promise<UsageReport> {
 	signal.throwIfAborted();
 	const today = calendarDay(new Date());
-	const key = [today, chatsSignature(), jobsSignature(), graphSourcesStatKey(), sourceOrganizationStatKey()].join("##");
+	const key = [today, chatsSignature(), jobsSignature(), graphSourcesStatKey(), sourceOrganizationStatKey(), learningStore.statKey()].join("##");
 	const cache = globalCache<{ key?: string; value?: UsageReport }>("usage-report", () => ({}));
 	if (cache.key === key && cache.value) return cache.value;
 
@@ -79,6 +80,13 @@ export async function usageReport(signal: AbortSignal): Promise<UsageReport> {
 		if (!sources[job.chatId]) source(job.chatId, "Unavailable session", false);
 		add(job.chatId, job.createdAt, "Background jobs", job.usage?.model ?? "Unknown", estimateJob(job));
 	}
+	try {
+		for (const { chat, at, model, calls } of Object.values(learningStore.readSecond())) {
+			if (!calls?.length) continue;
+			if (!sources[chat]) source(chat, "Unavailable session", false);
+			add(chat, new Date(at).toISOString(), "Background jobs", model, estimateCalls(model, calls));
+		}
+	} catch { skipped++; }
 	const folders = organization.folders.map(({ id, name, parentId }) => ({ id, name, parentId }));
 	const report: UsageReport = { today, sources, models, rows: [...rows.values()], skipped, folders };
 	cache.key = key;

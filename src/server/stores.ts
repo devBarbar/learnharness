@@ -6,6 +6,7 @@
  * file (and the adapter implementations in src/store/).
  */
 
+import { learningStore } from "../store/learning.ts";
 import { performanceStore } from "../store/performance.ts";
 import { chatStore, verifiedCourseChatIds, publishCourseChat } from "../store/chats.ts";
 import { graphStore } from "../store/graph.ts";
@@ -19,6 +20,7 @@ import { syncCustomProvider } from "./custom-provider.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
+	learningStore,
 	performanceStore,
 	chatStore,
 	verifiedCourseChatIds,

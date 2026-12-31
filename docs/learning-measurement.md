@@ -24,6 +24,51 @@ The National Research Council’s [*Knowing What Students Know*](https://www.nat
 
 **For attribution**, pair similar skills with comparable initial scores. Randomly assign one in each pair to the Harness and the other to your usual study routine. Keep time budgets, delays, feedback on assessments and grading comparable. Compare changes in percentage points within each pair. Check whether the direction repeats. Treat missing follow-ups, differences in difficulty and learning that carries across topics as limits on the comparison.
 
+## Is it working?
+
+Progress answers this question at the top, in the same words on every device. [learning-proof.ts](../src/core/learning-proof.ts) holds the rules. They were fixed on 31 December 2026, before there was enough data for an answer. Don't adjust them to the results.
+
+**One topic is one comparison.** The first try is the starting check, answered before any teaching or practice on that topic. The later result is the latest scheduled check at least 24 hours after the last work on the topic, on a new question and without help. A topic practised before its first check has no first try and stays out of the comparison.
+
+| Topics | Answer |
+| --- | --- |
+| 0 | No answer yet |
+| 1–4 | Too early to say |
+| 5 and more | **It looks like it’s working** from an average gain of 5 points, unless the second grading shows none. Otherwise **No clear gain so far** |
+| 10 and more | **Yes, you’re learning** if the 95% range (paired t-interval) of the average gain lies above zero for the tutor’s scores and for the second grading. **You haven’t gained so far** if the average gain is zero or less |
+
+**The second grading** guards against a tutor who grades progress into being. The tutor writes the question, teaches the topic, knows the history and scores the answer. So after the lesson turn, a fresh model call scores the same answer again by the [same rule](../src/agent/tools/retention.ts). It sees the question, the solution fixed beforehand and the answer with its notebook pages. It is told neither whether this was a first try or a later check, nor the date, nor the tutor’s score. A yes needs second grades for at least 80% of the topics. Because every answer is scored by one rule, these scores can also be compared across the change in 1.17. Raise `secondRubric` in [second-grader.ts](../src/agent/subagents/second-grader.ts) whenever the scoring rule changes, and all answers are graded again.
+
+**What this can't show.**
+
+- Both graders are AI and can share a blind spot. Real exams and mocks can't, so enter them under **Real results**.
+- There is no comparison group. A gain means you can do more than before. It doesn’t show that the app caused it or that another method would do worse.
+- A very low first try tends to be followed by a better one even without learning. Topics of one session also resemble each other, so the true range is somewhat wider than the calculated one.
+- The answer is looked at again and again as data arrives, which makes a chance yes more likely than 5%. Look at whether it stays.
+- Deleting a session removes its checks.
+
+**Study time** counts while a lesson, the notebook or the flashcards are in front and there was a touch, a key or a pencil stroke in the last three minutes, or something is being read aloud or dictated. Two devices open at once count once. Recording started with version 1.22.
+
+### What is stored
+
+Everything lives in `data/learning/` on the server, without questions, answers or titles. The names you give real results are the only free text.
+
+| File | Content |
+| --- | --- |
+| `time-YYYY-MM.jsonl` | One line about every minute of active study: end, seconds, lesson or cards, device, session id |
+| `second-grades.json` | For each graded answer id: score, model, rule version, time, attempts and token usage |
+| `results.json` | Real results: name, date, percent, passed |
+
+All other figures are computed from the saved lessons, also for the past. Nothing has to be snapshotted.
+
+### Checking progress from the data
+
+```sh
+npx tsx scripts/learning-report.ts --data <data folder>
+```
+
+It prints the answer, both average gains with their ranges, a table by week and how complete the data is. It writes nothing. `--titles` adds topics and session names, `--json` prints everything for further analysis. For the live data see “Checking the learner’s progress” in [AGENTS.md](../AGENTS.md).
+
 ## What changed in 1.17
 
 Version 1.17 came out on 28 December 2026. Keep that date in mind when you compare results from before and after it.
