@@ -16,8 +16,9 @@ struct LearningProof: View {
             Heading(title: proof.title, note: proof.note)
             if !proof.topics.isEmpty { Panel { topics } }
             Panel(inset: 4) {
-                ForEach(proof.facts, id: \.label) { fact in
-                    if fact.label != proof.facts.first?.label { Divider() }
+                // Two sessions can share a name.
+                ForEach(Array(proof.facts.enumerated()), id: \.offset) { index, fact in
+                    if index > 0 { Divider() }
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(fact.label)
@@ -139,9 +140,10 @@ private struct NewResult: View {
     @State private var saving = false
     @State private var issue: String?
     /// A German keypad writes 72,5.
-    private var percent: Double? { Double(score.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) }
+    private var percent: Double? { Double(typed.replacingOccurrences(of: ",", with: ".")) }
+    private var typed: String { score.trimmingCharacters(in: .whitespaces) }
     private var ready: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && (score.isEmpty ? passed != nil : percent.map { (0...100).contains($0) } == true)
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && (typed.isEmpty ? passed != nil : percent.map { (0...100).contains($0) } == true)
     }
 
     var body: some View {

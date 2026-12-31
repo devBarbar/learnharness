@@ -12,6 +12,9 @@ export const solidTopics = 10;
 export const someTopics = 5;
 /** A smaller average gain says little about 0–100 scores. */
 const smallestGain = 5;
+/** Raise this when the scoring rule in agent/tools/retention.ts changes. Every
+ *  answer is graded again, and grades by the old rule stop counting. */
+export const secondRubric = 1;
 
 /** A grade given without knowing when the answer was written. */
 export interface SecondGrade {
@@ -23,10 +26,13 @@ export interface SecondGrade {
 	tries: number;
 	score?: number;
 	chat: string;
-	/** What it cost, for the usage page. */
-	calls?: CallUsage[];
+	/** What each attempt cost, for the usage page. */
+	calls?: GradingCall[];
 }
+export interface GradingCall extends CallUsage { at: number; model: string }
 export type SecondGrades = Record<string, SecondGrade>;
+/** The second grade of an answer, if it follows the current scoring rule. */
+export const secondScore = (grades: SecondGrades, answerId: string) => grades[answerId]?.rubric === secondRubric ? grades[answerId].score : undefined;
 /** One stretch of active study. `at` is its end. */
 export interface StudyStretch {
 	at: number;
@@ -95,16 +101,21 @@ const titles: Record<Verdict, string> = {
 	no: "You haven’t gained so far",
 };
 
-function judge(n: number, tutor: Gain | undefined, blind: Gain | undefined, covered: boolean): Verdict {
+interface Blind { pairs: number; gain?: Gain }
+/** A few answers can lack a second grade for good, such as a lost picture. */
+const covered = (blind: Blind, n: number) => blind.pairs >= Math.max(2, 0.8 * n);
+/** The second grading contradicts the tutor. Half of the topics are enough for that. */
+const contradicted = (blind: Blind, n: number) => blind.pairs >= Math.max(2, 0.5 * n) && blind.gain!.mean <= 0;
+
+function judge(n: number, tutor: Gain | undefined, blind: Blind): Verdict {
 	if (!tutor) return "none";
 	if (n < someTopics) return "early";
 	if (tutor.mean <= 0) return n < solidTopics ? "unclear" : "no";
-	if (covered && blind!.mean <= 0) return "unclear";
-	if (n >= solidTopics && tutor.low! > 0 && covered && blind!.low! > 0) return "yes";
-	return tutor.mean >= smallestGain ? "up" : "unclear";
+	if (tutor.mean < smallestGain || contradicted(blind, n)) return "unclear";
+	return n >= solidTopics && tutor.low! > 0 && covered(blind, n) && blind.gain!.low! > 0 ? "yes" : "up";
 }
 
-const method = `Each topic is compared with itself: your first try before any teaching against your latest check at least a day later, on a new question and without help. The app says yes only from ${solidTopics} topics on, if the average gain is larger than chance explains and a second grading agrees. That second grading is done by AI that sees neither when you answered nor the tutor’s score. Tutor and second grading can still share a blind spot, so real results count most.`;
+const method = `Each topic is compared with itself: your first try before any teaching against your latest check at least a day later, on a new question and without help. The app says yes only from ${solidTopics} topics on, if the average gain is at least ${smallestGain} points, larger than chance explains and confirmed by a second grading. That second grading is done by AI that sees neither when you answered nor the tutor’s score. Tutor and second grading can still share a blind spot, so real results count most.`;
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export function durationText(ms: number) {
@@ -112,7 +123,7 @@ export function durationText(ms: number) {
 	return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
 }
 
-function explain(verdict: Verdict, n: number, tutor: Gain | undefined, blind: Gain | undefined, covered: boolean) {
+function explain(verdict: Verdict, n: number, tutor: Gain | undefined, blind: Blind) {
 	if (!tutor) return "The answer comes from topics you tried before any teaching and answered again at least a day later. There are none yet.";
 	const change = Math.round(tutor.mean), average = n === 1 ? "" : "on average ";
 	const compared = `${average}you scored ${change ? `${many(Math.abs(change), "point")} ${change > 0 ? "higher" : "lower"}` : "the same"} a day or more later ${change ? "than" : "as"} on your first try`;
@@ -120,10 +131,11 @@ function explain(verdict: Verdict, n: number, tutor: Gain | undefined, blind: Ga
 	const start = `On ${many(n, "topic")} ${compared}.`;
 	if (verdict === "yes") return start + " That’s more than chance explains, and a second grading that doesn’t know when you answered confirms it.";
 	if (verdict === "no") return start;
-	if (covered && blind!.mean <= 0 && tutor.mean > 0) return start + " A second grading that doesn’t know when you answered doesn’t show that gain.";
-	if (n < solidTopics) return start + ` ${many(solidTopics - n, "more topic")} will give a solid answer.`;
-	if (tutor.mean < smallestGain || tutor.low! <= 0) return start + " The results still differ too much between topics to be sure.";
-	return start + (covered ? " The second grading doesn’t clearly confirm it yet." : " The second grading isn’t finished yet.");
+	if (tutor.mean > 0 && contradicted(blind, n)) return start + ` A second grading that doesn’t know when you answered doesn’t show that gain${blind.pairs < n ? `. It covers ${blind.pairs} of these topics so far` : ""}.`;
+	if (n < solidTopics) return start + ` A solid answer needs ${many(solidTopics - n, "more topic")}.`;
+	if (tutor.low! <= 0) return start + " The results still differ too much between topics to be sure.";
+	if (tutor.mean < smallestGain) return start + " That’s too little to call it a gain.";
+	return start + (covered(blind, n) ? " The second grading doesn’t clearly confirm it yet." : " The second grading isn’t finished yet.");
 }
 
 /** Whether the topics left still fit before the target at the current rate. */
@@ -154,8 +166,9 @@ export function learningProof({ checks, sessions, second, cards, study, results,
 	for (const [id, history] of byTopic(mine, c => c.chatId + "/" + c.nodeId)) {
 		const session = byId.get(history[0]!.chatId)!;
 		perSession.set(session.id, [...perSession.get(session.id) ?? [], history]);
-		const { first, afterPractice, delayed } = progression(history);
-		const later = [...delayed].flatMap(([check, gap]) => gap >= day ? [{ check, gap }] : []);
+		const { first, afterPractice, application, applicationGap, delayed } = progression(history);
+		// The first new case after teaching counts as well, if it came a day or more after the last work.
+		const later = [...application ? [[application, applicationGap] as const] : [], ...delayed].flatMap(([check, gap]) => gap >= day ? [{ check, gap }] : []);
 		late.push(...later);
 		// A topic practised before its first check has nothing to compare with.
 		if (!first || afterPractice) continue;
@@ -167,17 +180,16 @@ export function learningProof({ checks, sessions, second, cards, study, results,
 			continue;
 		}
 		differences.push(last.check.scorePercent! - first.scorePercent!);
-		const before = second[first.answerId]?.score, after = second[last.check.answerId]?.score;
+		const before = secondScore(second, first.answerId), after = secondScore(second, last.check.answerId);
 		if (before !== undefined && after !== undefined) blindDifferences.push(after - before);
 	}
-	const pairs = differences.length, gain = pairedGain(differences), blindGain = pairedGain(blindDifferences);
-	// A few answers can lack a second grade for good, such as a lost picture.
-	const covered = pairs > 0 && blindDifferences.length >= Math.max(2, 0.8 * pairs);
-	const verdict = judge(pairs, gain, blindGain, covered);
+	const pairs = differences.length, gain = pairedGain(differences);
+	const blind: Blind = { pairs: blindDifferences.length, gain: pairedGain(blindDifferences) };
+	const verdict = judge(pairs, gain, blind);
 
 	const again = mine.flatMap(c => {
-		const grade = second[c.answerId];
-		return c.scorePercent !== undefined && grade?.score !== undefined && grade.model !== "none" ? [grade.score - c.scorePercent] : [];
+		const score = secondScore(second, c.answerId);
+		return c.scorePercent !== undefined && score !== undefined && second[c.answerId]!.model !== "none" ? [score - c.scorePercent] : [];
 	});
 	const apart = again.length ? again.reduce((sum, d) => sum + Math.abs(d), 0) / again.length : undefined;
 	const alone = late.filter(l => l.check.grade === "independent").length;
@@ -193,8 +205,8 @@ export function learningProof({ checks, sessions, second, cards, study, results,
 		...sessions.flatMap(s => paceOf(s, perSession.get(s.id) ?? [], now) ?? []),
 	];
 	return {
-		verdict, title: titles[verdict], method, note: explain(verdict, pairs, gain, blindGain, covered),
-		pairs, needed: solidTopics, gain, blind: { pairs: blindDifferences.length, gain: blindGain, answers: again.length, apart },
+		verdict, title: titles[verdict], method, note: explain(verdict, pairs, gain, blind),
+		pairs, needed: solidTopics, gain, blind: { ...blind, answers: again.length, apart },
 		later: { count: late.length, alone, week: week.length, weekAlone: week.filter(l => l.check.grade === "independent").length },
 		waiting, facts,
 		// Topics with an answer to the question first, the latest on top.

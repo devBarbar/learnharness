@@ -7,10 +7,10 @@ import type { PiEngine } from "../agent/models.ts";
 import { piEngineForSpec } from "../agent/models.ts";
 import { connectionBackgroundAllowed } from "../agent/subscription-connections.ts";
 import { callUsage } from "../agent/subagents/extraction.ts";
-import { gradeAgain, secondRubric } from "../agent/subagents/second-grader.ts";
-import type { CallUsage, ChatRecord } from "../core/contracts.ts";
+import { gradeAgain } from "../agent/subagents/second-grader.ts";
+import type { ChatRecord } from "../core/contracts.ts";
 import { ROLE_SLOT } from "../core/settings.ts";
-import type { SecondGrade, SecondGrades } from "../core/learning-proof.ts";
+import { secondRubric, type GradingCall, type SecondGrade, type SecondGrades } from "../core/learning-proof.ts";
 import { notebookAttachmentsOf } from "../core/native-messages.ts";
 import { lessonChecks } from "../core/retention.ts";
 import { projectSessionEvidence } from "../core/session-evidence.ts";
@@ -23,25 +23,28 @@ import { stores } from "./stores.ts";
 
 const hour = 3_600_000;
 const mostTries = 5;
+/** 1, 4, 16 and 64 hours, so a provider that is out for a few days doesn't use up every try. */
+const pauseAfter = (tries: number) => hour * 4 ** (tries - 1);
 
-/** Written checks the proof can use that have no score by the current rule yet. */
-export function answersToGrade(record: ChatRecord, grades: SecondGrades, now: number) {
+/** Written checks the proof can use that have no score by the current rule yet. One that failed is due after a pause. */
+export function answersToGrade(record: ChatRecord, grades: SecondGrades) {
 	if (record.kind === "practice" || record.course) return [];
 	const chat = { ...record, messages: projectNativePoseMessages(record) };
 	const events = projectSessionEvidence(chat)?.events ?? [];
 	return lessonChecks(chat, events, true).flatMap(check => {
 		if ((!check.checkpoint && !check.task) || !comparable(check)) return [];
-		const saved = grades[check.answerId];
-		if (saved?.rubric === secondRubric && (saved.score !== undefined || saved.tries >= mostTries || now - saved.at < hour)) return [];
+		const last = grades[check.answerId], saved = last?.rubric === secondRubric ? last : undefined;
+		if (saved && (saved.score !== undefined || saved.tries >= mostTries)) return [];
 		const answer = events.find(e => e.kind === "answer" && e.messageId === check.answerId);
 		const question = events.find(e => e.kind === "question" && e.messageIndex === answer?.pose?.messageIndex && e.partIndex === answer.pose.partIndex);
 		if (!answer || !question?.text) return [];
 		const message = chat.messages.find(m => m.id === check.answerId)!;
 		return [{
-			answerId: check.answerId, dontKnow: answer.dontKnow === true, tries: saved?.rubric === secondRubric ? saved.tries : 0,
+			answerId: check.answerId, dontKnow: answer.dontKnow === true, tries: saved?.tries ?? 0, due: saved ? saved.at + pauseAfter(saved.tries) : 0,
 			question: question.text, context: question.context, solution: answer.revealText ?? "",
 			answer: [answer.text, answer.thinking, answer.readingThinking].filter(text => text?.trim()).join("\n\n"),
 			pages: notebookAttachmentsOf(message),
+			pictures: Array.isArray(message.content) ? message.content.flatMap(part => part.type === "image" ? [part] : []) : [],
 		}];
 	});
 }
@@ -52,17 +55,20 @@ function engineFor(pictures: boolean): PiEngine | undefined {
 	for (const role of ["auditor", "pdfReader"] as const) {
 		const spec = resolveRoleSpec(role, settings);
 		if (!spec || !connectionBackgroundAllowed(spec.provider) || !providerKeyPresent(spec.provider)) continue;
-		const engine = piEngineForSpec(spec, true, undefined, () => stores.settingsStore.readSettings()?.models?.[ROLE_SLOT[role]]?.cacheRetention);
-		if (!pictures || engine.model.input.includes("image")) return engine;
+		try {
+			const engine = piEngineForSpec(spec, true, undefined, () => stores.settingsStore.readSettings()?.models?.[ROLE_SLOT[role]]?.cacheRetention);
+			if (!pictures || engine.model.input.includes("image")) return engine;
+		} catch (error) { console.warn(`[second grading] ${spec.provider} can’t be used:`, (error as Error).message); }
 	}
 }
 
-/** Grades what is due in one lesson. "later" when an answer failed, "stop" when no model can be reached. */
+/** Grades what is due in one lesson. "later" when an answer still has to wait, "stop" when no model can be reached. */
 export async function gradeLessonAgain(chatId: string, { engine = engineFor, grade = gradeAgain, now = Date.now } = {}): Promise<"done" | "later" | "stop"> {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return "done";
 	let failures = 0, outcome: "done" | "later" = "done";
-	for (const { answerId, dontKnow, tries, pages, ...answer } of answersToGrade(record, stores.learningStore.readSecond(), now())) {
+	for (const { answerId, dontKnow, tries, due, pages, pictures, ...answer } of answersToGrade(record, stores.learningStore.readSecond())) {
+		if (due > now()) { outcome = "later"; continue; }
 		const save = (result: Pick<SecondGrade, "model" | "tries" | "score" | "calls">) => {
 			// Read again: the file may have changed while the model was busy.
 			const grades = stores.learningStore.readSecond(), before = grades[answerId];
@@ -70,15 +76,21 @@ export async function gradeLessonAgain(chatId: string, { engine = engineFor, gra
 			stores.learningStore.writeSecond({ ...grades, [answerId]: { ...result, at: now(), rubric: secondRubric, chat: chatId, ...(calls.length && { calls }) } });
 		};
 		if (dontKnow) { save({ model: "none", tries: 0, score: 0 }); continue; }
-		const images = pages.map(page => ({ page, bytes: stores.notebookStore.readImage(chatId, page.file) }))
+		const written = pages.map(page => ({ page, bytes: stores.notebookStore.readImage(chatId, page.file) }))
 			.flatMap(({ page, bytes }) => bytes?.length ? [{ type: "image" as const, data: bytes.toString("base64"), mimeType: page.mimeType }] : []);
+		const images = [...written, ...pictures];
 		// Half an answer would only get half a score.
-		if (images.length < pages.length || !answer.solution || (!answer.answer && !images.length)) { save({ model: "none", tries: mostTries }); continue; }
+		if (written.length < pages.length || !answer.solution || (!answer.answer && !images.length)) { save({ model: "none", tries: mostTries }); continue; }
 		const chosen = engine(images.length > 0);
-		if (!chosen) return "stop";
-		const model = `${chosen.model.provider}:${chosen.model.id}`, calls: CallUsage[] = [];
+		if (!chosen) {
+			// Without a model that reads pictures, typed answers can still be graded.
+			if (!images.length || !engine(false)) return "stop";
+			outcome = "later";
+			continue;
+		}
+		const model = `${chosen.model.provider}:${chosen.model.id}`, calls: GradingCall[] = [];
 		try {
-			const score = await grade({ ...answer, images }, { engine: chosen, signal: AbortSignal.timeout(180_000), onUsage: usage => calls.push(callUsage(usage)) });
+			const score = await grade({ ...answer, images }, { engine: chosen, signal: AbortSignal.timeout(180_000), onUsage: usage => calls.push({ ...callUsage(usage), at: now(), model }) });
 			save(score === null ? { model, tries: mostTries, calls } : { model, tries: tries + 1, score, calls });
 			failures = 0;
 		} catch (error) {
@@ -92,27 +104,37 @@ export async function gradeLessonAgain(chatId: string, { engine = engineFor, gra
 	return outcome;
 }
 
-/** Queue lessons for the second grading, one after the other. Without an id: all of them. */
-export function startSecondGrading(chatId?: string) {
-	if (process.env.NODE_ENV === "test") return;
-	const state = globalCache<{ waiting: Set<string>; running: boolean }>("second-grading", () => ({ waiting: new Set(), running: false }));
-	try { for (const id of chatId ? [chatId] : stores.chatStore.listChats().map(chat => chat.id)) state.waiting.add(id); }
-	catch (error) { console.error("[second grading] Could not list the lessons:", error); }
-	if (state.running) return;
-	state.running = true;
-	void (async () => {
+/** Lessons whose answers wait for the second grading, one lesson after the other. What is left comes up again an hour later. */
+export function gradingQueue(grade: (chatId: string) => ReturnType<typeof gradeLessonAgain> = id => gradeLessonAgain(id),
+	inAnHour: (run: () => void) => void = run => { setTimeout(run, hour).unref(); }) {
+	const waiting = new Set<string>();
+	let running = false, scheduled = false;
+	const run = async () => {
+		if (running) return;
+		running = true;
 		const later: string[] = [];
 		// A lesson that is added again while it is being graded gets another turn.
-		for (const id of state.waiting) {
-			state.waiting.delete(id);
-			const outcome = await gradeLessonAgain(id).catch(error => {
+		for (const id of waiting) {
+			waiting.delete(id);
+			const outcome = await grade(id).catch(error => {
 				console.error("[second grading] Stopped:", error);
 				return "stop" as const;
 			});
 			if (outcome !== "done") later.push(id);
 			if (outcome === "stop") break;
 		}
-		for (const id of later) state.waiting.add(id);
-		state.running = false;
-	})();
+		for (const id of later) waiting.add(id);
+		running = false;
+		if (!waiting.size || scheduled) return;
+		scheduled = true;
+		inAnHour(() => { scheduled = false; void run(); });
+	};
+	return (ids: string[]) => { for (const id of ids) waiting.add(id); return run(); };
+}
+
+/** Start the second grading for a lesson. Without an id: for all of them. */
+export function startSecondGrading(chatId?: string) {
+	if (process.env.NODE_ENV === "test") return;
+	try { void globalCache("second-grading", () => gradingQueue())(chatId ? [chatId] : stores.chatStore.listChats().map(chat => chat.id)); }
+	catch (error) { console.error("[second grading] Could not list the lessons:", error); }
 }

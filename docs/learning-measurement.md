@@ -28,16 +28,16 @@ The National Research Council’s [*Knowing What Students Know*](https://www.nat
 
 Progress answers this question at the top, in the same words on every device. [learning-proof.ts](../src/core/learning-proof.ts) holds the rules. They were fixed on 31 December 2026, before there was enough data for an answer. Don't adjust them to the results.
 
-**One topic is one comparison.** The first try is the starting check, answered before any teaching or practice on that topic. The later result is the latest scheduled check at least 24 hours after the last work on the topic, on a new question and without help. A topic practised before its first check has no first try and stays out of the comparison.
+**One topic is one comparison.** The first try is the starting check, answered before any teaching or practice on that topic. The later result is the latest scheduled check at least 24 hours after the last work on the topic, on a new question and without help. The first new case after teaching counts too if it came that late. A topic practised before its first check has no first try and stays out of the comparison.
 
 | Topics | Answer |
 | --- | --- |
 | 0 | No answer yet |
 | 1–4 | Too early to say |
-| 5 and more | **It looks like it’s working** from an average gain of 5 points, unless the second grading shows none. Otherwise **No clear gain so far** |
-| 10 and more | **Yes, you’re learning** if the 95% range (paired t-interval) of the average gain lies above zero for the tutor’s scores and for the second grading. **You haven’t gained so far** if the average gain is zero or less |
+| 5 and more | **It looks like it’s working** from an average gain of 5 points, unless a second grading of at least half of the topics shows none. Otherwise **No clear gain so far** |
+| 10 and more | **Yes, you’re learning** if the average gain is also at least 5 points and its 95% range (paired t-interval) lies above zero for the tutor’s scores and for the second grading. **You haven’t gained so far** if the average gain is zero or less |
 
-**The second grading** guards against a tutor who grades progress into being. The tutor writes the question, teaches the topic, knows the history and scores the answer. So after the lesson turn, a fresh model call scores the same answer again by the [same rule](../src/agent/tools/retention.ts). It sees the question, the solution fixed beforehand and the answer with its notebook pages. It is told neither whether this was a first try or a later check, nor the date, nor the tutor’s score. A yes needs second grades for at least 80% of the topics. Because every answer is scored by one rule, these scores can also be compared across the change in 1.17. Raise `secondRubric` in [second-grader.ts](../src/agent/subagents/second-grader.ts) whenever the scoring rule changes, and all answers are graded again.
+**The second grading** guards against a tutor who grades progress into being. The tutor writes the question, teaches the topic, knows the history and scores the answer. So after the lesson turn, a fresh model call scores the same answer again by the [same rule](../src/agent/tools/retention.ts). It sees the question, the solution fixed beforehand and the answer with its pictures and notebook pages. It is told neither whether this was a first try or a later check, nor the date, nor the tutor’s score. A yes needs second grades for at least 80% of the topics. Because every answer is scored by one rule, these scores can also be compared across the change in 1.17. Raise `secondRubric` in [learning-proof.ts](../src/core/learning-proof.ts) whenever the scoring rule changes. All answers are then graded again, and grades by the old rule stop counting. An answer that can’t be graded is tried five times, with pauses that grow from one hour to 64.
 
 **What this can't show.**
 
@@ -56,7 +56,7 @@ Everything lives in `data/learning/` on the server, without questions, answers o
 | File | Content |
 | --- | --- |
 | `time-YYYY-MM.jsonl` | One line about every minute of active study: end, seconds, lesson or cards, device, session id |
-| `second-grades.json` | For each graded answer id: score, model, rule version, time, attempts and token usage |
+| `second-grades.json` | For each graded answer id: score, model, rule version, time, number of attempts and what each one used |
 | `results.json` | Real results: name, date, percent, passed |
 
 All other figures are computed from the saved lessons, also for the past. Nothing has to be snapshotted.

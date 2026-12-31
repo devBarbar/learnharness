@@ -11,9 +11,6 @@ import type { PiEngine } from "../models.ts";
 import { scoringRule } from "../tools/retention.ts";
 import { runSubmitAgent } from "./submit-agent.ts";
 
-/** Raise this when the scoring rule changes, so every answer is scored by one rule. */
-export const secondRubric = 1;
-
 const parameters = Type.Object({
 	reason: Type.String({ maxLength: 600, description: "Name the correct and the missing steps in one or two sentences, before you decide the score." }),
 	score: Type.Union([Type.Integer({ minimum: 0, maximum: 100 }), Type.Null()], { description: "0–100, or null if the answer can’t be read." }),
@@ -34,7 +31,7 @@ export interface AnswerToGrade {
 	context?: string;
 	solution: string;
 	answer: string;
-	/** Pages of the learner's notebook that belong to the answer. */
+	/** Notebook pages and pictures that belong to the answer. */
 	images: ImageContent[];
 }
 
@@ -46,7 +43,7 @@ export async function gradeAgain(answer: AnswerToGrade, opts: { engine: PiEngine
 		fill: ({ score }) => ({ score }),
 		systemPrompt: instructions,
 		prompt: block("question", [answer.question, answer.context].filter(Boolean).join("\n\n")) + block("solution", answer.solution) +
-			block("answer", answer.answer) + (answer.images.length ? "The attached pictures are the learner’s handwritten answer." : ""),
+			block("answer", answer.answer) + (answer.images.length ? "The attached pictures belong to the learner’s answer." : ""),
 		images: answer.images,
 		onStep: opts.onUsage,
 		neverSubmitted: "The second grader submitted no score.",

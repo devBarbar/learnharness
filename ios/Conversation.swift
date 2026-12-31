@@ -215,7 +215,7 @@ struct Conversation: View {
                      label: session.map(draftLabel) ?? "", draft: $composer.draft, keepsKeyboard: $keepsKeyboard, voice: voice, dictate: dictate, language: language, speak: speak,
                      poll: { await poll(.notebook) }, send: { await send($0, skip: $1, saving: $2) }) { transcript in
                 if let transcript { composer.draft.text += (composer.draft.text.isEmpty ? "" : "\n") + transcript }
-            }
+            }.recordsStudyTime(client, "session", chat: id) { voice.active || audio.playing }
         }
         .toolbar {
             if let session {

@@ -519,14 +519,14 @@ test("a result is added from Progress, and a failed save keeps what was typed", 
 	try {
 		await f.click([...document.querySelectorAll("button")].find(b => b.textContent === "Add a result")!);
 		const form = document.querySelector("form")!;
-		for (const [name, value] of [["name", "Exam "], ["date", "2027-02-01"], ["percent", "72.5"]]) form.querySelector<HTMLInputElement>(`[name="${name}"]`)!.value = value!;
+		for (const [name, value] of [["name", "Exam "], ["date", "2027-03-10"], ["percent", "72.5"]]) form.querySelector<HTMLInputElement>(`[name="${name}"]`)!.value = value!;
 		const submit = () => act(async () => { form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 		await submit();
 		assert.match(document.body.textContent!, /Couldn’t save\. Try again\./);
 		assert.ok(document.querySelector("form"));
 		failing = false;
 		await submit();
-		assert.deepEqual(sent.at(-1), { action: "add-result", name: "Exam", date: "2027-02-01", percent: 72.5 });
+		assert.deepEqual(sent.at(-1), { action: "add-result", name: "Exam", date: "2027-03-10", percent: 72.5 });
 		assert.equal(document.querySelector("form"), null);
 		assert.equal(reloads, 1);
 	} finally { await f.close(); }
@@ -550,4 +550,13 @@ test("study time counts attention, not an open window", () => {
 	assert.equal(run(120, false), 0, "another window is in front");
 	at += 3_600_000;
 	assert.equal(run(5, true, true), 0, "the computer slept");
+	// A pause ends the stretch, so the time before it is never reported as part of a later one.
+	sent.length = 0;
+	clock.touch();
+	for (const watching of [true, true, true, false, false, true, true]) { at += 5000; clock.beat(watching, false); }
+	assert.deepEqual(sent, [15]);
+	clock.flush();
+	assert.deepEqual(sent, [15, 10]);
+	at -= 60_000;
+	assert.equal(run(5), 0, "the clock was set back");
 });

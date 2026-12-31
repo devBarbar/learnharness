@@ -54,6 +54,8 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 	let passed = false;
 	let streak = 0;
 	let interval = 0;
+	/** Time between the last work on the topic and its application. */
+	let applicationGap = 0;
 	for (const c of checks) {
 		if (!first && (!c.checkpoint || !comparable(c))) afterPractice = true;
 		if (!c.checkpoint) {
@@ -106,7 +108,10 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 			}
 			if (c.checkpoint === "week") week = c;
 			else if (stage === "followup") legacyClosed = true;
-			if (stage === "apply") application = c;
+			if (stage === "apply") {
+				application = c;
+				applicationGap = Math.max(0, c.posed - Math.max(first!.at, prior!.at, latestPractice));
+			}
 			// A skip or an invalid test changes spacing but supplies no
 			// evidence to revoke a previously passed prerequisite.
 			passed = c.grade === "independent";
@@ -114,7 +119,7 @@ export function progression(checks: Check[], pendingCheckpoint?: Check) {
 			stage = "followup";
 		}
 	}
-	return { stage, first, application, due, accepted, delayed, afterPractice, last, passed, streak, interval };
+	return { stage, first, application, applicationGap, due, accepted, delayed, afterPractice, last, passed, streak, interval };
 }
 
 // Operational spacing policy. Anchor intervals to completed work so opening

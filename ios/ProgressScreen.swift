@@ -93,6 +93,8 @@ struct ProgressScreen: View {
                 ProgressView("Reading your saved work…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        // The keyboard of a sheet must not turn the page into its wide layout. That would close the sheet.
+        .ignoresSafeArea(.keyboard)
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
     }

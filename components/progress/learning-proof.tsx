@@ -94,7 +94,8 @@ export function LearningProofView({ proof, refresh }: { proof: LearningProof; re
 	return <>
 		<Topics topics={proof.topics} />
 		<dl className="mt-3">
-			{proof.facts.map(({ label, value, note }) => <div key={label} className="flex items-baseline gap-3 border-t py-2.5">
+			{/* Two sessions can share a name. */}
+			{proof.facts.map(({ label, value, note }, i) => <div key={i} className="flex items-baseline gap-3 border-t py-2.5">
 				<dt className="min-w-0 flex-1 break-words">{label}{note && <span className={quiet + " block text-pretty"}>{note}</span>}</dt>
 				<dd className="shrink-0 tabular-nums">{value}</dd>
 			</div>)}

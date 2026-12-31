@@ -13,8 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { PATHS } from "../../config.ts";
-import type { CallUsage } from "../core/contracts.ts";
-import type { RealResult, SecondGrades, StudyStretch } from "../core/learning-proof.ts";
+import type { GradingCall, RealResult, SecondGrades, StudyStretch } from "../core/learning-proof.ts";
 import { validTarget } from "../core/session-target.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { fileStatKey } from "./fs-cache.ts";
@@ -34,7 +33,7 @@ const results = z.array(z.object({ id: z.uuid(), at: z.number(), date: z.string(
 	percent: z.number().optional(), passed: z.boolean().optional() }));
 const secondGrades = z.record(z.string(), z.object({ at: z.number(), rubric: z.number(), model: z.string(), tries: z.number(),
 	score: z.number().min(0).max(100).optional(), chat: z.string(),
-	calls: z.array(z.custom<CallUsage>(call => typeof call === "object" && call !== null)).optional() }));
+	calls: z.array(z.custom<GradingCall>(call => typeof call === "object" && call !== null && typeof (call as GradingCall).at === "number" && typeof (call as GradingCall).model === "string")).optional() }));
 
 const folder = () => path.join(/* turbopackIgnore: true */ PATHS.data, "learning");
 const file = (name: string) => path.join(folder(), name);

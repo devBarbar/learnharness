@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { after, beforeEach, test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 
@@ -17,12 +18,13 @@ assert.equal(PATHS.data, root, "isolate fixtures from the real store");
 const { GET } = await import("../app/api/study/route.ts");
 const { POST } = await import("../app/api/learning/route.ts");
 const { mobilePost } = await import("../src/server/companion/mobile-api.ts");
-const { answersToGrade, gradeLessonAgain } = await import("../src/server/second-grades.ts");
+const { answersToGrade, gradeLessonAgain, gradingQueue } = await import("../src/server/second-grades.ts");
 const { usageReport } = await import("../src/server/usage.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { companionStore } = await import("../src/store/companion.ts");
 const { hashCompanionToken } = await import("../src/server/companion/access.ts");
-const { gradeAgain, secondRubric } = await import("../src/agent/subagents/second-grader.ts");
+const { gradeAgain } = await import("../src/agent/subagents/second-grader.ts");
+const { secondRubric } = await import("../src/core/learning-proof.ts");
 const { gradeRecall, scoringRule } = await import("../src/agent/tools/retention.ts");
 const { newAnswerResult } = await import("../src/core/native-messages.ts");
 const { buildAnswer, questionDataFromCall } = await import("../src/core/question-core.ts");
@@ -96,9 +98,9 @@ test("a damaged file is never replaced and only hides this section", async t => 
 });
 
 const page: NotebookAttachment = { pageId: "pg_abcdef12", pageNumber: 1, kind: "ink", version: 1, file: "pg_abcdef12-v1.png", mimeType: "image/png" };
-function answered(id: string, at: number, checkpoint: string | undefined, score: number, answer: { text?: string; dontKnow?: boolean; pages?: NotebookAttachment[] } = {}): LhMessage[] {
+function answered(id: string, at: number, checkpoint: string | undefined, score: number, answer: { text?: string; dontKnow?: boolean; pages?: NotebookAttachment[]; images?: Record<string, { type: "image"; data: string; mimeType: string }[]> } = {}): LhMessage[] {
 	const input = { type: "check" as const, nodeId: "a", question: "Task " + id, details: "Case " + id, correctAnswer: "Solution " + id, ...(checkpoint && { checkpoint }) };
-	const { details, ...result } = newAnswerResult(id, "explain", buildAnswer(questionDataFromCall("explain", id, input), answer.dontKnow ? { dontKnow: true } : { text: answer.text ?? "Answer " + id })) as LhMessage & { details: object };
+	const { details, ...result } = newAnswerResult(id, "explain", { ...buildAnswer(questionDataFromCall("explain", id, input), answer.dontKnow ? { dontKnow: true } : { text: answer.text ?? "Answer " + id }), ...(answer.images && { images: answer.images }) }) as LhMessage & { details: object };
 	return [{ ...fauxAssistantMessage([fauxToolCall("explain", input, { id })], { stopReason: "toolUse", timestamp: at }), id: "ask-" + id } as LhMessage,
 		{ ...result, details: { ...details, ...(answer.pages && { notebook: answer.pages }) }, id: "answer-" + id, timestamp: at + minute } as LhMessage,
 		...(answer.dontKnow ? [] : [{ id: "verdict-" + id, role: "toolResult", toolCallId: "grade-" + id, toolName: "grade_recall", timestamp: at + minute, isError: false, content: [],
@@ -133,7 +135,7 @@ test("checks are graded again once, and only by the current rule", async () => {
 	assert.deepEqual(usage.map(r => [r.activity, r.tokens.input, r.tokens.output]), [["Background jobs", 300, 60]]);
 
 	const old = Object.fromEntries(Object.entries(learningStore.readSecond()).map(([key, g]) => [key, { ...g, rubric: secondRubric - 1 }]));
-	assert.equal(answersToGrade(chatStore.getChat(id)!, old, now).length, 3);
+	assert.equal(answersToGrade(chatStore.getChat(id)!, old).length, 3);
 });
 
 test("“I don’t know” needs no model and handwriting goes along as a picture", async () => {
@@ -150,7 +152,7 @@ test("“I don’t know” needs no model and handwriting goes along as a pictur
 	assert.deepEqual([saved["answer-start"]!.score, saved["answer-start"]!.model], [0, "none"]);
 	// A page that is gone can't be graded, and is not tried again.
 	assert.equal(saved["answer-later"]!.score, undefined);
-	assert.deepEqual(answersToGrade(chatStore.getChat(id)!, saved, now + day), []);
+	assert.deepEqual(answersToGrade(chatStore.getChat(id)!, saved), []);
 	assert.equal((await proof())!.blind.answers, 1);
 });
 
@@ -164,13 +166,67 @@ test("a failing provider stops the run, and an answer is tried a few times at mo
 	assert.equal(await gradeLessonAgain(id, { engine, grade: down, now: () => now }), "stop");
 	assert.equal(calls, 2);
 	// Within the hour only the answer that wasn't tried yet comes up.
-	assert.deepEqual(answersToGrade(chatStore.getChat(id)!, learningStore.readSecond(), now + minute).map(a => a.answerId), ["answer-later"]);
-	for (let i = 1; i < 20; i++) await gradeLessonAgain(id, { engine, grade: down, now: () => now + i * 2 * hour });
+	assert.equal(await gradeLessonAgain(id, { engine, grade: down, now: () => now + minute }), "later");
+	assert.equal(calls, 3);
+	// The pauses grow, so an outage of two days leaves tries for the time after it.
+	for (let h = 1; h < 48; h++) await gradeLessonAgain(id, { engine, grade: down, now: () => now + h * hour });
+	assert.ok(Object.values(learningStore.readSecond()).every(g => g.tries === 4));
+	for (let h = 48; h < 400; h++) await gradeLessonAgain(id, { engine, grade: down, now: () => now + h * hour });
 	assert.equal(calls, 15);
+	assert.equal(await gradeLessonAgain(id, { engine, grade: down, now: () => now + 400 * hour }), "done");
 	// One answer alone doesn't hold up the others.
 	fs.rmSync(folder, { recursive: true });
 	assert.equal(await gradeLessonAgain(id, { engine, grade: async a => { if (a.question === "Task apply") throw new Error("too large"); return null; } }), "later");
 	assert.deepEqual(Object.values(learningStore.readSecond()).map(g => [g.tries, g.score]), [[5, undefined], [1, undefined], [5, undefined]]);
+});
+
+test("pictures pasted into an answer go along, with text, alone and next to notebook pages", async () => {
+	const picture = (name: string) => ({ type: "image" as const, data: Buffer.from(name).toString("base64"), mimeType: "image/png" });
+	const id = lesson([...answered("start", now - 5 * day, "start", 30, { text: "See sketch", images: { answer: [picture("sketch")], thinking: [picture("thought")] } }),
+		...answered("coach", now - 5 * day + 10 * minute, undefined, 50), ...answered("apply", now - 4 * day, "apply", 52, { text: "", images: { answer: [picture("alone")] } }),
+		...answered("later", now - 2 * day, "followup", 80, { pages: [page], images: { answer: [picture("pasted")] } })]);
+	notebookStore.savePage(id, { pageId: page.pageId, kind: "ink", image: Buffer.from("page"), ext: "png", hasContent: true });
+	const seen: string[][] = [], asked: boolean[] = [];
+	assert.equal(await gradeLessonAgain(id, { engine: pictures => { asked.push(pictures); return engine(); }, grade: async a => { seen.push(a.images.map(i => Buffer.from(i.data, "base64").toString())); return 70; } }), "done");
+	assert.deepEqual(seen, [["sketch", "thought"], ["alone"], ["page", "pasted"]]);
+	assert.deepEqual(asked, [true, true, true]);
+	assert.deepEqual(Object.values(learningStore.readSecond()).map(g => g.score), [70, 70, 70]);
+});
+
+test("without a model that reads pictures the typed answers are still graded", async () => {
+	const id = lesson([...answered("start", now - 5 * day, "start", 30, { text: "", images: { answer: [{ type: "image", data: "cA==", mimeType: "image/png" }] } }),
+		...answered("coach", now - 5 * day + 10 * minute, undefined, 50), ...answered("apply", now - 4 * day, "apply", 52)]);
+	const seen: string[] = [];
+	assert.equal(await gradeLessonAgain(id, { engine: pictures => pictures ? undefined : engine(), grade: async a => { seen.push(a.answer); return 60; } }), "later");
+	assert.deepEqual(seen, ["Answer apply"]);
+	assert.deepEqual(Object.keys(learningStore.readSecond()), ["answer-apply"]);
+});
+
+test("what couldn't be graded comes up again without a new lesson", async () => {
+	const graded: string[] = [], timers: (() => void)[] = [], left: Record<string, ("done" | "later" | "stop")[]> = { a: ["later", "later", "done"], b: ["done"], c: ["stop", "done"], d: ["done"] };
+	const add = gradingQueue(async id => { graded.push(id); return left[id]!.shift()!; }, run => timers.push(run));
+	await add(["a"]);
+	// Another lesson's turn during the pause neither drops the first one nor starts a second timer.
+	await add(["b"]);
+	assert.deepEqual([graded, timers.length], [["a", "a", "b"], 1]);
+	await add(["c", "d"]);
+	assert.deepEqual([graded.splice(0), timers.length], [["a", "a", "b", "a", "c"], 1]);
+	timers.shift()!();
+	await new Promise(setImmediate);
+	assert.deepEqual([graded, timers.length], [["d", "c"], 0]);
+});
+
+test("the report prints no names unless they are asked for", () => {
+	lesson(history());
+	learningStore.writeResults([{ id: crypto.randomUUID(), at: now, date: "2027-01-20", name: "Mock exam", percent: 72.5 }]);
+	const report = (...options: string[]) => {
+		const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", "tsx", "scripts/learning-report.ts", "--data", root, ...options], { encoding: "utf8" });
+		assert.equal(status, 0, stderr);
+		return stdout;
+	};
+	assert.match(report("--titles"), /41% → 87% after 1 d {2}Rates \(Units\)[^]*Mock exam/);
+	for (const text of [report(), report("--json")]) assert.doesNotMatch(text, /Rates|Units|Mock exam|Task|Case|Answer (?:start|later)/);
+	assert.deepEqual(JSON.parse(report("--json")).coverage.scoredChecks, 3);
 });
 
 test("the second grader gets the same rule and no hint about the learner or the timing", async () => {

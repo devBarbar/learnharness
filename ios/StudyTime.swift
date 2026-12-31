@@ -13,6 +13,7 @@ struct StudyMeter {
     static let report = 60.0
     private var active = 0.0
     private var before: Date
+    private var paused = false
 
     init(_ now: Date) { before = now }
 
@@ -21,11 +22,13 @@ struct StudyMeter {
         let step = now.timeIntervalSince(before)
         before = now
         // A late beat means the device slept.
-        if step > 0 && step <= 3 * Self.beat && (busy || now.timeIntervalSince(touched) < Self.idle) { active += step }
+        paused = !(step > 0 && step <= 3 * Self.beat && (busy || now.timeIntervalSince(touched) < Self.idle))
+        if !paused { active += step }
     }
-    /// The seconds to report now, if they are worth a report.
+    /// The seconds to report now, if they are worth a report. The server takes them
+    /// as one stretch that ends now, so a pause ends it.
     mutating func take(ending: Bool) -> Int? {
-        guard active >= (ending ? 5 : Self.report) else { return nil }
+        guard active >= (ending || paused ? 5 : Self.report) else { return nil }
         defer { active = 0 }
         return min(120, Int(active.rounded()))
     }

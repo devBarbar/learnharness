@@ -81,10 +81,9 @@ export async function usageReport(signal: AbortSignal): Promise<UsageReport> {
 		add(job.chatId, job.createdAt, "Background jobs", job.usage?.model ?? "Unknown", estimateJob(job));
 	}
 	try {
-		for (const { chat, at, model, calls } of Object.values(learningStore.readSecond())) {
-			if (!calls?.length) continue;
+		for (const { chat, calls = [] } of Object.values(learningStore.readSecond())) for (const call of calls) {
 			if (!sources[chat]) source(chat, "Unavailable session", false);
-			add(chat, new Date(at).toISOString(), "Background jobs", model, estimateCalls(model, calls));
+			add(chat, new Date(call.at).toISOString(), "Background jobs", call.model, estimateCalls(call.model, [call]));
 		}
 	} catch { skipped++; }
 	const folders = organization.folders.map(({ id, name, parentId }) => ({ id, name, parentId }));

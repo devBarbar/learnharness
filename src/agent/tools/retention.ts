@@ -25,7 +25,7 @@ export interface RecallTurn {
 }
 
 /** Shared with the second grading (subagents/second-grader.ts). A new wording
- *  changes what a score means: raise secondRubric there with it. */
+ *  changes what a score means: raise secondRubric in core/learning-proof.ts with it. */
 export const scoringRule = "Award 0–100% for what the question asked, measured against the committed solution. The asked result with its decisive reason earns 100%. Anything the question did not ask for belongs in the feedback and never costs points. Before awarding partial credit, identify the exact correct step in the learner’s own words. Never award points for a different argument you could make on their behalf. A false rule alone earns 0%.";
 
 const verdict = Type.Object({

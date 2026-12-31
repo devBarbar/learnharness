@@ -24,8 +24,10 @@ export function studyClock(send: (seconds: number) => void, now: () => number = 
 			const at = now(), step = at - before;
 			before = at;
 			// A late beat means the computer slept.
-			if (watching && step <= 3 * beat && (busy || at - touched < idle)) active += step;
-			if (active >= report) flush();
+			const counts = watching && step > 0 && step <= 3 * beat && (busy || at - touched < idle);
+			if (counts) active += step;
+			// The server takes a report as one stretch that ends now, so a pause ends it.
+			if (!counts || active >= report) flush();
 		},
 		flush,
 	};
