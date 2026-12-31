@@ -10,7 +10,9 @@ const idle = 3 * 60_000;
 const report = 60_000;
 
 /** Adds up active time from regular beats and sends it about once a minute. */
-export function studyClock(send: (seconds: number) => void, now: () => number = Date.now) {
+export function studyClock(send: (seconds: number) => void) {
+	// Unlike the time of day, this can't be set back.
+	const now = () => performance.now();
 	let active = 0, touched = now(), before = now();
 	const flush = () => {
 		const seconds = Math.min(120, Math.round(active / 1000));
@@ -24,7 +26,7 @@ export function studyClock(send: (seconds: number) => void, now: () => number = 
 			const at = now(), step = at - before;
 			before = at;
 			// A late beat means the computer slept.
-			const counts = watching && step > 0 && step <= 3 * beat && (busy || at - touched < idle);
+			const counts = watching && step <= 3 * beat && (busy || at - touched < idle);
 			if (counts) active += step;
 			// The server takes a report as one stretch that ends now, so a pause ends it.
 			if (!counts || active >= report) flush();

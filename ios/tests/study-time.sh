@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
   sed -n '/^struct StudyMeter {/,/^}/p' StudyTime.swift
   for model in SessionProgress RetentionHistory NextStep StudyHistory; do sed -n "/^struct $model: /,/^}/p" Study.swift; done
   cat <<'SWIFT'
-var at = Date(timeIntervalSince1970: 1_800_000_000), touched = at, meter = StudyMeter(at)
+var at = 1000.0, touched = at, meter = StudyMeter(at)
 /// What this many seconds add, and in how many reports.
 func run(_ seconds: Int, busy: Bool = false) -> (total: Int, reports: Int) {
     var sent: [Int] = []
@@ -27,7 +27,7 @@ precondition(run(5, busy: true).total == 0, "the device slept")
 var parts: [Int] = []
 for touching in [true, true, true, false, false, true, true] {
     at += 5
-    meter.beat(at, touched: touching ? at : .distantPast, busy: false)
+    meter.beat(at, touched: touching ? at : -1000, busy: false)
     if let part = meter.take(ending: false) { parts.append(part) }
 }
 precondition(parts == [15] && meter.take(ending: true) == 10)

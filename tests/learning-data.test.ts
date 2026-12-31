@@ -19,6 +19,7 @@ const { GET } = await import("../app/api/study/route.ts");
 const { POST } = await import("../app/api/learning/route.ts");
 const { mobilePost } = await import("../src/server/companion/mobile-api.ts");
 const { answersToGrade, gradeLessonAgain, gradingQueue } = await import("../src/server/second-grades.ts");
+const { deleteChatSession } = await import("../src/server/chats.ts");
 const { usageReport } = await import("../src/server/usage.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { companionStore } = await import("../src/store/companion.ts");
@@ -180,6 +181,39 @@ test("a failing provider stops the run, and an answer is tried a few times at mo
 	assert.deepEqual(Object.values(learningStore.readSecond()).map(g => [g.tries, g.score]), [[5, undefined], [1, undefined], [5, undefined]]);
 });
 
+test("deleting a lesson ends its grading and stores nothing afterwards", async () => {
+	const id = lesson(history());
+	let sent = 0, ended = false;
+	const outcome = await gradeLessonAgain(id, { engine, grade: async (_, { signal }) => {
+		sent++;
+		if (sent === 1) return 40;
+		signal!.addEventListener("abort", () => { ended = true; });
+		assert.equal((await deleteChatSession(id, "preserve-graph")).ok, true);
+		return 50;
+	} });
+	assert.deepEqual([outcome, sent, ended], ["done", 2, true]);
+	assert.deepEqual(Object.values(learningStore.readSecond()).map(g => g.score), [40, undefined]);
+});
+
+test("a disk that can't be written never repeats a paid call", async t => {
+	t.mock.method(console, "error", () => {});
+	const id = lesson(history()), write = learningStore.writeSecond;
+	let calls = 0, writable = 0;
+	t.mock.method(learningStore, "writeSecond", (grades: Parameters<typeof write>[0]) => { if (writable-- <= 0) throw new Error("ENOSPC"); write(grades); });
+	const add = gradingQueue(chat => gradeLessonAgain(chat, { engine, grade: async () => { calls++; return 60; } }), () => {});
+	for (let i = 0; i < 7; i++) await add([id]);
+	assert.equal(calls, 0);
+	// Room for the note that it was tried, none for the result.
+	writable = 1;
+	for (let i = 0; i < 7; i++) await add([id]);
+	assert.equal(calls, 1);
+	writable = Infinity;
+	await add([id]);
+	assert.equal(calls, 3);
+	assert.equal(await gradeLessonAgain(id, { engine, grade: async () => 60, now: () => Date.now() + 2 * hour }), "done");
+	assert.deepEqual(Object.values(learningStore.readSecond()).map(g => [g.score, g.tries]), [[60, 2], [60, 1], [60, 1]]);
+});
+
 test("pictures pasted into an answer go along, with text, alone and next to notebook pages", async () => {
 	const picture = (name: string) => ({ type: "image" as const, data: Buffer.from(name).toString("base64"), mimeType: "image/png" });
 	const id = lesson([...answered("start", now - 5 * day, "start", 30, { text: "See sketch", images: { answer: [picture("sketch")], thinking: [picture("thought")] } }),
@@ -227,6 +261,14 @@ test("the report prints no names unless they are asked for", () => {
 	assert.match(report("--titles"), /41% → 87% after 1 d {2}Rates \(Units\)[^]*Mock exam/);
 	for (const text of [report(), report("--json")]) assert.doesNotMatch(text, /Rates|Units|Mock exam|Task|Case|Answer (?:start|later)/);
 	assert.deepEqual(JSON.parse(report("--json")).coverage.scoredChecks, 3);
+	// What can't be read is counted, and weeks with cards or study time alone are listed.
+	fs.rmSync(path.join(root, "chats"), { recursive: true });
+	const twice = answered("start", now - 5 * day, "start", 41);
+	lesson([...twice, ...twice]);
+	learningStore.addStudy({ at: now - 20 * day, seconds: 60, where: "cards", device: "ipad" });
+	learningStore.writeSecond({ gone: { at: now, rubric: secondRubric, model: "old:model", tries: 1, chat: "gone", score: 50 } });
+	const { coverage, weeks } = JSON.parse(report("--json"));
+	assert.deepEqual([coverage.unreadable, coverage.secondGraders, weeks[0].minutes, weeks.length >= 3], [1, [], 1, true]);
 });
 
 test("the second grader gets the same rule and no hint about the learner or the timing", async () => {

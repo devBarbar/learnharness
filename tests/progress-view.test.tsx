@@ -532,9 +532,12 @@ test("a result is added from Progress, and a failed save keeps what was typed", 
 	} finally { await f.close(); }
 });
 
-test("study time counts attention, not an open window", () => {
+test("study time counts attention, not an open window", t => {
 	let at = 0;
-	const sent: number[] = [], clock = studyClock(seconds => sent.push(seconds), () => at);
+	// The time of day may jump. Only the time since the page opened counts.
+	t.mock.method(performance, "now", () => at);
+	t.mock.method(Date, "now", () => 1e12 - 7 * at);
+	const sent: number[] = [], clock = studyClock(seconds => sent.push(seconds));
 	/** What this many seconds add. */
 	const run = (seconds: number, watching = true, busy = false) => {
 		const before = sent.length;
@@ -557,6 +560,4 @@ test("study time counts attention, not an open window", () => {
 	assert.deepEqual(sent, [15]);
 	clock.flush();
 	assert.deepEqual(sent, [15, 10]);
-	at -= 60_000;
-	assert.equal(run(5), 0, "the clock was set back");
 });

@@ -22,6 +22,7 @@ import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { speechStore } from "../store/speech.ts";
 import { sideChats } from "./side-chat.ts";
+import { stopSecondGrading } from "./second-grades.ts";
 import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 
@@ -248,6 +249,7 @@ function finishChatRecordDeletion(chatId: string): number {
 	clearTurnFailure(chatId);
 	clearExtractionError(chatId);
 	sideChats.stopAll(chatId);
+	stopSecondGrading(chatId);
 	try {
 		speechStore.deleteChat(chatId);
 	} catch (error) {

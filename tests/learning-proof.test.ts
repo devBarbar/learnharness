@@ -94,6 +94,9 @@ test("a second grading that disagrees holds a good result back once it covers ha
 	assert.match(graded(10, -40).note, /doesn’t show that gain\.$/);
 	assert.equal(graded(7, 30).verdict, "up");
 	assert.equal(graded(8, 30).verdict, "yes");
+	// A tiny gain, however even, confirms nothing.
+	assert.equal(graded(10, 1).verdict, "up");
+	assert.match(graded(10, 1).note, /doesn’t clearly confirm it yet\.$/);
 	// Grades by an older rule count for nothing.
 	const second = blind(checks);
 	for (const id in second) if (id.endsWith("-1")) second[id] = { ...second[id]!, rubric: secondRubric - 1 };
@@ -124,7 +127,8 @@ test("scattered, small and negative results get no yes", () => {
 	// Sure, but too small: more topics alone never turn it into a yes.
 	const small = all([4, 3, 4, 3, 4, 3, 4, 3, 4, 3]);
 	assert.equal(small.verdict, "unclear");
-	assert.match(small.note, /too little to call it a gain\.$/);
+	assert.match(small.note, /you scored 3\.5 points higher .* too little to call it a gain\.$/);
+	assert.match(all([5, 4, 5, 4, 5, 4, 5, 5, 5, 4]).note, /you scored 4\.6 points higher/);
 	assert.equal(all([-4, -2, -3, -1, -4]).verdict, "unclear");
 	const worse = all(Array(10).fill(-3));
 	assert.equal(worse.verdict, "no");
@@ -168,6 +172,12 @@ test("the pace compares topics started with topics left", () => {
 	// Two weeks count, whatever happened before them.
 	assert.match(at(30, 28, [...four, ...recent("old", 40)]).note!, /You’re at about 2\.$/);
 	assert.match(at(30, 39, recent("old", 40)).note!, /You’re at about 0\.$/);
+	// The topic a young plan began with counts as well.
+	for (const age of [7, 9, 14]) assert.equal(at(20, 1, recent("only", age)).value, "On pace");
+	// A topic the plan no longer has isn't missing anything.
+	const dropped = topic("a", 20).map(c => ({ ...c, dropped: true as const }));
+	assert.equal(proof([...dropped, ...topic("b", 20)]).waiting, 1);
+	assert.equal(proof(topic("a", 20, 60).map(c => ({ ...c, dropped: true as const }))).pairs, 1);
 });
 
 test("study time counts once when two devices are open", () => {

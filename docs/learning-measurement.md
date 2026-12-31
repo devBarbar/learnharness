@@ -35,9 +35,9 @@ Progress answers this question at the top, in the same words on every device. [l
 | 0 | No answer yet |
 | 1–4 | Too early to say |
 | 5 and more | **It looks like it’s working** from an average gain of 5 points, unless a second grading of at least half of the topics shows none. Otherwise **No clear gain so far** |
-| 10 and more | **Yes, you’re learning** if the average gain is also at least 5 points and its 95% range (paired t-interval) lies above zero for the tutor’s scores and for the second grading. **You haven’t gained so far** if the average gain is zero or less |
+| 10 and more | **Yes, you’re learning** if the average gain is at least 5 points and its 95% range (paired t-interval) lies above zero, both for the tutor’s scores and for the second grading. **You haven’t gained so far** if the average gain is zero or less |
 
-**The second grading** guards against a tutor who grades progress into being. The tutor writes the question, teaches the topic, knows the history and scores the answer. So after the lesson turn, a fresh model call scores the same answer again by the [same rule](../src/agent/tools/retention.ts). It sees the question, the solution fixed beforehand and the answer with its pictures and notebook pages. It is told neither whether this was a first try or a later check, nor the date, nor the tutor’s score. A yes needs second grades for at least 80% of the topics. Because every answer is scored by one rule, these scores can also be compared across the change in 1.17. Raise `secondRubric` in [learning-proof.ts](../src/core/learning-proof.ts) whenever the scoring rule changes. All answers are then graded again, and grades by the old rule stop counting. An answer that can’t be graded is tried five times, with pauses that grow from one hour to 64.
+**The second grading** guards against a tutor who grades progress into being. The tutor writes the question, teaches the topic, knows the history and scores the answer. So after the lesson turn, a fresh model call scores the same answer again by the [same rule](../src/agent/tools/retention.ts). It sees the question, the solution fixed beforehand and the answer with its pictures and notebook pages. It is told neither whether this was a first try or a later check, nor the date, nor the tutor’s score. A yes needs second grades for at least 80% of the topics. Because every answer is scored by one rule, these scores can also be compared across the change in 1.17. Raise `secondRubric` in [learning-proof.ts](../src/core/learning-proof.ts) whenever the scoring rule changes. All answers are then graded again, and grades by the old rule stop counting. An answer that can’t be graded is tried at most five times, with pauses that grow from one hour to 64.
 
 **What this can't show.**
 
@@ -45,7 +45,7 @@ Progress answers this question at the top, in the same words on every device. [l
 - There is no comparison group. A gain means you can do more than before. It doesn’t show that the app caused it or that another method would do worse.
 - A very low first try tends to be followed by a better one even without learning. Topics of one session also resemble each other, so the true range is somewhat wider than the calculated one.
 - The answer is looked at again and again as data arrives, which makes a chance yes more likely than 5%. Look at whether it stays.
-- Deleting a session removes its checks.
+- Deleting a session removes its checks. Topics dropped from a plan still count if they were checked.
 
 **Study time** counts while a lesson, the notebook or the flashcards are in front and there was a touch, a key or a pencil stroke in the last three minutes, or something is being read aloud or dictated. Two devices open at once count once. Recording started with version 1.22.
 

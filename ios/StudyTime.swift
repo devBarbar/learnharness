@@ -5,39 +5,43 @@ import UIKit
 // The desktop does the same in components/study-time.ts. Only the time and the
 // session id leave the device, about once a minute.
 
-/// Adds up active time from regular beats.
+/// Adds up active time from regular beats. All times are seconds on a clock that can’t be set
+/// back, unlike the time of day.
 struct StudyMeter {
     static let beat = 5.0
     /// Reading needs no touch for a while. Without any for longer, nobody may be there.
     static let idle = 180.0
     static let report = 60.0
+    private static let start = ContinuousClock.now
+    static var now: Double { (ContinuousClock.now - start) / .seconds(1) }
     private var active = 0.0
-    private var before: Date
+    private var before: Double
     private var paused = false
 
-    init(_ now: Date) { before = now }
+    init(_ now: Double) { before = now }
 
     /// `busy` while something is read aloud or dictated, which needs no touch either.
-    mutating func beat(_ now: Date, touched: Date, busy: Bool) {
-        let step = now.timeIntervalSince(before)
+    mutating func beat(_ now: Double, touched: Double, busy: Bool) {
+        let step = now - before
         before = now
         // A late beat means the device slept.
-        paused = !(step > 0 && step <= 3 * Self.beat && (busy || now.timeIntervalSince(touched) < Self.idle))
+        paused = !(step <= 3 * Self.beat && (busy || now - touched < Self.idle))
         if !paused { active += step }
     }
     /// The seconds to report now, if they are worth a report. The server takes them
     /// as one stretch that ends now, so a pause ends it.
     mutating func take(ending: Bool) -> Int? {
-        guard active >= (ending || paused ? 5 : Self.report) else { return nil }
-        defer { active = 0 }
-        return min(120, Int(active.rounded()))
+        let seconds = active
+        guard ending || paused || seconds >= Self.report else { return nil }
+        active = 0
+        return seconds >= 5 ? min(120, Int(seconds.rounded())) : nil
     }
 }
 
 /// When the learner last touched the screen or typed.
 @MainActor private final class Attention: NSObject {
     static let shared = Attention()
-    private(set) var touched = Date.now
+    private(set) var touched = StudyMeter.now
     private override init() {
         super.init()
         // Keys, the on-screen keyboard and dictation apps never touch our window.
@@ -45,7 +49,7 @@ struct StudyMeter {
             NotificationCenter.default.addObserver(self, selector: #selector(notice), name: name, object: nil)
         }
     }
-    @objc func notice() { touched = .now }
+    @objc func notice() { touched = StudyMeter.now }
 
     func watch() {
         notice()
@@ -82,10 +86,10 @@ private struct StudyTime: ViewModifier {
 
     private func run() async {
         Attention.shared.watch()
-        var meter = StudyMeter(.now)
+        var meter = StudyMeter(StudyMeter.now)
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(StudyMeter.beat))
-            meter.beat(.now, touched: Attention.shared.touched, busy: busy())
+            meter.beat(StudyMeter.now, touched: Attention.shared.touched, busy: busy())
             if let seconds = meter.take(ending: Task.isCancelled) { send(seconds) }
         }
     }

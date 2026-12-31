@@ -43,7 +43,8 @@ for (const file of files) {
 	try {
 		const chat = JSON.parse(fs.readFileSync(path.join(data, "chats", file), "utf8")) as ChatRecord;
 		if (!chat.messages.length) continue;
-		const events = projectSessionEvidence(chat)?.events ?? [];
+		const events = projectSessionEvidence(chat)?.events;
+		if (!events) { unreadable++; continue; }
 		for (const e of events) if ((e.kind === "answer" || e.kind === "work") && e.atMs && !e.dismissed) answered.push(e.atMs);
 		if (chat.kind === "practice" || chat.course) continue;
 		const own = lessonChecks(chat, events, true);
@@ -57,7 +58,7 @@ if (!options.titles) sessions.sort((a, b) => a.updatedAt.localeCompare(b.updated
 
 let reviews: Parameters<typeof cardRecall>[0] = [];
 try { reviews = JSON.parse(fs.readFileSync(path.join(data, "core-plugin-data", "flashcards", "flashcards.json"), "utf8")).reviews ?? []; } catch { /* The plugin is optional. */ }
-const study = learningStore.readStudy(), studyFrom = study?.length ? Math.min(...study.map(s => s.at)) : Infinity, second = learningStore.readSecond(), results = learningStore.readResults();
+const study = learningStore.readStudy(), studyFrom = (study ?? []).reduce((least, s) => Math.min(least, s.at), Infinity), second = learningStore.readSecond(), results = learningStore.readResults();
 const upTo = (end: number) => learningProof({ checks: checks.filter(c => c.at < end), sessions, second, results, study, now: end,
 	cards: cardRecall(reviews.filter(r => r.at < end)) });
 const proof = upTo(now);
@@ -65,7 +66,7 @@ const proof = upTo(now);
 const monday = new Date(now);
 monday.setHours(0, 0, 0, 0);
 monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
-const first = Math.min(now, ...answered, ...checks.map(c => c.at));
+const first = [...answered, ...checks.map(c => c.at), ...reviews.map(r => r.at), studyFrom].reduce((a, b) => Math.min(a, b), now);
 const rows = Array.from({ length: weeks }, (_, i) => {
 	// Calendar weeks, also across a clock change.
 	const from = new Date(monday), to = new Date(monday);
@@ -83,7 +84,7 @@ const scored = checks.filter(c => (c.checkpoint || c.task) && comparable(c)), ra
 const coverage = {
 	sessions: sessions.length, unreadable, writtenChecks: written, graded,
 	scoredChecks: scored.length, gradedTwice: scored.filter(c => secondScore(second, c.answerId) !== undefined).length,
-	secondGraders: [...new Set(Object.values(second).filter(g => g.score !== undefined && g.model !== "none").map(g => g.model))],
+	secondGraders: [...new Set(scored.filter(c => secondScore(second, c.answerId) !== undefined).map(c => second[c.answerId]!.model))].filter(model => model !== "none"),
 	// Until 28 December 2026 the scale started at 50, so an untouched 50 says nothing.
 	confidence: rated.filter(c => c.confidence !== 50 || c.at >= Date.parse("2026-12-28")).length,
 	studyDays: study ? new Set(study.map(s => studyDate(s.at))).size : 0, studySince: study?.length ? studyDate(studyFrom) : undefined,

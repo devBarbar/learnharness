@@ -31,6 +31,8 @@ export interface Check {
 	skipped?: boolean;
 	needsGrade?: boolean;
 	trial?: TeachingMethod;
+	/** The plan no longer has this topic. */
+	dropped?: true;
 	/** The step that was missing. For the tutor only, never for a report. */
 	miss?: string;
 }
@@ -57,7 +59,7 @@ export function recallVerdicts(messages: readonly LhMessage[]) {
 
 export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[], includeHistory = false): Check[] {
 	if (chat.kind === "practice" || !chat.tree?.nodes.length) return [];
-	const nodes = new Map(chat.tree.nodes.map(n => [n.id, n.title]));
+	const nodes = new Map(chat.tree.nodes.map(n => [n.id, n.title])), planned = new Set(nodes.keys());
 	// Older ordinary plans could drop a tested node. Recover those answers in
 	// reports only. The tutor must never be given a retired ID to practise.
 	if (includeHistory) for (const m of chat.messages) {
@@ -93,7 +95,7 @@ export function lessonChecks(chat: ChatRecord, evidence?: SessionEvidenceEvent[]
 		const verdict = verdicts.get(e.messageId);
 		const grade = e.dontKnow ? "missed" : part.name === "explain" ? verdict?.grade
 			: e.correct === undefined ? undefined : e.correct ? "independent" : "missed";
-		checks.push({ chatId: chat.id, nodeId, title: nodes.get(nodeId)!, answerId: e.messageId, at: e.atMs,
+		checks.push({ chatId: chat.id, nodeId, title: nodes.get(nodeId)!, answerId: e.messageId, at: e.atMs, ...(!planned.has(nodeId) && { dropped: true }),
 			question: typeof question === "string" ? question : undefined,
 			checkpoint: stage || undefined, repeated, helped,
 			...(stage === "start" && verdict?.trial && { trial: verdict.trial }),

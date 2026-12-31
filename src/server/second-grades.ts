@@ -42,7 +42,8 @@ export function answersToGrade(record: ChatRecord, grades: SecondGrades) {
 		return [{
 			answerId: check.answerId, dontKnow: answer.dontKnow === true, tries: saved?.tries ?? 0, due: saved ? saved.at + pauseAfter(saved.tries) : 0,
 			question: question.text, context: question.context, solution: answer.revealText ?? "",
-			answer: [answer.text, answer.thinking, answer.readingThinking].filter(text => text?.trim()).join("\n\n"),
+			answer: [["", answer.text], ["Reasoning:\n", answer.thinking], ["Notes made while reading the task:\n", answer.readingThinking]]
+				.flatMap(([label, text]) => text?.trim() ? [label + text] : []).join("\n\n"),
 			pages: notebookAttachmentsOf(message),
 			pictures: Array.isArray(message.content) ? message.content.flatMap(part => part.type === "image" ? [part] : []) : [],
 		}];
@@ -62,8 +63,20 @@ function engineFor(pictures: boolean): PiEngine | undefined {
 	}
 }
 
+/** Lessons being graded right now. */
+const active = () => globalCache("second-grading-active", () => new Map<string, AbortController>());
+/** Ends the model call for a lesson that was deleted. */
+export const stopSecondGrading = (chatId: string) => active().get(chatId)?.abort();
+
 /** Grades what is due in one lesson. "later" when an answer still has to wait, "stop" when no model can be reached. */
-export async function gradeLessonAgain(chatId: string, { engine = engineFor, grade = gradeAgain, now = Date.now } = {}): Promise<"done" | "later" | "stop"> {
+export async function gradeLessonAgain(chatId: string, options: { engine?: typeof engineFor; grade?: typeof gradeAgain; now?: () => number } = {}) {
+	const stop = new AbortController();
+	active().set(chatId, stop);
+	try { return await gradeLesson(chatId, stop.signal, options); }
+	finally { active().delete(chatId); }
+}
+
+async function gradeLesson(chatId: string, deleted: AbortSignal, { engine = engineFor, grade = gradeAgain, now = Date.now }: NonNullable<Parameters<typeof gradeLessonAgain>[1]>): Promise<"done" | "later" | "stop"> {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return "done";
 	let failures = 0, outcome: "done" | "later" = "done";
@@ -89,17 +102,23 @@ export async function gradeLessonAgain(chatId: string, { engine = engineFor, gra
 			continue;
 		}
 		const model = `${chosen.model.provider}:${chosen.model.id}`, calls: GradingCall[] = [];
+		// Counted before the call, so a full disk or a restart can't repeat it without end.
+		save({ model, tries: tries + 1 });
+		let score: number | null;
 		try {
-			const score = await grade({ ...answer, images }, { engine: chosen, signal: AbortSignal.timeout(180_000), onUsage: usage => calls.push({ ...callUsage(usage), at: now(), model }) });
-			save(score === null ? { model, tries: mostTries, calls } : { model, tries: tries + 1, score, calls });
-			failures = 0;
+			score = await grade({ ...answer, images }, { engine: chosen, signal: AbortSignal.any([deleted, AbortSignal.timeout(180_000)]), onUsage: usage => calls.push({ ...callUsage(usage), at: now(), model }) });
 		} catch (error) {
+			if (deleted.aborted) return "done";
 			console.warn(`[second grading] ${answerId} failed:`, (error as Error).message);
 			save({ model, tries: tries + 1, calls });
 			outcome = "later";
 			// One answer can be the problem. Two in a row mean the provider is.
 			if (++failures === 2) return "stop";
+			continue;
 		}
+		if (deleted.aborted) return "done";
+		save(score === null ? { model, tries: mostTries, calls } : { model, tries: tries + 1, score, calls });
+		failures = 0;
 	}
 	return outcome;
 }
