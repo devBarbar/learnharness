@@ -55,10 +55,32 @@ cat > "$plist.new" <<EOF
 EOF
 plutil -lint "$plist.new"
 if launchctl print "$domain/$label" >/dev/null 2>&1; then
-  launchctl bootout "$domain/$label"
+  launchctl bootout "$domain/$label" || true
+  # Wait for the previous server to release port 3180 so the first bootstrap succeeds cleanly.
+  for _ in $(seq 1 20); do
+    if ! launchctl print "$domain/$label" >/dev/null 2>&1 && ! lsof -iTCP:3180 -sTCP:LISTEN -t >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
 fi
 mv "$plist.new" "$plist"
 launchctl bootstrap "$domain" "$plist"
 curl -fsS --retry 12 --retry-delay 2 --retry-connrefused --max-time 10 http://127.0.0.1:3180/ >/dev/null
+# Prune older releases so the Mac SSD never fills up: keep current + 1 previous ready release.
+keep_count="${KEEP_RELEASES:-2}"
+kept=0
+for dir in $(ls -1dt "$home/releases"/* 2>/dev/null || true); do
+  if [[ "$dir" == "$release" ]]; then
+    kept=$((kept + 1))
+    continue
+  fi
+  if [[ -f "$dir/.ready" && $kept -lt $keep_count ]]; then
+    kept=$((kept + 1))
+    continue
+  fi
+  echo "Pruning old release: $dir"
+  rm -rf "$dir"
+done
 # The companion service resumes its own Tailscale route after startup.
 echo "Serving $release"

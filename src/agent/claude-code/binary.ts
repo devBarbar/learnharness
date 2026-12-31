@@ -112,7 +112,16 @@ function isExecutableFile(filePath: string): boolean {
 	}
 }
 
+let binaryLookupOverrideForTests: (() => BinaryLookup) | null = null;
+
+/** Override binary lookup in tests so system-installed binaries (e.g. /opt/homebrew/bin/claude)
+ *  never leak into PATH/HOME isolation tests. */
+export function setClaudeBinaryLookupForTests(override: (() => BinaryLookup) | null): void {
+	binaryLookupOverrideForTests = override;
+}
+
 function getClaudeLookup(): BinaryLookup {
+	if (binaryLookupOverrideForTests) return binaryLookupOverrideForTests();
 	return {
 		env: process.env,
 		platform: process.platform,

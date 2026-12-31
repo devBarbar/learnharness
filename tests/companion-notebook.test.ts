@@ -749,6 +749,19 @@ describe("companion Tailscale serve sync", () => {
 		resetCompanionRuntimeForTests();
 	});
 
+	it("startTailscaleServe and stopTailscaleServe are no-ops when LH_DISABLE_TAILSCALE=1", async () => {
+		const prev = process.env.LH_DISABLE_TAILSCALE;
+		process.env.LH_DISABLE_TAILSCALE = "1";
+		try {
+			const { startTailscaleServe, stopTailscaleServe } = await import("../src/server/companion/tailscale.ts");
+			await startTailscaleServe(3180);
+			await stopTailscaleServe();
+		} finally {
+			if (prev === undefined) delete process.env.LH_DISABLE_TAILSCALE;
+			else process.env.LH_DISABLE_TAILSCALE = prev;
+		}
+	});
+
 	it("the app's notebook follows the open lesson, Safari follows focus, and stale ink cannot overwrite a newer page", async t => {
 		const app = chatStore.createChat("App notebook");
 		const desktop = chatStore.createChat("Desktop notebook");

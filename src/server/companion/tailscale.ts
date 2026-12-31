@@ -94,6 +94,7 @@ export async function tailscaleIdentity(): Promise<TailscaleIdentity> {
 
 /** Serve https://<dnsName>:<companion port> → http://127.0.0.1:<localPort> on the tailnet. */
 export async function startTailscaleServe(localPort: number): Promise<void> {
+	if (process.env.LH_DISABLE_TAILSCALE === "1" || process.env.DISABLE_TAILSCALE === "1") return;
 	if (!Number.isSafeInteger(localPort) || localPort <= 0 || localPort > 65535) {
 		throw new TailscaleError(`Invalid local port: ${localPort}`);
 	}
@@ -102,6 +103,7 @@ export async function startTailscaleServe(localPort: number): Promise<void> {
 
 /** Remove ONLY the companion's port from the serve config. */
 export async function stopTailscaleServe(): Promise<void> {
+	if (process.env.LH_DISABLE_TAILSCALE === "1" || process.env.DISABLE_TAILSCALE === "1") return;
 	await run(["serve", `--https=${COMPANION_HTTPS_PORT}`, "off"]);
 }
 

@@ -8,12 +8,24 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# No guessing
+# Autonomy & Decision Authority
 
-All design authority belongs to the human. **Never guess a design or implementation decision.** If anything is ambiguous — naming, behavior, data shapes, UX, defaults, scope boundaries, prompt wording — STOP and ask with the ask-user-question tool before proceeding. If you are "a little unsure," you are unsure: ask. A wrong guess is far more expensive than a question. Ask early, ask specific, one question per call.
+The owner mostly steers this repo from mobile (often by voice). Respect human product authority without creating question fatigue:
 
-Concretely: first investigate and plan rigorously (asking the user design questions along the way), get the plan approved by the user, and only then implement. Implementation should be mechanical execution of an approved plan — not interpretation.
+- **Proceed autonomously** on bugfixes, test/CI repairs, refactoring, VoiceOver/accessibility labels, `changelog.json` drafts (keep wording short and learner-facing), and non-destructive tool/test fallbacks (e.g., falling back to `simctl`/Xcode UI tests when a device panel errors).
+- **Stop and ask once** when a real product, UX, data-model, or scope decision is genuinely ambiguous. Batch all open questions into **one** concise message with a clear `(Recommended)` default for each, and always post the written plan **before** asking for approval.
+- Once the owner approves a plan (or asks to ship/deploy), execute end-to-end without pausing for minor wording or micro-implementation approvals.
+
+# Product Principles
+
+Keep new work aligned with how the owner actually studies:
+
+- **Session-first, minimal modes:** Enhance regular learning sessions, flashcards, and Progress rather than inventing separate top-level modes.
+- **Exam-deadline-driven:** Review and check scheduling should adapt to session target/exam dates, not arbitrary fixed 7/30-day intervals.
+- **Apple & voice parity:** The owner primarily studies on iPad/iPhone using Apple Pencil and Wispr Flow / Deepgram dictation. Treat iPad/iPhone parity as the default for user-facing changes unless scoped otherwise.
+- **Verify end-to-end:** Don't stop at unit tests — verify the real runtime path (including tool allowlists, server APIs, and rendered UI) on isolated copies of data, never mutating live study data.
+- **Hosting & releases:** Production runs 24/7 on the Hetzner CX23 VPS (`bash scripts/deploy-hetzner.sh`; see `docs/hetzner-host.md`). The MacBook server is retired.
 
 # Releases
 
-Every release adds one version to the top of `changelog.json`, in the commit that makes the change. The apps show this list under **What’s new**, and TestFlight builds take their version number from it. The rules are in `docs/mac-host.md` under "Version numbers and What’s new". The wording of the points is the human's to approve, like any other text in the app.
+Every release adds one version to the top of `changelog.json`, in the commit that makes the change. The apps show this list under **What’s new**, and TestFlight builds take their version number from it. The rules are in `docs/mac-host.md` under "Version numbers and What’s new". Only build/upload TestFlight (`bash ios/testflight.sh --upload`) when `ios/` changed or the owner explicitly asks for an iOS build.

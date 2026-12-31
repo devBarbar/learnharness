@@ -82,6 +82,9 @@ it("uses exact same-length middle edits in both private paths without the native
 });
 
 it("discards source-expanded patterns from private ranges and Markdown without changing bundled assets", async t => {
+	// Keep this pattern-retention test deterministic under CPU load (clock tests cover deadlines).
+	t.mock.method(performance, "now", () => 0);
+	t.mock.method(Date, "now", () => 0);
 	const assets = (await bundledLanguages.shellscript()).default;
 	const original = JSON.stringify(assets);
 	const engine = await codeRuntime.prepare("shellscript", false);

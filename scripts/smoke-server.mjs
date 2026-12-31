@@ -141,6 +141,7 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 			...probeEnv(process.env, home),
 			...(ELECTRON_MODE ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
 			NODE_ENV: "production",
+			LH_DISABLE_TAILSCALE: "1",
 			PORT: String(port),
 			HOSTNAME: "127.0.0.1",
 			LH_DATA_DIR: dataDir,

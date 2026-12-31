@@ -67,5 +67,24 @@ done
 curl -fsS http://127.0.0.1:3180/ >/dev/null
 code=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3180/api/mobile)
 [[ "\$code" == "403" ]] || { echo "Expected 403 on unauthenticated /api/mobile, got \$code" >&2; exit 1; }
+
+# Prune older releases so the 40 GB VPS disk never fills up: keep current + 1 previous ready release.
+keep_count="\${KEEP_RELEASES:-2}"
+if [[ -d "\$HOME/releases" ]]; then
+  kept=0
+  for dir in \$(ls -1dt "\$HOME/releases"/* 2>/dev/null || true); do
+    base=\$(basename "\$dir")
+    if [[ "\$base" == "$REV" ]]; then
+      kept=\$((kept + 1))
+      continue
+    fi
+    if [[ -f "\$dir/.ready" && \$kept -lt \$keep_count ]]; then
+      kept=\$((kept + 1))
+      continue
+    fi
+    echo "Pruning old release: \$dir"
+    rm -rf "\$dir"
+  done
+fi
 echo "Serving ~/releases/$REV on https://learnharness.tail945cf5.ts.net:8448"
 REMOTE

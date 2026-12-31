@@ -28,6 +28,7 @@ const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
 import { BACKGROUND_MODEL_ROLES } from "../src/core/settings.ts";
 import { resolveSettings } from "../src/core/settings-resolution.ts";
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
+const { setClaudeBinaryLookupForTests } = await import("../src/agent/claude-code/binary.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 const { effectiveSettings } = await import("../src/server/stores.ts");
 const { providerKeyPresent } = await import("../src/server/keys.ts");
@@ -351,22 +352,31 @@ describe("pi thinking truth (pinned against pi-ai upgrades)", () => {
 		assert.throws(() => piEngineFor("prober"), /no configured model for role "prober"/);
 	});
 });
-/** Runs fn with PATH and HOME pointed at a temp dir, so the CLI lookup only
- *  finds a claude binary when installed is true. */
+/** Runs fn with PATH, HOME, and binary lookup isolated to a temp dir, so the CLI lookup
+ *  only finds a claude binary when installed is true (never system installs like Homebrew). */
 function withClaudeInstalled(installed: boolean, fn: () => void, enabled = true): void {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-catalog-"));
 	const saved = { PATH: process.env.PATH, HOME: process.env.HOME, npm_config_prefix: process.env.npm_config_prefix };
 	const settings = readSettings();
 	writeSettings({ ...(settings ?? { version: 1 }), claudeCode: { enabled } });
 
-	if (installed) fs.writeFileSync(path.join(dir, "claude"), "#!/bin/sh\n", { mode: 0o755 });
+	const exeName = process.platform === "win32" ? "claude.exe" : "claude";
+	const exePath = path.join(dir, exeName);
+	if (installed) fs.writeFileSync(exePath, "#!/bin/sh\n", { mode: 0o755 });
 	process.env.PATH = dir;
 	process.env.HOME = dir;
 	delete process.env.npm_config_prefix;
+	setClaudeBinaryLookupForTests(() => ({
+		env: process.env,
+		platform: process.platform,
+		homeDir: dir,
+		isExecutable: (candidate) => installed && candidate === exePath,
+	}));
 
 	try {
 		fn();
 	} finally {
+		setClaudeBinaryLookupForTests(null);
 		for (const [name, value] of Object.entries(saved)) {
 			if (value === undefined) delete process.env[name];
 			else process.env[name] = value;
