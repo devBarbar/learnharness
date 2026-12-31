@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(git branch --show-current)" == main ]] || { echo "Deploy from main." >&2; exit 1; }
 HOST="${HETZNER_HOST:-learnharness-vps}"
+# The build prints nothing for minutes. Without this the connection dies unnoticed, and the
+# finished release never goes live.
+ssh() { command ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$@"; }
 REV="$(git rev-parse --short HEAD)"
 echo "Deploying $REV to $HOST..."
 
