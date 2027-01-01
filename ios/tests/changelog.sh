@@ -21,6 +21,10 @@ precondition(sample.versions.map(\.day) == ["29 Dec 2026", "5 Jan 2027", "soon"]
 precondition(sample.versions.map { $0.needsNewerApp(than: "1.10") } == [true, false, false])
 precondition(sample.versions.map { $0.needsNewerApp(than: "1.12") } == [false, false, false])
 precondition(sample.versions.map { $0.needsNewerApp(than: "1.0") } == [true, false, true])
+let previous = Changelog(versions: Array(real.versions.dropFirst()))
+precondition(previous.newest(comparedTo: real.versions).first?.id == real.versions.first?.id)
+precondition(real.newest(comparedTo: previous.versions).first?.id == real.versions.first?.id)
+precondition(real.newest(comparedTo: nil).count == real.versions.count)
 print("Changelog decoding, version order, dates and the TestFlight hint passed")
 SWIFT
 } > "$script"

@@ -6,8 +6,13 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 {
   echo 'import CoreGraphics'
+  sed -n '/^enum NotebookLayout {/,/^}/p' Notebook.swift
   sed -n '/^private struct QuestionPlacement {/,/^}/p' Notebook.swift
   cat <<'SWIFT'
+precondition(NotebookLayout.fitsToolbar(CGSize(width: 1210, height: 834)))
+precondition(NotebookLayout.fitsToolbar(CGSize(width: 834, height: 1210)))
+precondition(!NotebookLayout.fitsToolbar(CGSize(width: 600, height: 834)))
+precondition(!NotebookLayout.fitsToolbar(CGSize(width: 900, height: 390)))
 let top = CGPoint(x: 0.5, y: 0)
 let card = CGSize(width: 640, height: 404)
 private let portrait = QuestionPlacement(space: CGSize(width: 800, height: 1004), card: card)

@@ -271,9 +271,11 @@ struct MicButton: View {
 
     var body: some View {
         Button { if voice.active { voice.finish() } else { start() } } label: {
-            if voice.finishing { ProgressView() }
-            else if voice.active { Label("Stop dictation", systemImage: "stop.circle.fill").foregroundStyle(.red) }
-            else { Label("Dictate", systemImage: "mic") }
+            Group {
+                if voice.finishing { ProgressView() }
+                else if voice.active { Label("Stop dictation", systemImage: "stop.circle.fill").foregroundStyle(.red) }
+                else { Label("Dictate", systemImage: "mic") }
+            }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.labelStyle(.iconOnly).disabled(voice.finishing)
     }
 }
@@ -288,6 +290,7 @@ struct LanguageSwitch: View {
         Button { choose(next) } label: {
             Text(language == "multi" ? "Auto" : String(language.prefix { $0 != "-" }).uppercased())
                 .font(.footnote.weight(.semibold)).lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("Dictation language")
         .accessibilityValue(language == "multi" ? "Automatic" : Locale(identifier: "en").localizedString(forIdentifier: language) ?? language)
@@ -314,9 +317,9 @@ struct DraftTools: View {
                     if let write { Button(action: write) { Label("Write in notebook", systemImage: "pencil.tip") } }
                     Button { document = true } label: { Label("Attach text from file or PDF", systemImage: "paperclip") }
                     Button { choose = true } label: { Label("Read text from photo", systemImage: "photo") }
-                } label: { Label("Input options", systemImage: "plus.circle.fill") }
+                } label: { Label("Input options", systemImage: "plus.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
             }
-        }.font(.title2).labelStyle(.iconOnly).frame(minWidth: 42, minHeight: 44)
+        }.font(.title2).labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
         .fileImporter(isPresented: $document, allowedContentTypes: [.plainText, .pdf, .image, .sourceCode]) { result in
             do {
                 let url = try result.get()

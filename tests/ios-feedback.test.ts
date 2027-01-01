@@ -46,4 +46,21 @@ test("iPhone feedback opens independently in place and respects the shared defau
 	render(null); // The iPad keeps full feedback.
 	assert.equal(buttons().length, 0);
 	assert.match(main.textContent, /Because this.*Grading details/);
+
+	// Only short, single-line prompts and cards get display type. Changing
+	// the question should not change rich text, equations or the next reply.
+	renderPage([
+		{ role: "prompt", text: "Which direction?" },
+		{ role: "card", text: "Find $x$." },
+		{ role: "assistant", text: "Look at the graph." },
+	], 18, false, null);
+	assert.equal(main.querySelectorAll("[data-short]").length, 2);
+	assert.ok(main.querySelector(".card .katex"));
+	assert.equal(main.querySelector(".assistant")?.hasAttribute("data-short"), false);
+	renderPage([
+		{ role: "prompt", text: "First line\n\n**Second line**" },
+		{ role: "card", text: "A long question. ".repeat(20) },
+	], 18, false, null);
+	assert.equal(main.querySelectorAll("[data-short]").length, 0);
+	assert.equal(main.querySelector(".prompt strong")?.textContent, "Second line");
 });

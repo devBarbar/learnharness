@@ -100,7 +100,7 @@ struct LessonContent: UIViewRepresentable {
     var onPassage: ((URL) -> Void)?
     var onHeight: (_ height: CGFloat, _ follow: Bool) -> Void = { _, _ in }
     var onError: () -> Void = {}
-    @ScaledMetric private var baseSize: CGFloat = 17
+    @ScaledMetric private var baseSize: CGFloat = 18
     @AppStorage("readSize") private var readSize = 1.0
     @Environment(\.typingDraft) private var typingDraft
     private var size: CGFloat { baseSize * CGFloat(readSize) }

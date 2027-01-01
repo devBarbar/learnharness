@@ -60,6 +60,108 @@ final class PreferenceSync: ObservableObject {
     }
 }
 
+struct StudySettings: View {
+    let client: Client
+    let disconnect: () throws -> Void
+    @ObservedObject var preferences: PreferenceSync
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("paperStyle") private var paperStyle = "system"
+    @AppStorage("readSize") private var readSize = 1.0
+    @ScaledMetric private var baseSize: CGFloat = 18
+    @State private var draft: Double?
+    @State private var signingOut = false
+    @State private var error: String?
+
+    private var scale: Double { draft ?? readSize }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack {
+                        Text("Study settings").font(.system(.largeTitle, design: .serif, weight: .bold)).foregroundStyle(StudyStyle.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button("Done") { dismiss() }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                            .font(.headline).frame(minHeight: 44)
+                    }
+                    reading.disabled(preferences.saving)
+                    VStack(spacing: 0) {
+                        NavigationLink { SharedSettingsScreen(client: client) } label: {
+                            Label("All settings", systemImage: "slider.horizontal.3")
+                            Spacer()
+                            StudyChevron()
+                        }.frame(minHeight: 54)
+                        Divider()
+                        NavigationLink { ChangelogScreen(client: client) } label: {
+                            Label("What’s new", systemImage: "sparkles")
+                            Spacer()
+                            Text(ChangelogScreen.installed).foregroundStyle(StudyStyle.secondary)
+                            StudyChevron()
+                        }.frame(minHeight: 54)
+                    }.padding(.horizontal, 16).background(StudyStyle.surface, in: RoundedRectangle(cornerRadius: 18))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Paired computer").font(.headline).accessibilityAddTraits(.isHeader)
+                        Label(Client.host, systemImage: "desktopcomputer")
+                            .font(.subheadline).foregroundStyle(StudyStyle.secondary).textSelection(.enabled)
+                        Button("Disconnect", role: .destructive) { signingOut = true }.foregroundStyle(.red).frame(minHeight: 44)
+                            .confirmationDialog("Disconnect this device?", isPresented: $signingOut) {
+                                Button("Disconnect", role: .destructive) {
+                                    do { try disconnect() } catch { self.error = error.localizedDescription }
+                                }
+                            }
+                        if let error { Text(error).foregroundStyle(.red) }
+                    }
+                }.padding(24)
+            }.background(StudyStyle.paper).toolbar(.hidden, for: .navigationBar)
+                .task { await preferences.refresh(client) }
+        }.tint(StudyStyle.accent)
+    }
+
+    private var reading: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Reading").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .horizontal) {
+                HStack { Text("Appearance").fixedSize(); Spacer(); appearance.frame(width: 264) }
+                VStack(alignment: .leading) { Text("Appearance"); appearance }
+            }
+            HStack(spacing: 14) {
+                StudyStamp(cover: .moon, size: 54)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Orbital motion").font(.system(size: baseSize * scale * 1.1, weight: .bold, design: .serif))
+                    Text("The Moon is always falling toward Earth.").font(.system(size: baseSize * scale))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }.foregroundStyle(StudyStyle.ink).padding(16).background(StudyStyle.wash, in: RoundedRectangle(cornerRadius: 16))
+            HStack {
+                Text("Lesson text")
+                Spacer()
+                Text("\(Int((scale * 100).rounded()))%").monospacedDigit().foregroundStyle(StudyStyle.accent)
+            }
+            HStack {
+                Text("A").font(.footnote).accessibilityHidden(true)
+                Slider(value: Binding(get: { scale }, set: { draft = $0 }), in: 0.85...1.5, step: 0.05) { editing in
+                    if !editing, let value = draft {
+                        preferences.save(client, ["reading": ["readSize": min(1.5, max(0.85, value))]])
+                    }
+                }.accessibilityLabel("Lesson text").accessibilityValue("\(Int((scale * 100).rounded()))%")
+                    .onChange(of: preferences.saving) { _, busy in if !busy { draft = nil } }
+                Text("A").font(.title2).accessibilityHidden(true)
+            }
+            if let issue = preferences.error { Text(issue).foregroundStyle(.red) }
+        }
+    }
+
+    private var appearance: some View {
+        Picker("Appearance", selection: Binding(get: { paperStyle }, set: { preferences.save(client, ["reading": ["paperStyle": $0]]) })) {
+            Text("System").tag("system")
+            Text("Light").tag("light")
+            Text("Dark").tag("dark")
+        }.pickerStyle(.segmented)
+    }
+}
+
 struct SharedSettingsScreen: View {
     let client: Client
     @State private var failure: String?

@@ -153,7 +153,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
             }.disabled(draft.uploading)
         }
         Section {
-            if draft.uploading { ProgressView("Copying to the MacBook…") }
+            if draft.uploading { ProgressView("Copying to the server…") }
             else if !draft.ready && issue == nil { ProgressView("Loading sources…") }
             if let issue { Text(issue).foregroundStyle(.red) }
             if folders != nil && !draft.unavailable.isEmpty {
@@ -176,7 +176,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
                 }
             }
             Group {
-                Button { browsing = true } label: { Label("Browse MacBook", systemImage: "desktopcomputer") }
+                Button { browsing = true } label: { Label("Browse server files", systemImage: "desktopcomputer") }
                 Button { picking = true } label: { Label("Copy from Files", systemImage: "doc.badge.plus") }
                     .disabled(draft.items.count >= 64)
             }.disabled(!draft.ready)
@@ -187,7 +187,7 @@ struct SourceForm<Intro: View, Actions: View>: View {
             Text(folders == nil ? "Sources" : "Session sources")
         } footer: {
             Text((folders == nil ? "" : "Changes apply to this session only. Switching folders replaces this list. ") +
-                 "Mac files stay linked. Copies from Files stay on the Mac even if removed here. PDF, text and images up to 25 MiB each.")
+                 "Server files stay linked. Copies from Files stay on the server even if removed here. PDF, text and images up to 25 MiB each.")
         }
         .disabled(draft.uploading)
     }
@@ -245,7 +245,7 @@ private struct HostBrowser: View {
                     else if entries.isEmpty { Text("No accessible items here.").foregroundStyle(.secondary) }
                 } header: { Text(trail.isEmpty ? "Home and drives" : "Contents") }
             }
-            .navigationTitle("MacBook · \(draft.items.count) selected")
+            .navigationTitle("Server files · \(draft.items.count) selected")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !trail.isEmpty {

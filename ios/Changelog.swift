@@ -23,6 +23,13 @@ struct Changelog: Decodable {
     }
     let versions: [Version]
 
+    // A newer host can still announce releases after this build shipped.
+    func newest(comparedTo bundled: [Version]?) -> [Version] {
+        guard let bundled, let installed = bundled.first else { return versions }
+        guard let latest = versions.first, !Self.isOlder(latest.version, than: installed.version) else { return bundled }
+        return versions
+    }
+
     /// Parts compare as numbers, so 1.9 is older than 1.10.
     static func isOlder(_ a: String, than b: String) -> Bool {
         let left = a.split(separator: ".").map { Int($0) ?? 0 }, right = b.split(separator: ".").map { Int($0) ?? 0 }
@@ -38,7 +45,11 @@ struct ChangelogScreen: View {
     /// The same number as the newest version in the list when this build was made.
     static let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     let client: Client
-    @State private var versions: [Changelog.Version]?
+    @State private var versions: [Changelog.Version]? = {
+        guard let url = Bundle.main.url(forResource: "changelog", withExtension: "json", subdirectory: "Renderer"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Changelog.self, from: data).versions
+    }()
     @State private var error: String?
     @State private var attempt = 0
 
@@ -80,10 +91,10 @@ struct ChangelogScreen: View {
             error = nil
             do {
                 let result = try await client.send(Changelog.self, query: ["view": "changelog"])
-                if !Task.isCancelled { versions = result.versions }
+                if !Task.isCancelled { versions = result.newest(comparedTo: versions) }
             } catch is DecodingError {
                 // A Mac from before this list answers with the library instead.
-                if !Task.isCancelled { error = "The Mac doesn’t have this list yet. Update Learning Harness on the Mac." }
+                if !Task.isCancelled { error = "Update Learning Harness on the paired server to see release notes." }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }

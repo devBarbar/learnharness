@@ -27,10 +27,10 @@ struct PairView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Image(systemName: "books.vertical.fill").font(.system(size: 48)).foregroundStyle(.teal)
-                Text("Learning Harness").font(.largeTitle.bold())
+                StudyStamp(cover: .moon, size: 74)
+                Text("Learning Harness").font(.system(.largeTitle, design: .serif, weight: .bold)).foregroundStyle(StudyStyle.ink)
                 Text("Connect your library").font(.title2.bold())
-                Label("Connect to Tailscale with the same account as your MacBook.", systemImage: "network")
+                Label("Connect to Tailscale with the account you use for Learning Harness.", systemImage: "network")
                 Label("In the desktop app, open Settings → iPad companion. Under iPhone and iPad app, choose Get code.", systemImage: "desktopcomputer")
                 TextField("8-digit code", text: $code)
                     .keyboardType(.numberPad).textContentType(.oneTimeCode)
@@ -57,7 +57,8 @@ struct PairView: View {
                 if let error { Text(error).foregroundStyle(.red) }
                 Text(Client.host).font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth: 480).padding(28).padding(.top, 40)
-        }.scrollDismissesKeyboard(.interactively)
+        }.scrollDismissesKeyboard(.interactively).frame(maxWidth: .infinity)
+            .background(StudyStyle.paper).tint(StudyStyle.accent)
     }
 }
 
@@ -81,8 +82,8 @@ struct Home: View {
     @State private var path: [String] = []
     @State private var error: String?
     @State private var search = ""
+    @State private var reviewDeckName: String?
     @State private var creating = false
-    @State private var signingOut = false
     @State private var title = ""
     @State private var kind = "teach"
     @State private var targetDate: String?
@@ -97,6 +98,8 @@ struct Home: View {
     @State private var libraryRequest = 0
 
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visibility = NavigationSplitViewVisibility.all
     @State private var section = StudyArea.today
     @State private var preferredColumn = NavigationSplitViewColumn.detail
     @State private var reportRequest = 0
@@ -108,51 +111,36 @@ struct Home: View {
     @State private var selection: [String] = []
     @State private var showSettings = false
     @StateObject private var preferences = PreferenceSync()
-    @State private var sizeDraft: Double?
     @AppStorage("paperStyle") private var paperStyle = "system"
-    @AppStorage("readSize") private var readSize = 1.0
+
+    private var hasSidebar: Bool { width == .regular && visibility != .detailOnly }
+
+    private func showSidebar(_ visible: Bool) {
+        withAnimation(reduceMotion ? nil : .default) { visibility = visible ? .all : .detailOnly }
+    }
 
     var body: some View {
-        NavigationSplitView(preferredCompactColumn: $preferredColumn) {
-                    List {
-                        Section("Study") {
-                            ForEach(StudyArea.allCases) { area in
-                                Button { switchTo(area) } label: {
-                                    Label(area.rawValue, systemImage: area.icon)
-                                        .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.vertical, 7).contentShape(Rectangle())
-                                }.listRowBackground(section == area && path.isEmpty ? Color.teal.opacity(0.13) : Color.clear)
-                            }
-                        }
-                        Section("Recent sessions") {
-                            ForEach(Array((lessons ?? []).prefix(12))) { item in
-                                Button { preferredColumn = .detail; path = [item.id] } label: {
-                                    LessonRow(item: item, folder: folder(for: item))
-                                }.buttonStyle(.plain).contextMenu { actions(item) }
-                            }
-                        }
-                    }.navigationTitle("LearnHarness")
-                    .toolbar { Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") } }
+        NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $preferredColumn) {
+            StudySidebar(selected: path.isEmpty ? section : nil, select: switchTo,
+                         hide: { showSidebar(false) }, settings: { showSettings = true }) {
+                ForEach(Array((lessons ?? []).prefix(12))) { item in
+                    let selected = path.last == item.id
+                    Button { preferredColumn = .detail; path = [item.id] } label: {
+                        LessonRow(item: item, folder: folder(for: item), compact: true)
+                            .padding(10).contentShape(Rectangle())
+                    }
+                    .background(selected ? StudyStyle.mint : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .contextMenu { actions(item) }
+                }
+            }
         } detail: {
             workspace.safeAreaInset(edge: .bottom, spacing: 0) {
-                    if width != .regular && path.isEmpty {
-                        HStack(spacing: 0) {
-                            ForEach(StudyArea.allCases) { area in
-                                Button { switchTo(area) } label: {
-                                    VStack(spacing: 4) {
-                                        Image(systemName: area.icon).font(.title3)
-                                        Text(area.rawValue).font(.caption2.weight(.medium))
-                                    }.frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
-                                }.foregroundStyle(section == area ? Color.teal : Color.secondary)
-                                    .accessibilityAddTraits(section == area ? .isSelected : [])
-                            }
-                        }.padding(.horizontal, 6).padding(.vertical, 3).background(.bar)
-                    }
+                if width != .regular && path.isEmpty { StudyTabs(current: section, select: switchTo) }
             }
         }
-        .tint(Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark ? .systemTeal : UIColor(red: 0.02, green: 0.42, blue: 0.42, alpha: 1)
-        }))
+        .navigationSplitViewStyle(.balanced)
+        .tint(StudyStyle.accent)
         .environmentObject(preferences)
         .task(id: phase) {
             guard phase == .active else { return }
@@ -178,49 +166,7 @@ struct Home: View {
             }
         }
         .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                Form {
-                    Section {
-                        NavigationLink {
-                            SharedSettingsScreen(client: client)
-                        } label: {
-                            Label("All settings", systemImage: "slider.horizontal.3")
-                        }
-                    }
-                    Section("Reading") {
-                        Picker("Appearance", selection: Binding(get: { paperStyle }, set: { preferences.save(client, ["reading": ["paperStyle": $0]]) })) {
-                            Text("System").tag("system")
-                            Text("Light").tag("light")
-                            Text("Dark").tag("dark")
-                        }
-                        Text("Lesson text \(Int(((sizeDraft ?? readSize) * 100).rounded()))%")
-                        Slider(value: Binding(get: { sizeDraft ?? readSize }, set: { sizeDraft = $0 }),
-                               in: 0.85...1.5, step: 0.05) { editing in
-                            if !editing, let value = sizeDraft {
-                                preferences.save(client, ["reading": ["readSize": min(1.5, max(0.85, value))]])
-                            }
-                        }
-                        .onChange(of: preferences.saving) { _, busy in if !busy { sizeDraft = nil } }
-                        if let issue = preferences.error { Text(issue).foregroundStyle(.red) }
-                    }.disabled(preferences.saving)
-                    Section("About") {
-                        NavigationLink { ChangelogScreen(client: client) } label: {
-                            LabeledContent("What’s new", value: ChangelogScreen.installed)
-                        }
-                    }
-                    Section("Paired computer") {
-                        Label(Client.host, systemImage: "desktopcomputer")
-                        Button("Disconnect", role: .destructive) { signingOut = true }
-                            .confirmationDialog("Disconnect this device?", isPresented: $signingOut) {
-                                Button("Disconnect", role: .destructive) {
-                                    do { try disconnect() } catch { self.error = error.localizedDescription }
-                                }
-                            }
-                    }
-                }.navigationTitle("Study settings")
-                    .task { await preferences.refresh(client) }
-                    .toolbar { Button("Done") { showSettings = false } }
-            }
+            StudySettings(client: client, disconnect: disconnect, preferences: preferences)
         }
         .alert("Unavailable defaults skipped for this session", isPresented: Binding(
             get: { !skippedSources.isEmpty }, set: { if !$0 { skippedSources = [] } }
@@ -233,24 +179,41 @@ struct Home: View {
                 SourceForm(client: client, draft: $sourceDraft, folders: folders ?? [],
                            submissionError: .constant(nil), enabled: supportsSources && showingOptions) {
                     Section {
-                        if selection.isEmpty {
-                            TextField(kind == "teach" ? "What do you want to be able to do?" : "What do you want to practise?", text: $title, axis: .vertical)
-                                .lineLimit(2...8).focused($entering)
-                                .onAppear { entering = true }
-                        } else {
-                            ForEach(selection, id: \.self) { id in Text(report?.concepts.first { $0.id == id }?.name ?? "Saved idea") }
-                        }
-                        Button { Task { await create() } } label: {
-                            Group { if saving { ProgressView() } else { Text("Start") } }.font(.headline).frame(maxWidth: .infinity, minHeight: 34)
-                        }.buttonStyle(.borderedProminent)
-                            .disabled(saving || !sourceDraft.ready || (selection.isEmpty && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                        if let createError { Text(createError).foregroundStyle(.red) }
-                    } header: { if !selection.isEmpty { Text("Practise") } }
-                    footer: { if kind == "teach" { Text("Your tutor finds your starting point and plans from there.") } }
+                        VStack(alignment: .leading, spacing: 16) {
+                            if selection.isEmpty {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "sparkle").foregroundStyle(StudyStyle.gold).accessibilityHidden(true)
+                                        .padding(.top, 6)
+                                    Text(kind == "teach" ? "What do you want to be able to do?" : "What do you want to practise?")
+                                        .font(.system(.title, design: .serif, weight: .bold))
+                                        .foregroundStyle(StudyStyle.ink).accessibilityAddTraits(.isHeader)
+                                }
+                                TextField(kind == "teach" ? "Describe your goal…" : "A topic or problem…", text: $title, axis: .vertical)
+                                    .lineLimit(3...7).focused($entering).padding(16)
+                                    .background(StudyStyle.surface, in: RoundedRectangle(cornerRadius: 16))
+                                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(StudyStyle.accent.opacity(entering ? 0.65 : 0.2)) }
+                                    .onAppear { entering = true }
+                            } else {
+                                ForEach(selection, id: \.self) { id in
+                                    Text(report?.concepts.first { $0.id == id }?.name ?? "Saved idea").font(.headline)
+                                }
+                            }
+                            Button { Task { await create() } } label: {
+                                if saving { ProgressView().tint(StudyStyle.onAccent) }
+                                else { HStack { Text("Start"); Image(systemName: "arrow.right").accessibilityHidden(true) } }
+                            }.buttonStyle(StudyButtonStyle())
+                                .disabled(saving || !sourceDraft.ready || (selection.isEmpty && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                            if kind == "teach" {
+                                Text("Your tutor finds your starting point and plans from there.")
+                                    .font(.subheadline).foregroundStyle(StudyStyle.secondary).padding(.horizontal, 4)
+                            }
+                            if let createError { Text(createError).foregroundStyle(.red) }
+                        }.padding(.vertical, 10).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                    }
                     Section {
-                        Button { withAnimation { showingOptions.toggle() } } label: {
+                        Button { withAnimation(reduceMotion ? nil : .default) { showingOptions.toggle() } } label: {
                             HStack {
-                                Text("Options")
+                                Text("Options").font(.headline)
                                 Spacer()
                                 Text(optionSummary).foregroundStyle(.secondary).lineLimit(1)
                                 Image(systemName: "chevron.down").font(.caption.bold()).rotationEffect(.degrees(showingOptions ? 180 : 0)).foregroundStyle(.secondary)
@@ -270,12 +233,14 @@ struct Home: View {
                         }
                     }
                 } actions: { EmptyView() }
+                .scrollContentBackground(.hidden).background(StudyStyle.paper).contentMargins(.top, 8, for: .scrollContent)
+                .scrollDismissesKeyboard(.interactively).listSectionSpacing(18)
                 .disabled(saving).navigationTitle(kind == "teach" ? "New session" : "Practice").navigationBarTitleDisplayMode(.inline)
                     .sheet(isPresented: $choosingTutor) {
                         TutorModelPicker(client: client, chatID: nil, draft: tutorModel) { tutorModel = $0 }
                     }
                     .toolbar { Button("Cancel") { creating = false }.disabled(saving || sourceDraft.uploading) }
-            }.interactiveDismissDisabled(saving || sourceDraft.uploading).presentationDetents([.medium, .large])
+            }.tint(StudyStyle.accent).interactiveDismissDisabled(saving || sourceDraft.uploading).presentationDetents([.large]).presentationDragIndicator(.visible)
         }
     }
 
@@ -308,36 +273,31 @@ struct Home: View {
 
     private var workspace: some View {
         NavigationStack(path: $path) {
-            Group {
+            VStack(spacing: 0) {
+                StudyHeader(area: section, sidebar: width == .regular && !hasSidebar ? { showSidebar(true) } : nil,
+                            settings: hasSidebar ? nil : { showSettings = true },
+                            search: section == .progress && report?.concepts.isEmpty == false
+                                ? { path.append(ProgressRoute.ideas(of: nil).path) } : nil,
+                            create: { begin("teach") })
                 switch section {
                 case .today: today
                 case .library: library
                 case .progress:
                     ProgressScreen(client: client, report: report, issue: studyError, path: $path, covered: creating || showSettings,
                                    practice: { begin("practice", $0) }, start: { begin("teach") }, reload: loadStudy)
-                case .cards: Decks(client: client, active: path.isEmpty && phase == .active)
+                case .cards: Decks(client: client, active: path.isEmpty && phase == .active) { deck in
+                    reviewDeckName = deck.name
+                    path.append("deck:" + deck.id)
+                }
                 }
             }
-            .navigationTitle(section.rawValue)
-            .navigationBarBackButtonHidden(width != .regular)
-            .toolbar {
-                if width != .regular {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-                    }
-                }
-                if section == .progress, report?.concepts.isEmpty == false {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { path.append(ProgressRoute.ideas(of: nil).path) } label: { Label("Find an idea", systemImage: "magnifyingglass") }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { begin("teach") } label: { Label("Start session", systemImage: "plus.circle.fill") }
-                }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(StudyStyle.paper)
+            .navigationTitle(section.rawValue).navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
                 if id == "review" { Flashcards(client: client) }
-                else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5))) }
+                else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5)), deckName: reviewDeckName) }
                 else if let route = ProgressRoute(id) {
                     ProgressPage(route: route, report: report, open: { path.append($0) }, practice: { begin("practice", $0) }, reload: loadStudy)
                 }
@@ -356,34 +316,93 @@ struct Home: View {
 
     private var today: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 21) {
+            VStack(alignment: .leading, spacing: 0) {
                 if let error {
-                    Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.red)
-                    Button("Reconnect") { Task { await load(); await loadStudy() } }
-                    Button("Pair again") { showSettings = true }
+                    VStack(alignment: .leading, spacing: 14) {
+                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.red)
+                        Button("Reconnect") { Task { await load(); await loadStudy() } }
+                        Button("Pair again") { showSettings = true }
+                    }.padding(.bottom)
                 }
-                if let steps = report?.next, !steps.isEmpty { NextCard(steps: steps, starting: starting) { step in Task { await run(step) } } }
-                else if report == nil && error == nil {
-                    if let studyError { Text(studyError).foregroundStyle(.secondary) } else { ProgressView("Looking up what’s next…") }
+                if let steps = report?.next, !steps.isEmpty {
+                    NextCard(steps: hasSidebar ? Array(steps.prefix(1)) : steps, starting: starting) { step in
+                        Task { await run(step) }
+                    }.disabled(error != nil || openingReview)
+                } else if report == nil && error == nil {
+                    if let studyError { Text(studyError).foregroundStyle(StudyStyle.secondary) }
+                    else { ProgressView("Looking up what’s next…") }
                 }
-                if let startError { Text(startError).foregroundStyle(.red) }
-                practiceMenu
-                HStack {
-                    Text("Recent lessons").font(.title3.bold())
-                    Spacer()
-                    Button("See all") { switchTo(.library) }
-                }.padding(.top, 4)
-                if let lessons, !lessons.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(Array(lessons.prefix(4))) { item in
-                            NavigationLink(value: item.id) { LessonRow(item: item, folder: folder(for: item)).padding(.vertical, 9) }
-                                .buttonStyle(.plain).contextMenu { actions(item) }
-                            if item.id != lessons.prefix(4).last?.id { Divider() }
-                        }
-                    }.padding(.horizontal, 16).background(.background, in: RoundedRectangle(cornerRadius: 20))
-                } else if lessons != nil { Text("Start a lesson to build your library.").foregroundStyle(.secondary) }
-            }.frame(maxWidth: 820).padding(20).frame(maxWidth: .infinity)
-        }.background(Color(uiColor: .systemGroupedBackground)).refreshable { await load(); await loadStudy() }
+                if let startError { Text(startError).foregroundStyle(.red).padding(.vertical) }
+                if hasSidebar { practiceChoices }
+                else {
+                    practiceMenu.padding(.horizontal, 6)
+                    Divider().padding(.horizontal, 6)
+                    recentLessons.padding(.horizontal, 6)
+                }
+            }
+            .frame(maxWidth: 1020).padding(.horizontal, width == .regular ? 28 : 13)
+            .padding(.bottom, 24).frame(maxWidth: .infinity)
+        }.refreshable { await load(); await loadStudy() }
+    }
+
+    private var recentLessons: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Recent lessons").font(.title2.bold()).foregroundStyle(StudyStyle.ink).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("See all") { switchTo(.library) }.frame(minHeight: 44)
+            }.padding(.top, 12).padding(.bottom, 3)
+            if let lessons, !lessons.isEmpty {
+                ForEach(Array(lessons.prefix(4))) { item in
+                    NavigationLink(value: item.id) {
+                        HStack(spacing: 4) {
+                            LessonRow(item: item, folder: folder(for: item))
+                            StudyChevron()
+                        }.padding(.vertical, 10).contentShape(Rectangle())
+                    }.buttonStyle(.plain).contextMenu { actions(item) }
+                    if item.id != lessons.prefix(4).last?.id { Divider() }
+                }
+            } else if lessons != nil { Text("Start a lesson to build your library.").foregroundStyle(StudyStyle.secondary) }
+        }
+    }
+
+    private var reasoningDetail: String {
+        if reasoning?.token != nil { return reasoning?.resume == true ? "Continue the one you started" : "Connect earlier ideas" }
+        return reasoning?.nextDate.map { "Next on \($0)" } ?? "Available after lessons with reasoning chains"
+    }
+
+    private var practiceChoices: some View {
+        let steps = report?.next ?? []
+        let offered = Set(steps.map(\.kind))
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("More ways to practise").font(.title2.bold()).foregroundStyle(StudyStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 36, alignment: .top)], spacing: 0) {
+                ForEach(Array(steps.dropFirst().enumerated()), id: \.offset) { _, step in
+                    let cards = step.kind == "cards"
+                    PracticeChoice(cover: step.cover, title: cards ? step.action : step.label,
+                                   detail: [step.title, step.lesson, step.note].compactMap { $0 }.joined(separator: " · "),
+                                   badge: cards, loading: starting == step) { Task { await run(step) } }
+                        .accessibilityHint(step.reason)
+                }
+                if !offered.contains("cards") {
+                    PracticeChoice(cover: .cards, title: "Review cards", detail: "Short answers from memory") {
+                        path.append("review")
+                    }
+                }
+                PracticeChoice(cover: .pencil, title: "Practice", detail: "Bring your own problem") { begin("practice") }
+                if let report, report.mix.count > 1 {
+                    PracticeChoice(cover: .mixed, title: "Mix lessons", detail: "Practise across your lessons") {
+                        begin("practice", report.mix)
+                    }
+                }
+                if !offered.contains("review") {
+                    PracticeChoice(cover: .stars, title: "Reasoning review", detail: reasoningDetail, loading: openingReview) {
+                        Task { await openReview() }
+                    }.disabled(reasoning?.token == nil).opacity(reasoning?.token == nil ? 0.72 : 1)
+                }
+            }.disabled(error != nil || openingReview || starting != nil)
+        }.padding(.top, 22)
     }
 
     private func folder(for item: Lesson) -> SessionFolder? {
@@ -402,7 +421,7 @@ struct Home: View {
     private func lessonLink(_ item: Lesson, depth: Int, showPath: Bool = false) -> some View {
         NavigationLink(value: item.id) {
             LessonRow(item: item, folder: showPath ? folder(for: item) : nil)
-                .padding(.leading, CGFloat(min(depth, 4)) * 14)
+                .padding(.leading, CGFloat(min(depth, 4)) * 20).padding(.vertical, 7)
         }.contextMenu { actions(item, allowDelete: true) }
             .swipeActions(allowsFullSwipe: false) { actions(item, allowDelete: true) }
     }
@@ -411,7 +430,7 @@ struct Home: View {
         let closed = collapsed.contains(folder.id)
         return HStack(spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                     if closed { collapsed.remove(folder.id) } else { collapsed.insert(folder.id) }
                 }
             } label: {
@@ -421,7 +440,7 @@ struct Home: View {
                     Image(systemName: "folder.fill").foregroundStyle(folder.tint)
                     Text(folder.name).font(.headline).multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
-                    Text(String(count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(String(count)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityValue(closed ? "Collapsed" : "Expanded")
             Menu {
@@ -437,12 +456,27 @@ struct Home: View {
     }
 
     private var library: some View {
+        VStack(spacing: 0) {
+            StudySearch(prompt: "Search sessions or folders", text: $search)
+                .padding(.horizontal, width == .regular ? 28 : 19).padding(.bottom, 8)
+            libraryList
+        }
+    }
+
+    private var libraryList: some View {
         List {
             if let error { Text(error).foregroundStyle(.red) }
             if let lessons {
                 if search.isEmpty {
                     if folders != nil {
-                        Button { editing = .create(nil) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+                        HStack {
+                            Text("Folders").font(.title2.bold()).foregroundStyle(StudyStyle.ink).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            Button { editing = .create(nil) } label: {
+                                Label("New folder", systemImage: "folder.badge.plus").frame(minHeight: 44)
+                            }.buttonStyle(.borderless)
+                        }.listRowBackground(Color.clear).listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 19, bottom: 0, trailing: 19))
                     } else { Text("Folders unavailable. Check the desktop app.").foregroundStyle(.secondary) }
                     if lessons.isEmpty { Text("Use + to start a lesson.") }
                     ForEach(LibraryRow.rows(lessons, folders ?? [], collapsed: collapsed)) { row in
@@ -451,15 +485,17 @@ struct Home: View {
                         case .lesson(let item, let depth): lessonLink(item, depth: depth)
                         case .unfiled: Label("Unfiled", systemImage: "tray").font(.headline).foregroundStyle(.secondary)
                         }
-                    }
+                    }.listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 19, bottom: 2, trailing: 14))
                 } else {
                     let visible = lessons.filter { $0.title.localizedCaseInsensitiveContains(search)
                         || folder(for: $0)?.path.localizedCaseInsensitiveContains(search) == true }
                     if visible.isEmpty { Text("No matching sessions.") }
-                    ForEach(visible) { item in lessonLink(item, depth: 0, showPath: true) }
+                    ForEach(visible) { item in lessonLink(item, depth: 0, showPath: true) }.listRowBackground(Color.clear)
                 }
             } else if error == nil { ProgressView() }
-        }.searchable(text: $search, prompt: "Search sessions or folders").refreshable { await load() }
+        }.listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
+        .refreshable { await load() }
         .alert("Delete session?", isPresented: Binding(
             get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
         ), presenting: pendingDeletion) { item in
@@ -521,21 +557,22 @@ struct Home: View {
         Menu {
             Button { begin("practice") } label: { Label("Practice", systemImage: "pencil.and.outline"); Text("Name a topic or bring your own problem") }
             if let report, report.mix.count > 1 {
-                Button { begin("practice", report.mix) } label: { Label("Mixed practice", systemImage: "shuffle"); Text("Problems across your lessons") }
+                Button { begin("practice", report.mix) } label: { Label("Mix lessons", systemImage: "shuffle"); Text("Problems across your lessons") }
             }
             Button { path.append("review") } label: { Label("Review cards", systemImage: "rectangle.stack.fill"); Text("Short answers from memory") }
             Button { Task { await openReview() } } label: {
                 Label("Reasoning review", systemImage: "point.3.connected.trianglepath.dotted")
-                Text(reasoning?.token != nil ? (reasoning?.resume == true ? "Continue the one you started" : "Connect ideas from earlier lessons")
-                    : reasoning?.nextDate.map { "Next on \($0)" } ?? "Available after lessons with reasoning chains")
+                Text(reasoningDetail)
             }.disabled(reasoning?.token == nil)
         } label: {
-            HStack {
-                Label("More ways to practise", systemImage: "square.grid.2x2")
-                Spacer()
-                if openingReview { ProgressView() } else { Image(systemName: "chevron.up.chevron.down").font(.caption.bold()).foregroundStyle(.tertiary) }
-            }.font(.body.weight(.medium)).foregroundStyle(.primary).padding(.horizontal, 16).frame(minHeight: 50).contentShape(Rectangle())
-                .background(.background, in: RoundedRectangle(cornerRadius: 16))
+            HStack(spacing: 12) {
+                Image(systemName: "square.grid.2x2").font(.title2).foregroundStyle(StudyStyle.accent)
+                    .frame(width: 32).accessibilityHidden(true)
+                Text("More ways to practise").font(.headline).foregroundStyle(StudyStyle.ink)
+                Spacer(minLength: 0)
+                if openingReview { ProgressView() }
+                else { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(StudyStyle.secondary) }
+            }.frame(minHeight: 54).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(error != nil || openingReview || starting != nil)
     }
 

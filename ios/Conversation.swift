@@ -45,7 +45,12 @@ struct Conversation: View {
     /// Where the lesson scrolls to when something new appears.
     @State private var target = "end"
     @State private var arrivals = 0
-    @State private var titleWidth: CGFloat = 200
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var paneWidth: CGFloat = 390
+    private var wide: Bool { paneWidth >= 640 && !type.isAccessibilitySize }
+    // Leave room for the grouped Plan and progress buttons, including their glass margins.
+    private var titleWidth: CGFloat { max(100, paneWidth - (wide ? 410 : 210)) }
     @State private var composing = false
     @State private var confirmingSkip = false
     @State private var issue: String?
@@ -99,7 +104,7 @@ struct Conversation: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if let s = session {
                         if let course = s.course {
-                            Text(s.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                            Text(s.title).font(.system(.title2, design: .serif, weight: .bold)).foregroundStyle(StudyStyle.ink).fixedSize(horizontal: false, vertical: true)
                             if s.readOnly != true, let plan = s.plan {
                                 Button {
                                     typing = false
@@ -133,7 +138,7 @@ struct Conversation: View {
                         else if s.desktopOnly { Label("Continue this plugin activity on the desktop.", systemImage: "desktopcomputer") }
                         else {
                             if let p = s.problem {
-                                Label("Practice problem", systemImage: "pencil.and.outline").font(.headline).foregroundStyle(.teal)
+                                Label("Practice problem", systemImage: "pencil.and.outline").font(.headline).foregroundStyle(StudyStyle.accent)
                                 Prose(p.statement)
                                 if s.reasoning == "active" {
                                     Button("Skip until tomorrow") {
@@ -150,7 +155,7 @@ struct Conversation: View {
                             if let q = s.question {
                                 QuestionForm(question: q, draft: $composer.draft) { submit("answer", skip: true) }
                                     .disabled(sending || composing)
-                                    .padding(16).background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 22))
+                                    .padding(18).background(StudyStyle.wash, in: RoundedRectangle(cornerRadius: 22))
                             }
                             else if let outcome = s.reasoning, s.problem == nil {
                                 Text(outcome == "independent" ? "Solved independently" :
@@ -167,20 +172,20 @@ struct Conversation: View {
                     } else if offline == nil { ProgressView("Loading lesson…") }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .frame(maxWidth: 760, alignment: .leading).padding()
+                .frame(maxWidth: 750, alignment: .leading).padding(.horizontal, wide ? 30 : 18).padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
             }
             // The bar centres a title without a limit under its own buttons.
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth = max(120, $0 - ($0 < 500 ? 210 : 260)) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
             // The iPad's keyboard has a key to hide it. Scrolling must not end a dictation there.
             .scrollDismissesKeyboard(UIDevice.current.userInterfaceIdiom == .pad ? .never : .interactively)
             .onPreferenceChange(ContentHeight.self) { _ in follow(reader) }
             .onChange(of: arrivals) { _, _ in follow(reader) }
             .onChange(of: typing) { _, focused in
-                if focused { withAnimation { reader.scrollTo("end", anchor: .bottom) } }
+                if focused { withAnimation(reduceMotion ? nil : .default) { reader.scrollTo("end", anchor: .bottom) } }
             }
             .refreshable { if !sending { await refresh() } }
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
                     TutorAudioControls(audio: audio)
                     if !voice.partial.isEmpty { Label(voice.partial, systemImage: "waveform").font(.callout).lineLimit(3).truncationMode(.head) }
@@ -189,7 +194,7 @@ struct Conversation: View {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
                     if offline != nil, unconfirmed != nil {
-                        Text("Your message is kept here. Once the Mac answers, the app checks whether it arrived.")
+                        Text("Your message is kept here. When you reconnect, the app checks whether it arrived.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     if session?.readOnly == true {
@@ -202,9 +207,11 @@ struct Conversation: View {
                         }
                         field(s)
                     }
-                }.frame(maxWidth: 800).padding(.horizontal).padding(.vertical, 10).frame(maxWidth: .infinity).background(.bar)
+                }.frame(maxWidth: 800).padding(.horizontal, 14).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity).background(StudyStyle.paper).overlay(alignment: .top) { Divider() }
             }
         }
+        .background(StudyStyle.paper).toolbarBackground(StudyStyle.paper, for: .navigationBar)
         .navigationTitle(session?.course == nil ? (session?.title ?? "Session") : "").navigationBarTitleDisplayMode(.inline)
         .onChange(of: editVersion) { _, _ in Task { if !sending { await refresh() } } }
         .fullScreenCover(isPresented: $writing, onDismiss: {
@@ -240,13 +247,21 @@ struct Conversation: View {
                             edit($0)
                         }
                     } label: {
-                        VStack(spacing: 1) {
-                            HStack(spacing: 4) {
-                                Text(session.course == nil ? session.title : (german ? "Kurs" : "Course")).font(.headline).lineLimit(1).truncationMode(.tail)
-                                Image(systemName: "chevron.down").font(.caption2.bold())
+                        HStack(spacing: 8) {
+                            if wide && paneWidth > 720 && session.course == nil {
+                                StudyStamp(cover: .subject(session.title, id: id), size: 36)
                             }
-                            if session.course == nil, let folder = session.folder { FolderLabel(folder: folder) }
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 4) {
+                                    Text(session.course == nil ? session.title : (german ? "Kurs" : "Course"))
+                                        .font(.system(.headline, design: .serif, weight: .bold)).lineLimit(1).truncationMode(.tail)
+                                        .foregroundStyle(StudyStyle.ink)
+                                    Image(systemName: "chevron.down").font(.caption2.bold())
+                                }
+                                if session.course == nil, let folder = session.folder { FolderLabel(folder: folder) }
+                            }
                         }.frame(maxWidth: titleWidth, minHeight: 44)
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     }.disabled(offline != nil || session.readOnly == true).accessibilityHint("Tutor model, audio and session options")
                 }
             }
@@ -255,9 +270,8 @@ struct Conversation: View {
                     Button { typing = false; showCourse = true } label: {
                         Label(german ? "Kurs und Quellen" : "Course and papers", systemImage: "books.vertical")
                     }
-                } else {
-                    Button(action: openNotebook) { Label("Write", systemImage: "pencil.tip") }
-                        .disabled(composing || session == nil || offline != nil)
+                } else if wide || session?.desktopOnly == true {
+                    writeButton
                 }
             }
             if !practice, let session, session.course == nil, !session.items.isEmpty {
@@ -408,24 +422,49 @@ struct Conversation: View {
     // The field stays while an answer is on its way and while the tutor works. Taking it away would
     // close the keyboard and end a dictation. What is said meanwhile is the next draft.
     private func field(_ s: Session) -> some View {
-        HStack(alignment: .bottom, spacing: 6) {
-            DraftTools(draft: $composer.draft.text, working: $composing, issue: $issue,
-                       write: s.course == nil ? openNotebook : nil)
-            TextField(draftLabel(s), text: $composer.draft.text, axis: .vertical)
-                .lineLimit(1...6).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
-                .background(.background, in: RoundedRectangle(cornerRadius: 19))
-                .overlay(RoundedRectangle(cornerRadius: 19).stroke(.quaternary))
-            if let language {
-                LanguageSwitch(language: language, choose: speak).frame(minWidth: 30, minHeight: 44).disabled(voice.active)
+        // Keep one TextField alive as the window changes width or the tutor replies.
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 8))
+                          : AnyLayout(VStackLayout(spacing: 3))
+        return layout {
+            TextField(draftLabel(s), text: $composer.draft.text, prompt: Text(draftLabel(s)).foregroundStyle(StudyStyle.secondary), axis: .vertical)
+                .lineLimit(1...6).focused($typing).padding(.horizontal, 15).padding(.vertical, 12)
+                .frame(minHeight: 46)
+                .background(StudyStyle.surface, in: RoundedRectangle(cornerRadius: 18))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18).strokeBorder(StudyStyle.accent.opacity(typing ? 0.63 : 0.22))
+                }
+            HStack(spacing: 4) {
+                DraftTools(draft: $composer.draft.text, working: $composing, issue: $issue,
+                           write: s.course == nil ? openNotebook : nil)
+                if !wide {
+                    if s.course == nil { writeButton }
+                    Spacer(minLength: 0)
+                }
+                if let language {
+                    LanguageSwitch(language: language, choose: speak).disabled(voice.active)
+                }
+                MicButton(voice: voice, start: dictate).font(.title2)
+                Button { submit(s.action) } label: {
+                    Group {
+                        if sending { ProgressView() }
+                        else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 36)) }
+                    }.frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("Send")
+                    .disabled(offline != nil || composing || sending || !(s.accepts(composer.draft) || voice.active && !s.busy))
             }
-            MicButton(voice: voice, start: dictate).font(.title2).frame(minWidth: 40, minHeight: 44)
-            Button { submit(s.action) } label: {
-                if sending { ProgressView() }
-                else { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
-            }.accessibilityLabel("Send")
-                .frame(minWidth: 44, minHeight: 44)
-                .disabled(offline != nil || composing || sending || !(s.accepts(composer.draft) || voice.active && !s.busy))
         }
+    }
+
+    private var writeButton: some View {
+        Button(action: openNotebook) {
+            HStack(spacing: 6) {
+                Image(systemName: "pencil.tip")
+                Text("Write")
+            }.font(.subheadline.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Write in notebook")
+        .disabled(composing || session == nil || offline != nil)
     }
 
     private func keep(_ draft: Draft, _ slot: String) { Drafts.save(draft, id, slot) }
@@ -609,7 +648,7 @@ struct Conversation: View {
             _ = try await client.send(Receipt.self, payload)
             if let taken { keep(Draft(), taken.slot) }
         } catch {
-            let note = (error as? Failure)?.error ?? "That didn’t reach the Mac. Send it again."
+            let note = (error as? Failure)?.error ?? "That didn’t reach the server. Send it again."
             if let taken { unconfirmed = (taken.slot, taken.draft, note) } else { issue = note }
         }
         await refresh()
@@ -628,7 +667,9 @@ struct QuestionForm: View {
     let skip: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Your turn", systemImage: "sparkle").font(.subheadline.bold()).foregroundStyle(StudyStyle.accent)
+                .accessibilityAddTraits(.isHeader)
             if let context = question.context { Prose(context) }
             Prose(question.question, role: "prompt")
             let multi = question.mode == "multi-select"
@@ -642,28 +683,47 @@ struct QuestionForm: View {
                 } label: {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: selected ? "checkmark.circle.fill" : multi ? "square" : "circle")
-                            .foregroundStyle(.teal)
+                            .foregroundStyle(StudyStyle.accent)
                         Prose(entries: [Session.Entry(role: "assistant", text: option.label)] +
                               (option.description.map { [Session.Entry(role: "detail", text: $0)] } ?? []))
                             .allowsHitTesting(false)
                             .accessibilityLabel([option.label, option.description].compactMap { $0 }.joined(separator: " "))
-                    }.padding().background(selected ? Color.teal.opacity(0.15) : Color.secondary.opacity(0.08),
+                    }.padding().background(selected ? StudyStyle.mint : StudyStyle.surface,
                                            in: RoundedRectangle(cornerRadius: 14))
                 }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             }
             if question.kind != "ask" {
-                HStack {
-                    Text("Confidence").font(.caption.bold())
-                    Spacer()
-                    if draft.confidence == nil { Text("Not set").font(.caption).foregroundStyle(.secondary) }
-                    else { Button("Clear") { draft.confidence = nil }.font(.caption).buttonStyle(.borderless) }
+                ViewThatFits(in: .horizontal) {
+                    HStack { confidence.fixedSize(); Spacer(); unknown.fixedSize() }
+                    VStack(alignment: .leading, spacing: 3) { confidence; unknown }
                 }
-                Picker("Confidence", selection: $draft.confidence) {
-                    ForEach([0, 30, 50, 70, 90, 100], id: \.self) { n in Text("\(n)%").tag(Int?.some(n)) }
-                }.pickerStyle(.segmented)
-                Button("I don’t know", action: skip)
             }
         }
+    }
+
+    private var confidence: some View {
+        Menu {
+            ForEach([0, 30, 50, 70, 90, 100], id: \.self) { value in
+                Button { draft.confidence = value } label: {
+                    if draft.confidence == value { Label("\(value)%", systemImage: "checkmark") }
+                    else { Text("\(value)%") }
+                }
+            }
+            Divider()
+            Button("Clear") { draft.confidence = nil }.disabled(draft.confidence == nil)
+        } label: {
+            HStack(spacing: 6) {
+                Text(draft.confidence.map { "Confidence · \($0)%" } ?? "Confidence")
+                Image(systemName: "chevron.down").font(.caption.bold())
+            }
+            .font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8)
+            .background(StudyStyle.surface, in: Capsule()).frame(minHeight: 44)
+        }
+        .accessibilityLabel("Confidence").accessibilityValue(draft.confidence.map { "\($0)%" } ?? "Not set")
+    }
+
+    private var unknown: some View {
+        Button(action: skip) { Text("I don’t know").font(.subheadline.weight(.medium)).frame(minHeight: 44) }
     }
 }
 

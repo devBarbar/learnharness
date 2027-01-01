@@ -33,7 +33,7 @@ struct Failure: Decodable, LocalizedError {
 }
 /// No answer from the Mac. What was sent may still have arrived.
 struct Unreachable: LocalizedError {
-    var errorDescription: String? { "Can’t reach the MacBook. Check Tailscale and make sure the Mac is awake." }
+    var errorDescription: String? { "Can’t reach Learning Harness. Check Tailscale and your connection to the server." }
 }
 
 struct Session: Decodable {
@@ -388,7 +388,7 @@ struct Client {
             let part = try decoder.decode(SpeechPart.self, from: data)
             if part.type == "done" { return }
             guard part.type == "chunk", part.audio != nil else {
-                throw Failure(error: "Couldn’t prepare audio. Check Read aloud on the Mac.")
+                throw Failure(error: "Couldn’t prepare audio. Check Read aloud in Settings.")
             }
             await receive(part)
         }

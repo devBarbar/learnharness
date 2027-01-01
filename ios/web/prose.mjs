@@ -87,6 +87,7 @@ window.render = (entries, size, _compact, expandFeedback) => {
 			old.feedbackId === detail?.id && (!detail || (old.dataset.disclosure === detail.kind && old.expandFeedback === expandFeedback))) return;
 		const section = document.createElement("section");
 		section.className = role;
+		if ((role === "prompt" || role === "card") && text.length <= 160 && !text.includes("\n")) section.dataset.short = "";
 		section.source = text;
 		section.figure = image;
 		section.demo = demo?.id;

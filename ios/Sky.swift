@@ -148,18 +148,22 @@ final class SkyScene {
     private var labels: [Label] = []
     /// Session names for the subjects opened so far.
     private var titles: [[Int]: [Label]] = [:]
-    private let text, sub: Color
+    private let text = Color(rgb(0xFFF9E9)), sub = Color(rgb(0xBDD7D4))
+    private let rimText, rimSub: Color
+    private let gilt = Color(rgb(0xDAAF64))
 
     init(sky: Sky, side: Double, dark: Bool) {
         self.sky = sky; self.side = side; self.dark = dark
         let half = side / 2 - 6
         band = min(17, max(12.5, half * 0.046)); tall = min(44, max(22, half * 0.115))
         r = half - band - tall - 3
-        ages = (dark ? [0xad6338, 0xd08a4e, 0xeab983, 0xf8e4c6, 0xeaf2ff] : [0xbb8a58, 0x9a6b48, 0x6b5a5c, 0x34466a, 0x0f2a55]).map(rgb)
-        glows = (dark ? [0x93481d, 0xb8713a, 0xcd9a62, 0xb9ab98, 0x7fb0f2] : [0xd8aa74, 0xc99d78, 0xab9fa6, 0x8398bd, 0x6288c4]).map(rgb)
-        disc = (dark ? [0x0f1115, 0x07080b] : [0xffffff, 0xf9f8f4]).map(rgb)
-        text = dark ? Color(rgb(0xf5f3ee)) : Color(rgb(0x1a1a1c))
-        sub = dark ? Color(rgb(0x9b9892)) : Color(rgb(0x77736c))
+        // Keep the map a night sky in both appearances. Dates and activity
+        // live on the surrounding paper and need a different contrast range.
+        ages = [0xECA062, 0xFFBD74, 0xF5D6A0, 0xF7EFCE, 0xC6EEFF].map(rgb)
+        glows = [0x985631, 0xAF763B, 0xBA8F63, 0x87A299, 0x6BABC6].map(rgb)
+        disc = [0x064947, 0x032F34].map(rgb)
+        rimText = dark ? Color(rgb(0xF5F4ED)) : Color(rgb(0x102F36))
+        rimSub = dark ? Color(rgb(0xB8CACB)) : Color(rgb(0x4D6466))
         let last = Double(max(1, sky.today))
         age = sky.ideas.map { $0.at.rounded(.down) / last }
         bulk = sky.ideas.map { 0.58 + 0.25 * Double($0.size).squareRoot() }
@@ -222,13 +226,13 @@ final class SkyScene {
         inner.clip(to: round)
         if let glow = glow(at) {
             var light = inner
-            light.blendMode = dark ? .plusLighter : .multiply
+            light.blendMode = .plusLighter
             light.opacity = mix(1, 0.8, lens.near)
             let half = sky.radius * 1.12, corner = lens.point(-half, -half)
             light.draw(Image(decorative: glow, scale: 1).interpolation(.high), in: CGRect(x: corner.x, y: corner.y, width: 2 * half * lens.k, height: 2 * half * lens.k))
         }
         // The rim lights the edge of the disc, like glass.
-        let air = dark ? RGB(146, 178, 226) / 255 : RGB(70, 74, 92) / 255, strength = dark ? 0.16 : 0.1
+        let air = RGB(118, 212, 185) / 255, strength = 0.08
         inner.fill(round, with: .radialGradient(Gradient(stops: [.init(color: Color(air, 0), location: 0), .init(color: Color(air, 0.22 * strength), location: 0.55),
             .init(color: Color(air, strength), location: 1)]), center: centre, startRadius: r * 0.8, endRadius: r))
 
@@ -245,12 +249,12 @@ final class SkyScene {
         // Reasoning chains
         for across in [false, true] {
             for link in links where link.across == across && link.at <= at {
-                inner.opacity = min(lens.clear(sky.ideas[link.a].lesson), lens.clear(sky.ideas[link.b].lesson)) * (dark ? 0.15 : 0.18)
+                inner.opacity = min(lens.clear(sky.ideas[link.a].lesson), lens.clear(sky.ideas[link.b].lesson)) * 0.22
                 inner.stroke(chain(link.a, link.b, across, lens), with: .color(text), lineWidth: 0.42 * lens.line)
             }
         }
         // The plan. Solid once both ends have started.
-        let star = 2.25 * lens.size, ring = star * mix(0.66, 0.98, lens.near)
+        let star = 2.7 * lens.size, ring = star * mix(0.66, 0.98, lens.near)
         for (index, lesson) in sky.lessons.enumerated() where lesson.at <= at {
             for edge in lesson.edges {
                 let a = lesson.topics[edge[0]], b = lesson.topics[edge[1]], lit = a.level(at) != nil && b.level(at) != nil
@@ -259,7 +263,7 @@ final class SkyScene {
                 inner.opacity = lens.clear(index) * (lit ? 0.62 : 0.6)
                 inner.stroke(Path { $0.move(to: CGPoint(x: p.x + dx, y: p.y + dy)); $0.addLine(to: CGPoint(x: q.x - dx, y: q.y - dy)) },
                              with: .color(lit ? text : sub),
-                             style: StrokeStyle(lineWidth: (lit ? 0.62 : 0.72) * lens.line, lineCap: .round, dash: lit ? [] : [0.1, 2.7 * lens.line]))
+                             style: StrokeStyle(lineWidth: (lit ? 0.88 : 0.9) * lens.line, lineCap: .round, dash: lit ? [] : [0.1, 2.7 * lens.line]))
             }
         }
         for (i, idea) in sky.ideas.enumerated() {
@@ -268,7 +272,7 @@ final class SkyScene {
             let size = bulk[i] * lens.size * (1 + flare * 1.6), p = lens.point(idea.x, idea.y)
             inner.opacity = lens.clear(idea.lesson)
             inner.fill(circle(p, size), with: .color(Color(blend(ages, age[i]))))
-            if flare > 0.03 && dark { halo(inner, p, size * 6, .white, flare * 0.5) }
+            if flare > 0.03 { halo(inner, p, size * 6, .white, flare * 0.5) }
         }
         for (index, lesson) in sky.lessons.enumerated() where lesson.at <= at {
             inner.opacity = lens.clear(index)
@@ -305,11 +309,16 @@ final class SkyScene {
     private func mark(_ context: GraphicsContext, _ p: CGPoint, _ r: Double, _ ring: Double, _ level: String?, _ line: Double) {
         guard let level else {
             context.fill(circle(p, ring), with: .color(Color(disc[1])))
-            context.stroke(circle(p, ring), with: .color(sub.opacity(0.66)), lineWidth: 0.6 * line)
+            context.stroke(circle(p, ring), with: .color(text.opacity(0.86)), lineWidth: 0.95 * line)
             return
         }
-        let colour = Color.sky(level)
-        if dark { halo(context, p, r * 5, colour, 0.5) }
+        let colour: Color = switch level {
+        case "confirmed": Color(rgb(0x87FFCD))
+        case "weak": Color(rgb(0xFF8271))
+        case "recheck": Color(rgb(0xFFD065))
+        default: text
+        }
+        halo(context, p, r * 4.5, colour, 0.36)
         if level == "confirmed" { context.fill(SkyMark.star(p, r * 2.9, r * 0.8), with: .color(colour)) }
         context.fill(circle(p, r), with: .color(colour))
         if level == "weak" { context.stroke(circle(p, r * 1.85), with: .color(colour), lineWidth: 0.7 * line) }
@@ -360,7 +369,7 @@ final class SkyScene {
             for i in sum.indices { sum[i] = 0; warmth[i] = 0 }
         } else if count > shown { for i in shown..<count { add(i, 1) } } else { for i in count..<shown { add(i, -1) } }
         shown = count
-        let ramp = (0...64).map { blend(glows, Double($0) / 64) }, strength = dark ? 0.62 : 0.4
+        let ramp = (0...64).map { blend(glows, Double($0) / 64) }, strength = 0.38
         var bytes = [UInt8](repeating: 0, count: n * n * 4)
         for i in 0..<n * n where sum[i] >= 0.004 {
             let v = Double(sum[i]), colour = ramp[min(64, max(0, Int((Double(warmth[i]) / v * 64).rounded())))]
@@ -379,10 +388,10 @@ final class SkyScene {
 
     /// Star atlases set constellation names in italics.
     private var labelFont: UIFont {
-        let size = min(14.5, max(11.5, r * 0.041)), base = UIFont.systemFont(ofSize: size, weight: .medium)
+        let size = min(19, max(14, r * 0.085)), base = UIFont.systemFont(ofSize: size, weight: .semibold)
         return base.fontDescriptor.withDesign(.serif)?.withSymbolicTraits(.traitItalic).map { UIFont(descriptor: $0, size: size) } ?? base
     }
-    private var topicFont: UIFont { .systemFont(ofSize: min(12.5, max(11, r * 0.036)), weight: .medium) }
+    private var topicFont: UIFont { .systemFont(ofSize: min(15, max(12, r * 0.064)), weight: .medium) }
     private func width(_ text: String, _ font: UIFont) -> Double { (text as NSString).size(withAttributes: [.font: font]).width }
     private func wrap(_ text: String, _ most: Double, _ rows: Int, _ font: UIFont) -> [String] {
         var lines = [""]
@@ -528,7 +537,7 @@ final class SkyScene {
         write(context) { layer in
             for label in labels {
                 let from = label.lessons.map { self.sky.lessons[$0].at }.min() ?? 0, shown = min(1, max(0, (at - from) / max(0.5, Double(self.sky.today) * 0.02)))
-                layer.opacity = alpha * alpha * shown * 0.9
+                layer.opacity = alpha * alpha * shown
                 if layer.opacity < 0.01 { continue }
                 let p = lens.point(label.x, label.y)
                 for (i, line) in label.lines.enumerated() {
@@ -547,7 +556,7 @@ final class SkyScene {
         let lesson = sky.lessons[index], started = lesson.topics.map { $0.level(at) != nil }, key = [index, started.filter { $0 }.count]
         if named.key == key { return named.names }
         let view = closeUp(index), lens = lens(SkyFrame(at: at, from: view, to: view)), stars = lesson.topics.map { lens.point($0.x, $0.y) }
-        let font = topicFont, size = font.pointSize, star = 2.25 * lens.size
+        let font = topicFont, size = font.pointSize, star = 2.7 * lens.size
         func rank(_ i: Int) -> Int { lesson.topics[i].id == lesson.next ? 0 : lesson.topics[i].level != "unscored" ? 1 : 2 }
         func place(_ i: Int, _ taken: [Box]) -> (name: Name, box: Box)? {
             let topic = lesson.topics[i], gap = star * (topic.id == lesson.next ? 2.6 : topic.level == "confirmed" ? 2.8 : 1.9) + 6
@@ -590,7 +599,7 @@ final class SkyScene {
         var plain = context
         plain.opacity = alpha
         if let next = lesson.topics.first(where: { $0.id == lesson.next }) {
-            plain.stroke(circle(lens.point(next.x, next.y), star * 2.6), with: .color(.skyNext), lineWidth: 1.1 * lens.line)
+            plain.stroke(circle(lens.point(next.x, next.y), star * 2.6), with: .color(Color(rgb(0x92D5FF))), lineWidth: 1.3 * lens.line)
         }
         if ring > 6 {
             for (i, topic) in lesson.topics.enumerated() where topic.level(frame.at) == nil {
@@ -627,22 +636,23 @@ final class SkyScene {
                 $0.closeSubpath()
             }
         }
-        top.fill(strip(0, Double(sky.size)), with: .color(text.opacity(dark ? 0.075 : 0.05)))
+        top.fill(strip(0, Double(sky.size)), with: .color(gilt.opacity(dark ? 0.14 : 0.08)))
         // The days so far carry the colour scale of the ideas learned in them.
         let share = (sky.angle(sky.end) - sky.angle(0)) / turn
         top.opacity = dark ? 0.26 : 0.2
         top.fill(strip(0, max(0.01, frame.at)), with: .conicGradient(Gradient(stops: ages.enumerated().map {
             .init(color: Color($0.element), location: share * Double($0.offset) / Double(ages.count - 1))
         }), center: centre, angle: .radians(sky.angle(0))))
-        top.opacity = 0.24
-        top.stroke(circle(centre, r), with: .color(text), lineWidth: 0.9)
+        top.opacity = 1
+        top.stroke(circle(centre, r), with: .color(gilt), lineWidth: 1.25)
+        top.stroke(circle(centre, r - 3), with: .color(gilt.opacity(0.78)), lineWidth: 0.6)
 
-        let font = UIFont.systemFont(ofSize: band * 0.6, weight: .semibold)
+        let font = UIFont.systemFont(ofSize: max(10, band * 0.68), weight: .semibold)
         for part in parts {
             let from = sky.angle(Double(part.begin)), to = sky.angle(Double(part.end)), middle = (from + to) / 2, room = (width(part.name, font) * 1.25 + 6) / r
             // The date on a pin stands in for the name it would cross.
             if to - from > room && !sky.marks.contains(where: { abs(sky.angle(Double($0.slot) + 0.5) - middle) < room / 2 }) { arc(context, part.name, middle, r + band / 2, font) }
-            if part.end < sky.size { top.stroke(spoke(to, r, outer), with: .color(text), lineWidth: 0.7) }
+            if part.end < sky.size { top.stroke(spoke(to, r, outer), with: .color(rimText), lineWidth: 0.7) }
         }
 
         let line = min(3.6, max(1, turn / Double(sky.size) * foot * 0.42))
@@ -651,10 +661,11 @@ final class SkyScene {
             let a = sky.angle(Double(slot) + 0.5), all = slot < sky.slots.count ? sky.slots[slot].reduce(0, +) : 0
             if all == 0 {
                 top.opacity = slot <= sky.today ? 0.6 : 0.34
-                top.stroke(spoke(a, foot, foot + 2.4), with: .color(sub), lineWidth: 0.8)
+                top.stroke(spoke(a, foot, foot + 2.4), with: .color(rimSub), lineWidth: 0.8)
                 continue
             }
-            let colour = Color(blend(ages, Double(slot) / Double(max(1, sky.today)))), mine = mix(own(frame.from, slot, all), own(frame.to, slot, all), t)
+            let age = Double(slot) / Double(max(1, sky.today))
+            let colour = Color(blend(dark ? ages : glows, age)), mine = mix(own(frame.from, slot, all), own(frame.to, slot, all), t)
             top.opacity = 0.2
             top.stroke(spoke(a, foot, foot + length(all)), with: .color(colour), lineWidth: line)
             top.opacity = 1
@@ -667,21 +678,22 @@ final class SkyScene {
         for (mark, name) in zip(sky.marks, targets) {
             let a = sky.angle(Double(mark.slot) + 0.5), tip = on(a, foot + 9)
             top.opacity = focus.isEmpty || !focus.isDisjoint(with: mark.lessons) ? 1 : mix(1, 0.25, t)
-            top.stroke(spoke(a, r, foot + 8), with: .color(text), lineWidth: 1.1)
-            top.fill(circle(tip, 2.4), with: .color(text))
+            top.stroke(spoke(a, r, foot + 8), with: .color(rimText), lineWidth: 1.1)
+            top.fill(circle(tip, 2.4), with: .color(rimText))
             if (a - last) * foot < 38 { continue }
             last = a
             let w = width(name, small), p = on(a, foot + 16), beside = cos(a) < 0 ? p.x - w : p.x, x = min(side - w - 2, max(2, beside))
             // Without room beside its pin, the date steps aside.
             let y = abs(x - beside) < 4 ? p.y : tip.y + (sin(a) < 0 ? -1 : 1) * small.pointSize
-            top.draw(Text(name).font(Font(small as CTFont)).foregroundColor(text), at: CGPoint(x: x, y: min(side - 8, max(8, y))), anchor: .leading)
+            top.draw(Text(name).font(Font(small as CTFont)).foregroundColor(rimText), at: CGPoint(x: x, y: min(side - 8, max(8, y))), anchor: .leading)
         }
 
         let size = min(13, band * 0.86) * (frame.held ? 1.25 : 1), p = knob(frame.at)
         var raised = context
         raised.addFilter(.shadow(color: .black.opacity(dark ? 0.7 : 0.3), radius: 3, y: 1))
         raised.fill(circle(p, size), with: .color(.white))
-        context.fill(circle(p, size * 0.3), with: .color(Color(rgb(0x15171c))))
+        context.stroke(circle(p, size), with: .color(gilt), lineWidth: 1.15)
+        context.fill(circle(p, size * 0.3), with: .color(Color(rgb(0x005D58))))
     }
     private func length(_ n: Int) -> Double { n == 0 ? 0 : max(3, Double(n) / tallest * tall) }
     private func arc(_ context: GraphicsContext, _ text: String, _ angle: Double, _ radius: Double, _ font: UIFont) {
@@ -692,7 +704,7 @@ final class SkyScene {
             var place = context
             place.translateBy(x: c + cos(a) * radius, y: c + sin(a) * radius)
             place.rotate(by: .radians(a + way * turn / 4))
-            place.draw(Text(String(letter)).font(Font(font as CTFont)).foregroundColor(sub), at: .zero)
+            place.draw(Text(String(letter)).font(Font(font as CTFont)).foregroundColor(rimSub), at: .zero)
             a += way * step / 2 / radius
         }
     }
@@ -833,7 +845,6 @@ struct SkyView: View {
                 heading(frame.at)
                 GeometryReader { space in chart(frame, max(120, min(space.size.width, space.size.height))) }
                     .aspectRatio(1, contentMode: .fit).frame(maxWidth: disc).id("disc").frame(maxWidth: .infinity)
-                    .overlay(alignment: .bottomTrailing) { play(frame.at) }
             }.onChange(of: clock.date) { _, now in motion.settle(now) }
         }
         .onAppear {
@@ -894,16 +905,19 @@ struct SkyView: View {
         let place = sky.lesson(focus).flatMap { folder(sky.lessons[$0].id) }.flatMap { $0 == out.to ? nil : $0 + " · " }
         let topics = counts.topics == 0 ? nil : "\(counts.started) of \(counts.topics) \(title == nil ? "planned topics" : counts.topics == 1 ? "topic" : "topics") started"
         let line = (place ?? "") + [topics, title == nil || (counts.ideas == 0 && topics != nil) ? nil : counted(counts.ideas, "idea")].compactMap { $0 }.joined(separator: ", ") + (date.map { " " + $0 } ?? "")
-        return VStack(alignment: .leading, spacing: 2) {
-            // As tall with the way back as without, so the disc stays in place.
-            VStack(alignment: .leading, spacing: 0) {
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
                 if title != nil { back }
                 Text(title ?? counted(counts.ideas, "idea"))
-                    .font(.system(title == nil ? .largeTitle : .title2, design: .serif, weight: .semibold)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(title == nil ? 1 : 0.82).accessibilityAddTraits(.isHeader)
-            }.frame(minHeight: 50, alignment: .bottomLeading)
-            Text(line.isEmpty ? " " : line).font(.subheadline).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.76)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
+                    .font(.title2.bold()).monospacedDigit().foregroundStyle(StudyStyle.ink)
+                    .lineLimit(2).accessibilityAddTraits(.isHeader)
+                if !line.isEmpty {
+                    Text(line).font(.subheadline).monospacedDigit().foregroundStyle(StudyStyle.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            play(at)
+        }.padding(.horizontal, 20).padding(.bottom, 4)
     }
     private var back: some View {
         Button(action: out.go) {
@@ -942,10 +956,13 @@ struct SkyView: View {
     private func play(_ at: Double) -> some View {
         let moving = motion.lapse != nil, past = !moving && at < sky.end - 0.001
         return Button { if past || moving { motion.lapse = nil; motion.at = nil } else { replay() } } label: {
-            Group {
-                if past { Text("Today").padding(.horizontal, 14) } else { Image(systemName: moving ? "forward.end.fill" : "play.fill").frame(width: 44) }
-            }.font(.subheadline.weight(.medium)).frame(height: 44).background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-        }.buttonStyle(.plain).padding(.trailing, 16).accessibilityLabel(past ? "Back to today" : moving ? "Skip" : "Replay")
+            HStack(spacing: 7) {
+                Image(systemName: past ? "arrow.uturn.right" : moving ? "forward.end.fill" : "play.fill")
+                    .font(.footnote.weight(.semibold))
+                Text(past ? "Today" : moving ? "Skip" : "Replay").font(.subheadline.weight(.semibold))
+            }.foregroundStyle(StudyStyle.accent).padding(.horizontal, 14).frame(minWidth: 98, minHeight: 40)
+                .background(StudyStyle.mint, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(past ? "Back to today" : moving ? "Skip" : "Replay")
     }
 
     private func tap(_ point: CGPoint, _ scene: SkyScene) {

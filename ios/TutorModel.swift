@@ -68,7 +68,7 @@ struct TutorModelPicker: View {
                         Text("Unavailable · \(selection.label)").foregroundStyle(.secondary)
                     }
                     if catalog.models.isEmpty {
-                        Text("Configure a supported model on the Mac first.")
+                        Text("Configure a supported model in Settings first.")
                     } else {
                         let matches = catalog.models.filter { query.isEmpty || [$0.name, $0.id, $0.provider].joined(separator: " ").localizedCaseInsensitiveContains(query) }
                         if matches.isEmpty { Text("No matching models").foregroundStyle(.secondary) }

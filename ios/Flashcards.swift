@@ -17,6 +17,8 @@ private struct CardGrade: Decodable {
 struct Flashcards: View {
     let client: Client
     var deckId: String? = nil
+    var deckName: String? = nil
+    @Environment(\.dynamicTypeSize) private var type
     @State private var review: Review?
     @State private var reveal: Reveal?
     @StateObject private var audio = TutorAudio()
@@ -29,57 +31,94 @@ struct Flashcards: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 20) {
                 if let issue {
                     Text(issue).foregroundStyle(.red)
                     Button("Refresh review") { Task { await run("next-review") } }
                 }
                 if let review, issue == nil || sessionId != nil {
                     if let card = review.ticket {
-                        Text("\(review.remaining) remaining").font(.subheadline.bold()).foregroundStyle(.teal)
-                        Prose(card.question, role: "card")
-                        Divider()
-                        if sessionId != nil {
-                            aiControls(card)
-                        } else if let reveal {
-                            Prose(reveal.answer)
-                            LazyVGrid(columns: [.init(.adaptive(minimum: 135))]) {
-                                ForEach(1...4, id: \.self) { rating in
-                                    Button { Task { await run("rate-review", rating) } } label: {
-                                        VStack(spacing: 6) {
-                                            Text(["Again", "Hard", "Good", "Easy"][rating - 1]).bold()
-                                            if let ms = reveal.intervals[String(rating)] {
-                                                Text(Duration.seconds(ms / 1000).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1)))
-                                                    .font(.caption)
-                                            }
-                                        }.frame(maxWidth: .infinity).padding(.vertical, 8)
-                                    }.buttonStyle(.bordered).tint(rating == 1 ? .orange : .teal)
-                                }
+                        question(card)
+                        if sessionId != nil { aiControls(card) }
+                        else if let reveal {
+                            ReviewRatings(intervals: reveal.intervals) { rating in
+                                Task { await run("rate-review", rating) }
                             }
-                        } else {
-                            Button { Task { await run("reveal-review") } } label: {
-                                Text("Show answer").frame(maxWidth: .infinity)
-                            }.buttonStyle(.borderedProminent).controlSize(.large)
-                            Button {
-                                sessionId = UUID().uuidString
-                            } label: {
-                                Label("AI review", systemImage: "waveform").frame(maxWidth: .infinity)
-                            }.buttonStyle(.bordered).controlSize(.large)
-                            Text("Hear questions and feedback in your desktop voice. AI grades your answers and schedules reviews. API charges may apply.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
+                        } else { reviewActions }
                     } else {
                         ContentUnavailableView("All caught up", systemImage: "checkmark.circle", description: Text("No flashcards are due right now."))
                         if let due = review.nextDue { Text("Next review \(Date(timeIntervalSince1970: due / 1000), style: .relative) from now") }
-                        Button("Check again") { Task { await run("next-review") } }
+                        Button("Check again") { Task { await run("next-review") } }.buttonStyle(StudyButtonStyle(outlined: true))
                     }
                 }
-                if working { ProgressView() }
-            }.disabled(working).padding(24).frame(maxWidth: 650).background(.background, in: RoundedRectangle(cornerRadius: 22)).padding()
-        }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("Review")
-            .task { if review == nil { await run("next-review") } }
-            .onDisappear { audio.stop() }
-            .recordsStudyTime(client, "cards") { audio.playing }
+                if working { ProgressView().frame(maxWidth: .infinity) }
+            }
+            .disabled(working).frame(maxWidth: 620).padding(.horizontal, 20).padding(.vertical, 22)
+            .frame(maxWidth: .infinity)
+        }
+        .background(StudyStyle.paper).scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Review").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("Review").font(.system(.title2, design: .serif, weight: .bold)).foregroundStyle(StudyStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            if let review, review.ticket != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    StudyBadge(text: "\(review.remaining) remaining").dynamicTypeSize(...DynamicTypeSize.xLarge)
+                }
+            }
+        }
+        .task { if review == nil { await run("next-review") } }
+        .onDisappear { audio.stop() }
+        .recordsStudyTime(client, "cards") { audio.playing }
+    }
+
+    private func question(_ card: Review.Card) -> some View {
+        let short = card.question.count < 150 && !type.isAccessibilitySize && sessionId == nil
+        let paper = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        return VStack(alignment: .leading, spacing: 24) {
+            if let deckName, let deckId {
+                HStack(spacing: 10) {
+                    StudyStamp(cover: .subject(deckName, id: deckId), size: 38)
+                    Text(deckName).font(.headline).foregroundStyle(StudyStyle.accent)
+                    Spacer()
+                    Image(systemName: "sparkle").foregroundStyle(StudyStyle.gold).accessibilityHidden(true)
+                }
+            }
+            Prose(card.question, role: "card")
+            if let reveal {
+                Divider()
+                Prose(reveal.answer)
+            } else if short {
+                // A neutral illustration never previews a card's proposition or answer.
+                Image("BookVignette").resizable().scaledToFit().frame(maxWidth: 390)
+                    .frame(maxWidth: .infinity).padding(.vertical, 12).accessibilityHidden(true)
+            }
+        }
+        .padding(24).padding(.top, short && deckName == nil ? 16 : 0)
+        .frame(maxWidth: .infinity, minHeight: short ? 340 : 0, alignment: .topLeading)
+        .background(StudyStyle.surface, in: paper)
+        .overlay { paper.strokeBorder(StudyStyle.ink.opacity(0.12)) }
+        .background {
+            paper.fill(StudyStyle.surface).overlay { paper.strokeBorder(StudyStyle.ink.opacity(0.12)) }
+                .padding(.horizontal, 9).offset(y: 7)
+                .shadow(color: .black.opacity(0.06), radius: 6, y: 3)
+        }
+        .padding(.bottom, 12)
+    }
+
+    private var reviewActions: some View {
+        VStack(spacing: 14) {
+            Button { Task { await run("reveal-review") } } label: { Text("Show answer") }
+                .buttonStyle(StudyButtonStyle())
+            Button { sessionId = UUID().uuidString } label: {
+                Label("AI review", systemImage: "waveform")
+            }.buttonStyle(StudyButtonStyle(outlined: true))
+            Text("AI reads questions aloud, grades your answers and schedules reviews. API charges may apply.")
+                .font(.subheadline).foregroundStyle(StudyStyle.secondary).multilineTextAlignment(.center)
+                .padding(.horizontal, 6)
+        }
     }
 
     @ViewBuilder private func aiControls(_ card: Review.Card) -> some View {
@@ -141,6 +180,40 @@ struct Flashcards: View {
                 reveal = nil
             }
         } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+    }
+}
+
+private struct ReviewRatings: View {
+    let intervals: [String: Double]
+    let rate: (Int) -> Void
+    @Environment(\.dynamicTypeSize) private var type
+    private let choices = [
+        ("Again", StudyStyle.adaptive(0xFBE5DD, 0x512F2A), StudyStyle.adaptive(0x8C351B, 0xFFCAB6)),
+        ("Hard", StudyStyle.adaptive(0xF8EDCD, 0x4B3C21), StudyStyle.adaptive(0x795006, 0xFFDD91)),
+        ("Good", StudyStyle.mint, StudyStyle.accent),
+        ("Easy", StudyStyle.adaptive(0xE2EDF9, 0x213B55), StudyStyle.adaptive(0x234E80, 0xBADAFE))
+    ]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("How did you do?").font(.title3.bold()).foregroundStyle(StudyStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                     count: type.isAccessibilitySize ? 1 : 2), spacing: 12) {
+                ForEach(choices.indices, id: \.self) { index in
+                    let choice = choices[index]
+                    Button { rate(index + 1) } label: {
+                        VStack(spacing: 4) {
+                            Text(choice.0).font(.headline)
+                            if let ms = intervals[String(index + 1)] {
+                                Text(Duration.seconds(ms / 1000).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .wide, maximumUnitCount: 1)))
+                                    .font(.subheadline)
+                            }
+                        }.frame(maxWidth: .infinity, minHeight: 52).padding(.vertical, 10)
+                            .foregroundStyle(choice.2).background(choice.1, in: RoundedRectangle(cornerRadius: 16))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
     }
 }
 
@@ -228,7 +301,7 @@ private struct CardGenerator: View {
         NavigationStack {
             List {
                 if let issue { Text(issue).foregroundStyle(.red) }
-                if working { ProgressView("Contacting the MacBook…") }
+                if working { ProgressView("Contacting Learning Harness…") }
                 switch preview {
                 case .plan(let plan):
                     Section("Preview") {
@@ -373,6 +446,10 @@ private struct CardGenerator: View {
 struct Decks: View {
     let client: Client
     let active: Bool
+    let review: (CardLibrary.Deck) -> Void
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var expanded = Set<String>()
     @State private var library: CardLibrary?
     @State private var issue: String?
     @State private var loading = false
@@ -388,46 +465,37 @@ struct Decks: View {
     @State private var search = ""
 
     var body: some View {
-        List {
-            if let issue {
-                Text(issue).foregroundStyle(.red)
-                Button("Refresh library") { Task { await run() } }
+        VStack(spacing: 0) {
+            if library?.decks.isEmpty != true || !search.isEmpty {
+                StudySearch(prompt: "Search cards", text: $search)
+                    .padding(.horizontal, width == .regular ? 28 : 19).padding(.bottom, 14)
             }
-            if let library {
-                if let batch = library.batch {
-                    Section(batch.title) {
-                        if let name = batch.name { Text(name) }
-                        if batch.active {
-                            ProgressView(value: Double(batch.completed), total: Double(batch.total))
-                        }
-                        Text(batch.summary)
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        if batch.hasError == true { Text("Check Flashcards in the desktop app to finish saving results.").foregroundStyle(.red) }
-                        if batch.status == "running" {
-                            Button("Cancel generation", role: .destructive) { Task { await run(cancel: batch.id) } }.disabled(loading)
-                        }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let issue {
+                        Text(issue).foregroundStyle(.red)
+                        Button("Refresh library") { Task { await run() } }.frame(minHeight: 44)
                     }
-                }
-                Button { generating = true } label: { Label("Generate flashcards", systemImage: "sparkles") }
-                    .disabled(loading || library.batch?.active == true)
-                NavigationLink(value: "review") { Label("Review all decks", systemImage: "play.fill") }
-                Button { edit(nil) } label: { Label("New deck", systemImage: "folder.badge.plus") }
-                let filtered = library.decks.filter { search.isEmpty || !matches($0).isEmpty }
-                if !search.isEmpty && filtered.isEmpty { ContentUnavailableView.search(text: search) }
-                ForEach(filtered) { deck in
-                    Section {
-                        NavigationLink(value: "deck:" + deck.id) {
-                            Label("Review this deck", systemImage: "rectangle.stack")
+                    if let library {
+                        if search.isEmpty { overview(library) }
+                        if let batch = library.batch { generation(batch) }
+                        let filtered = library.decks.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || !matches($0).isEmpty }
+                        if filtered.isEmpty && !search.isEmpty { ContentUnavailableView.search(text: search) }
+                        else if !filtered.isEmpty {
+                            Text(search.isEmpty ? "Decks" : "Results").font(.title2.bold()).foregroundStyle(StudyStyle.ink)
+                                .accessibilityAddTraits(.isHeader).padding(.top, 14).padding(.bottom, 7)
+                            ForEach(filtered) { deck in
+                                deckRow(deck)
+                                if expanded.contains(deck.id) || !search.isEmpty { rows(deck) }
+                                Divider()
+                            }
                         }
-                        Button { edit(deck.id) } label: { Label("Add card", systemImage: "plus") }
-                        if search.isEmpty {
-                            DisclosureGroup(deck.cards.count == 1 ? "1 card" : "\(deck.cards.count) cards") { rows(deck) }
-                        } else { rows(deck) }
-                    } header: { Text("\(deck.name) · \(deck.due) due") }
+                    } else if loading { ProgressView().frame(maxWidth: .infinity) }
                 }
-            } else if loading { ProgressView() }
+                .frame(maxWidth: 920).padding(.horizontal, width == .regular ? 28 : 19)
+                .padding(.bottom, 24).frame(maxWidth: .infinity)
+            }.scrollDismissesKeyboard(.interactively)
         }
-        .searchable(text: $search, prompt: "Search cards")
         .refreshable { await run() }
         .task(id: active) { if active { await run() } }
         .task(id: active && library?.batch?.active == true && !editing && !generating) {
@@ -469,19 +537,112 @@ struct Decks: View {
         }
     }
 
+    private func overview(_ library: CardLibrary) -> some View {
+        let due = library.decks.reduce(0) { $0 + $1.due }
+        let empty = library.decks.isEmpty
+        let headline = empty ? "Your first deck" : due == 0 ? "All caught up" : due == 1 ? "1 card due" : "\(due) cards due"
+        return VStack(spacing: 9) {
+            StudyBanner(cards: true) {
+                VStack(alignment: .leading, spacing: 13) {
+                    Image(systemName: "sparkle").foregroundStyle(Color(red: 1, green: 0.81, blue: 0.48)).accessibilityHidden(true)
+                    Text(headline)
+                        .font(.system(width == .regular ? .largeTitle : .title, design: .serif, weight: .bold))
+                        .accessibilityAddTraits(.isHeader)
+                    if empty {
+                        Text("Create a deck to start saving questions.").font(.subheadline)
+                        Button { edit(nil) } label: { BannerAction(text: "New deck", icon: "plus") }
+                            .buttonStyle(.plain)
+                    } else {
+                        NavigationLink(value: "review") {
+                            BannerAction(text: due == 0 ? "Next review" : "Review all decks",
+                                         icon: due == 0 ? "calendar" : "play.fill")
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack { creationActions(library, inline: true) }
+                VStack(alignment: .leading, spacing: 0) { creationActions(library, inline: false) }
+            }.font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+        }
+    }
+
+    @ViewBuilder private func creationActions(_ library: CardLibrary, inline: Bool) -> some View {
+        Button { generating = true } label: { Label("Generate flashcards", systemImage: "sparkles") }
+            .disabled(loading || library.batch?.active == true)
+            .fixedSize(horizontal: inline, vertical: true).frame(minHeight: 44)
+        if inline { Spacer(minLength: 4) }
+        if !library.decks.isEmpty {
+            Button { edit(nil) } label: { Label("New deck", systemImage: "folder.badge.plus") }
+                .fixedSize(horizontal: inline, vertical: true).frame(minHeight: 44)
+        }
+    }
+
+    private func generation(_ batch: CardLibrary.Batch) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(batch.title).font(.headline)
+            if let name = batch.name { Text(name) }
+            if batch.active { ProgressView(value: Double(batch.completed), total: Double(batch.total)) }
+            Text(batch.summary).font(.subheadline).foregroundStyle(StudyStyle.secondary)
+            if batch.hasError == true { Text("Check Flashcards in the desktop app to finish saving results.").foregroundStyle(.red) }
+            if batch.status == "running" {
+                Button("Cancel generation", role: .destructive) { Task { await run(cancel: batch.id) } }.disabled(loading)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            .background(StudyStyle.wash, in: RoundedRectangle(cornerRadius: 16)).padding(.top, 12)
+    }
+
+    private func deckRow(_ deck: CardLibrary.Deck) -> some View {
+        let open = expanded.contains(deck.id) || !search.isEmpty
+        return HStack(spacing: 4) {
+            Button {
+                if !search.isEmpty { expanded.insert(deck.id); search = "" }
+                else if open { expanded.remove(deck.id) }
+                else { expanded.insert(deck.id) }
+            } label: {
+                HStack(spacing: 13) {
+                    if !type.isAccessibilitySize { StudyStamp(cover: .subject(deck.name, id: deck.id)) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(deck.name).font(.headline).foregroundStyle(StudyStyle.ink)
+                        Text(deck.cards.count == 1 ? "1 card" : "\(deck.cards.count) cards")
+                            .font(.subheadline).foregroundStyle(StudyStyle.secondary)
+                        if type.isAccessibilitySize { StudyBadge(text: "\(deck.due) due", active: deck.due > 0) }
+                    }
+                    Spacer(minLength: 0)
+                    if !type.isAccessibilitySize { StudyBadge(text: "\(deck.due) due", active: deck.due > 0) }
+                }.frame(minHeight: 56).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).multilineTextAlignment(.leading)
+            .accessibilityValue(!search.isEmpty ? "Show all cards in deck" : open ? "Expanded" : "Collapsed")
+            .accessibilityAction(named: "Review this deck") { review(deck) }
+            .accessibilityAction(named: "Add card") { edit(deck.id) }
+            Menu {
+                Button { review(deck) } label: { Label("Review this deck", systemImage: "play") }
+                Button { edit(deck.id) } label: { Label("Add card", systemImage: "plus") }
+            } label: {
+                Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Options for " + deck.name)
+        }.padding(.vertical, 11)
+    }
+
     private func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private func matches(_ deck: CardLibrary.Deck) -> [CardLibrary.Card] {
-        deck.cards.filter { search.isEmpty || ($0.name + " " + $0.question + " " + $0.answer).localizedCaseInsensitiveContains(search) }
+        if search.isEmpty || deck.name.localizedCaseInsensitiveContains(search) { return deck.cards }
+        return deck.cards.filter { ($0.name + " " + $0.question + " " + $0.answer).localizedCaseInsensitiveContains(search) }
     }
 
-    private func rows(_ deck: CardLibrary.Deck) -> some View {
+    @ViewBuilder private func rows(_ deck: CardLibrary.Deck) -> some View {
+        if deck.cards.isEmpty { Button("Add card") { edit(deck.id) }.frame(minHeight: 44) }
         ForEach(matches(deck)) { card in
             Button { edit(deck.id, card) } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(card.name).font(.headline)
-                    Text(card.question).lineLimit(3).foregroundStyle(.secondary)
-                }
+                    Text(card.question).lineLimit(3).foregroundStyle(StudyStyle.secondary)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(14)
+                    .background(StudyStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.bottom, 8).multilineTextAlignment(.leading)
             }.buttonStyle(.plain)
         }
     }

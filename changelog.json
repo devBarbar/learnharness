@@ -1,6 +1,18 @@
 {
 	"versions": [
 		{
+			"version": "1.23",
+			"date": "2027-01-01",
+			"app": true,
+			"points": [
+				"Find your next step on Today and recognize lessons by their illustrated covers.",
+				"Write a longer answer on iPhone or move the question out of the way while writing on iPad.",
+				"See how many flashcards are due and when each rating will bring a card back.",
+				"Replay your progress, compare first and later scores, and see when the next check opens.",
+				"Preview the lesson text size in Study settings."
+			]
+		},
+		{
 			"version": "1.22",
 			"date": "2026-12-31",
 			"app": true,

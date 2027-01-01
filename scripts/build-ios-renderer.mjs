@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL("../", import.meta.url)));
 const outdir = "ios/Renderer";
 await mkdir(outdir + "/fonts", { recursive: true });
+// Keep this build’s release notes available when the paired host is offline or still on an older release.
+await copyFile("changelog.json", outdir + "/changelog.json");
 await build({
 	entryPoints: ["ios/web/prose.mjs", "ios/web/plan.jsx"], outdir, bundle: true,
 	target: "safari17", minify: true, jsx: "automatic", legalComments: "linked",

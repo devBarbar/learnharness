@@ -1,6 +1,14 @@
 import SwiftUI
 import WebKit
 
+/// 332 pt for Done and the page controls, up to 192 pt for the trailing
+/// actions, and enough room for the draft, language and microphone.
+enum NotebookLayout {
+    static func fitsToolbar(_ window: CGSize) -> Bool {
+        window.width >= 740 && window.height >= 500
+    }
+}
+
 struct Notebook: View {
     let client: Client
     let id: String
@@ -22,13 +30,14 @@ struct Notebook: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
-    @State private var fillsScreen = Self.fills((UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.size)
+    @State private var oneLine = false
+    @State private var openedInitialTurn = false
     @State private var typing = false
     @State private var showingTurn = false
     /// The card follows the lesson from the first answer sent here.
     @State private var answered = false
     @State private var news = false
-    @State private var questionPosition = CGPoint(x: 0.5, y: 0)
+    @State private var questionPosition = CGPoint(x: 1, y: 0)
     @State private var working: String?
     @State private var issue: String?
     @State private var web: WKWebView?
@@ -42,32 +51,32 @@ struct Notebook: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if !fillsScreen { bars }
+                if !oneLine { bars }
                 if loadFailed {
                     ContentUnavailableView {
                         Label("Notebook unavailable", systemImage: "wifi.exclamationmark")
                     } description: {
-                        Text("Check Tailscale and make sure the MacBook is awake.")
+                        Text("Check Tailscale and your connection to the server.")
                     } actions: {
                         Button("Retry") { loadFailed = false }
                     }
                 } else {
-                    NotebookSheet(client: client, id: id, typing: typing, line: fillsScreen, web: $web, failed: $loadFailed, aside: $aside)
+                    NotebookSheet(client: client, id: id, typing: typing, line: oneLine, web: $web, failed: $loadFailed, aside: $aside)
                         .allowsHitTesting(working == nil)
                 }
             }
-            .background { if fillsScreen { Self.paper } }
+            .background { if oneLine { Self.paper } }
             // The keyboard lies over the page. Resizing the page would move it under the pen.
-            .ignoresSafeArea(fillsScreen ? .all : .keyboard)
+            .ignoresSafeArea(oneLine ? .all : .keyboard)
             // Only the floating controls follow the keyboard. Leave the paper in place.
             .overlay(alignment: .top) {
-                if fillsScreen { line.ignoresSafeArea(.container, edges: .top) }
+                if oneLine { line.ignoresSafeArea(.container, edges: .top) }
             }
             .background {
                 GeometryReader { window in
                     Color.clear.onChange(of: window.size, initial: true) { _, size in
-                        fillsScreen = Self.fills(size)
-                        roomy = size.width >= 800
+                        oneLine = UIDevice.current.userInterfaceIdiom == .pad && NotebookLayout.fitsToolbar(size)
+                        roomy = size.width >= 900
                     }
                 }.ignoresSafeArea()
             }
@@ -78,20 +87,28 @@ struct Notebook: View {
                     transcribeButton
                 }
             }
-            .toolbar(fillsScreen ? .hidden : .automatic, for: .navigationBar)
-            .statusBarHidden(fillsScreen)
-            .persistentSystemOverlays(fillsScreen ? .hidden : .automatic)
+            .toolbar(oneLine ? .hidden : .automatic, for: .navigationBar)
+            .statusBarHidden(oneLine)
+            .persistentSystemOverlays(oneLine ? .hidden : .automatic)
             .alert("Some writing may not have been saved.", isPresented: $confirmExit) {
                 Button("Keep writing", role: .cancel) {}
                 Button("Leave without saving", role: .destructive) { leave() }
             }
         }
         // The page is paper in both appearances, and so is everything lying on it.
-        .environment(\.colorScheme, fillsScreen ? .light : colorScheme)
+        .environment(\.colorScheme, oneLine ? .light : colorScheme)
+        .tint(StudyStyle.accent)
         .environment(\.typingDraft, typing)
         .interactiveDismissDisabled()
         .task(id: phase) { if phase == .active { await poll() } }
-        .onAppear { showingTurn = fillsScreen && session?.asked != nil }
+        // A sheet may be measured at its compact presentation size first.
+        // Wait for both the usable canvas and the lesson before opening once.
+        .onChange(of: oneLine && session?.asked != nil, initial: true) { _, ready in
+            if ready && !openedInitialTurn {
+                openedInitialTurn = true
+                showingTurn = true
+            }
+        }
         .onChange(of: web) { _, _ in announce() }
         .onChange(of: session?.asked) { _, _ in announce() }
         .onChange(of: session?.items.count) { _, _ in if !showingTurn && answered { news = true } }
@@ -117,14 +134,6 @@ struct Notebook: View {
     }
 
     private static let paper = Color(red: 1, green: 254 / 255, blue: 249 / 255)
-
-    /// An iPad this app has to itself. Beside another app the bars stay.
-    private static func fills(_ window: CGSize?) -> Bool {
-        let screen = UIScreen.main.bounds.size
-        guard UIDevice.current.userInterfaceIdiom == .pad, let window else { return false }
-        return min(window.width, window.height) == min(screen.width, screen.height)
-            && max(window.width, window.height) == max(screen.width, screen.height)
-    }
 
     @ViewBuilder private var bars: some View {
         if hasTurn {
@@ -167,15 +176,15 @@ struct Notebook: View {
         VStack(spacing: 8) {
             HStack(spacing: 0) {
                 Button("Done", action: done).disabled(working != nil)
-                    .frame(width: 68, height: 40).background(.black.opacity(0.06), in: Capsule())
+                    .font(.headline).frame(width: 72, height: 44).background(StudyStyle.wash, in: Capsule())
                     .frame(width: 96)
                 HStack(spacing: 0) {
                     // Text with line breaks would show a slice of the line above and below.
                     field(lines: 1).mask { Rectangle().padding(.vertical, draft.text.contains("\n") ? 8 : 0) }
                     if typing { hideKeyboard }
                     // It is locked during a recording. The words need the room more.
-                    if !voice.active { languageSwitch(height: 40) }
-                    micButton.frame(width: 44, height: 40)
+                    if !voice.active { languageSwitch(height: 44) }
+                    micButton.frame(width: 44, height: 44)
                 }
                 .background(.white).clipShape(Capsule())
                 .overlay(Capsule().stroke(typing ? AnyShapeStyle(.tint) : AnyShapeStyle(.black.opacity(0.15)), lineWidth: 1.5))
@@ -197,7 +206,7 @@ struct Notebook: View {
             .font(.callout).padding(.horizontal, 16).padding(.vertical, 10)
             .background(.white, in: RoundedRectangle(cornerRadius: 20)).shadow(color: .black.opacity(0.2), radius: 6, y: 2)
             if hasTurn, showingTurn {
-                QuestionCard(position: $questionPosition, news: session?.items.count ?? 0) { turn }
+                QuestionCard(position: $questionPosition, news: session?.items.count ?? 0, collapse: { showingTurn = false }) { turn }
                     .padding(.horizontal, 16)
                     // Leave room for the pen toolbar and its upward-opening width choices.
                     .padding(.bottom, 136)
@@ -208,7 +217,7 @@ struct Notebook: View {
 
     private var turnButton: some View {
         Button { showingTurn.toggle() } label: {
-            Label(news ? "Show feedback" : "Show question", systemImage: showingTurn ? "text.bubble.fill" : "text.bubble")
+            Label(showingTurn ? "Hide question" : news ? "Show feedback" : "Show question", systemImage: showingTurn ? "text.bubble.fill" : "text.bubble")
                 .overlay(alignment: .topTrailing) { if news { Circle().fill(.red).frame(width: 9, height: 9) } }
         }.disabled(aside)
     }
@@ -231,14 +240,14 @@ struct Notebook: View {
 
     @ViewBuilder private func languageSwitch(height: CGFloat) -> some View {
         if let language {
-            LanguageSwitch(language: language, choose: speak).buttonStyle(FullPlace()).frame(width: 40, height: height).disabled(voice.active)
+            LanguageSwitch(language: language, choose: speak).buttonStyle(FullPlace()).frame(width: 44, height: height).disabled(voice.active)
         }
     }
 
     private var hideKeyboard: some View {
         Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }.labelStyle(.iconOnly).buttonStyle(FullPlace()).frame(width: 44, height: fillsScreen ? 40 : 44)
+        }.labelStyle(.iconOnly).buttonStyle(FullPlace()).frame(width: 44, height: oneLine ? 40 : 44)
     }
 
     private func field(lines: Int) -> some View {
@@ -280,7 +289,7 @@ struct Notebook: View {
         issue = nil
         let before = answered
         answered = true
-        showingTurn = showingTurn || fillsScreen
+        showingTurn = showingTurn || oneLine
         let refusal = await send(action, skip, !["answer", "thinking", "text"].contains(action) ? nil : {
             guard let saved = try await save(web) else { throw Failure(error: "Wait for the notebook to finish opening.") }
             return saved.changed
@@ -368,28 +377,36 @@ private struct QuestionCard<Content: View>: View {
     @Binding var position: CGPoint
     /// Changes when something new is on the card. It then shows its beginning.
     let news: Int
+    let collapse: () -> Void
     @ViewBuilder let content: () -> Content
     @GestureState private var drag = CGSize.zero
     @State private var textHeight: CGFloat = 1
 
     var body: some View {
         GeometryReader { area in
-            let card = CGSize(width: min(640, area.size.width),
-                              height: min(area.size.height, 404, textHeight + 44 + 16))
+            let card = CGSize(width: min(460, area.size.width * 0.55),
+                              height: max(0, min(area.size.height, 404, textHeight + 44 + 16)))
             let placement = QuestionPlacement(space: area.size, card: card)
             let current = placement.moved(position, by: drag)
             VStack(spacing: 0) {
                 if textHeight > 1 {
-                    Capsule().fill(.secondary).frame(width: 40, height: 5)
-                        .frame(maxWidth: .infinity).frame(height: 44)
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(coordinateSpace: .global)
-                            .updating($drag) { value, state, _ in state = value.translation }
-                            .onEnded { position = placement.moved(position, by: $0.translation) })
-                        .accessibilityElement()
-                        .accessibilityLabel("Move question")
-                        .accessibilityAction(named: "Move to top") { position.y = 0 }
-                        .accessibilityAction(named: "Move to bottom") { position.y = 1 }
+                    HStack(spacing: 0) {
+                        Capsule().fill(StudyStyle.secondary.opacity(0.48)).frame(width: 42, height: 5)
+                            .padding(.leading, 44).frame(maxWidth: .infinity).frame(height: 44)
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(coordinateSpace: .global)
+                                .updating($drag) { value, state, _ in state = value.translation }
+                                .onEnded { position = placement.moved(position, by: $0.translation) })
+                            .accessibilityElement()
+                            .accessibilityLabel("Move question")
+                            .accessibilityAction(named: "Move to top") { position.y = 0 }
+                            .accessibilityAction(named: "Move to bottom") { position.y = 1 }
+                            .accessibilityAction(named: "Move left") { position.x = 0 }
+                            .accessibilityAction(named: "Move right") { position.x = 1 }
+                        Button(action: collapse) {
+                            Image(systemName: "chevron.up").font(.subheadline.bold()).frame(width: 44, height: 44)
+                        }.accessibilityLabel("Hide question")
+                    }
                 }
                 ScrollViewReader { reader in
                     ScrollView {
@@ -402,8 +419,11 @@ private struct QuestionCard<Content: View>: View {
                 }
             }
             .frame(width: card.width, height: card.height)
-            .background(.white, in: RoundedRectangle(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.25), radius: 14, y: 4)
+            .background {
+                RoundedRectangle(cornerRadius: 20).fill(StudyStyle.wash)
+                    .shadow(color: .black.opacity(0.14), radius: 14, y: 4)
+            }
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(StudyStyle.accent.opacity(0.18)) }
             // Prose starts at one point while its local document loads.
             .opacity(textHeight > 1 ? 1 : 0)
             .allowsHitTesting(textHeight > 1)
@@ -586,6 +606,13 @@ private struct NotebookSheet: UIViewRepresentable {
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         config.userContentController.addUserScript(WKUserScript(source: Self.mark(line), injectionTime: .atDocumentStart,
                                                                 forMainFrameOnly: true, in: .defaultClient))
+        // Keep the guide behind the live canvas and out of saved ink, exported
+        // images and handwriting recognition. Resizing only toggles data-line.
+        config.userContentController.addUserScript(WKUserScript(source: """
+            const guide = document.createElement('style');
+            guide.textContent = '[data-line] div[style*="touch-action: none"]:has(> canvas) { background-image: radial-gradient(#1b625b25 .8px, transparent .9px) !important; background-size: 19px 19px !important; }';
+            document.head.append(guide);
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         let view = NotebookWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator

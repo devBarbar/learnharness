@@ -6,6 +6,9 @@ struct LearningProof: View {
     let proof: StudyHistory.Proof
     let client: Client
     let reload: () async -> Void
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .footnote) private var scoreWidth = 52.0
     @State private var all = false
     @State private var adding = false
     @State private var removing: StudyHistory.Proof.Result?
@@ -14,7 +17,7 @@ struct LearningProof: View {
     var body: some View {
         VStack(spacing: 11) {
             Heading(title: proof.title, note: proof.note)
-            if !proof.topics.isEmpty { Panel { topics } }
+            if !proof.topics.isEmpty { VStack(spacing: 0) { topics }.padding(.horizontal, 4) }
             Panel(inset: 4) {
                 // Two sessions can share a name.
                 ForEach(Array(proof.facts.enumerated()), id: \.offset) { index, fact in
@@ -44,23 +47,24 @@ struct LearningProof: View {
     @ViewBuilder private var topics: some View {
         // Until there is a pair, the first tries alone show what is still to come.
         let pairs = proof.topics.filter { $0.later != nil }, shown = all ? proof.topics : Array((pairs.isEmpty ? proof.topics : pairs).prefix(6))
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) { legend }
-            VStack(alignment: .leading, spacing: 4) { legend }
-        }.font(.footnote).foregroundStyle(.secondary).padding(.bottom, 6).accessibilityHidden(true)
+        if type <= .xLarge {
+            HStack(spacing: 8) {
+                Text("Topic").frame(maxWidth: .infinity, alignment: .leading)
+                Text("First try").frame(width: scoreWidth, alignment: .trailing)
+                Text("Later").frame(width: scoreWidth, alignment: .trailing)
+            }.font(.footnote.weight(.medium)).foregroundStyle(StudyStyle.secondary)
+                .padding(.bottom, 8).accessibilityHidden(true)
+        }
         ForEach(shown) { topic in
-            if topic.id != shown.first?.id { Divider() }
-            Pair(topic: topic)
+            Divider()
+            Pair(topic: topic, width: scoreWidth, stacked: type > .xLarge)
         }
         if proof.topics.count > shown.count {
             Divider()
-            Button("Show all \(proof.topics.count) topics") { withAnimation { all = true } }.frame(maxWidth: .infinity, minHeight: 48).padding(.bottom, -12)
+            Button("Show all \(proof.topics.count) topics") {
+                withAnimation(reduceMotion ? nil : .default) { all = true }
+            }.frame(maxWidth: .infinity, minHeight: 48)
         }
-    }
-    @ViewBuilder private var legend: some View {
-        HStack(spacing: 6) { Circle().stroke(Color.skyHollow, lineWidth: 1.6).frame(width: 9, height: 9); Text("First try") }
-        HStack(spacing: 6) { Circle().fill(Color.skyInk).frame(width: 10, height: 10); Text("A day or more later") }
-        HStack(spacing: 6) { Circle().fill(Color.skyConfirmed).frame(width: 10, height: 10); Text("Solved alone") }
     }
 
     private var results: some View {
@@ -98,34 +102,65 @@ struct LearningProof: View {
     }
 }
 
-/// The first try as a ring, the latest later check as a dot, green when it was solved alone.
+/// A higher mark does not say whether the learner had help. Only the server
+/// verdict can add "Solved alone". The dates and session are available on tap.
 private struct Pair: View {
     let topic: StudyHistory.Proof.Topic
+    let width: CGFloat
+    let stacked: Bool
+    @State private var expanded = false
+
     var body: some View {
-        let later = topic.later, tone: Color = later?.alone == true ? .skyConfirmed : .skyInk
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(topic.title).frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(topic.first.score)%" + (later.map { " → \($0.score)%" } ?? "")).monospacedDigit().fixedSize()
-            }
-            Canvas { context, size in
-                let y = size.height / 2
-                func x(_ score: Int) -> Double { 6 + Double(score) / 100 * (size.width - 12) }
-                func line(_ from: Double, _ to: Double) -> Path { Path { $0.move(to: CGPoint(x: from, y: y)); $0.addLine(to: CGPoint(x: to, y: y)) } }
-                func circle(_ x: Double, _ r: Double) -> Path { Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
-                let paper = Color(uiColor: .secondarySystemGroupedBackground)
-                context.stroke(line(6, size.width - 6), with: .color(.skyHair))
-                if let later { context.stroke(line(x(topic.first.score), x(later.score)), with: .color(tone), lineWidth: 2) }
-                context.fill(circle(x(topic.first.score), 4.2), with: .color(paper))
-                context.stroke(circle(x(topic.first.score), 4.2), with: .color(.skyHollow), lineWidth: 1.6)
-                if let later {
-                    context.fill(circle(x(later.score), 6), with: .color(paper))
-                    context.fill(circle(x(later.score), 5), with: .color(tone))
+        let later = topic.later
+        let alone = later?.alone == true
+        let score = later.map { "\($0.score)%" } ?? "—"
+        let subtitle = alone ? "Solved alone" : later == nil ? "No later check yet" : nil
+        Button { expanded.toggle() } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    if !stacked {
+                        let sessionID = topic.id.split(separator: "/", maxSplits: 1).first.map(String.init) ?? topic.id
+                        StudyStamp(cover: .subject(topic.session, id: sessionID), size: 36)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(topic.title).font(.subheadline.weight(.semibold))
+                        if let subtitle {
+                            Text(subtitle).font(.caption.weight(.medium))
+                                .foregroundStyle(alone ? StudyStyle.accent : StudyStyle.secondary)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    if !stacked {
+                        Text("\(topic.first.score)%").frame(width: width, alignment: .trailing)
+                        Text(score).fontWeight(.semibold).foregroundStyle(alone ? StudyStyle.accent : StudyStyle.ink)
+                            .frame(width: width, alignment: .trailing)
+                    }
                 }
-            }.frame(height: 16).accessibilityHidden(true)
-            Text([topic.session, later.map { counted($0.days, "day") + " later" } ?? "No later check yet", later?.alone == true ? "solved alone" : ""]
-                .filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
-        }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 10).accessibilityElement(children: .combine)
+                if stacked {
+                    LabeledContent("First try", value: "\(topic.first.score)%")
+                    LabeledContent("Later", value: score)
+                }
+                if expanded {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(topic.session).bold()
+                        Text("First try · \(day(topic.first.at))")
+                        if let later {
+                            Text("\(counted(later.days, "day")) later · \(day(later.at))")
+                            if !alone { Text("Not marked as solved alone.") }
+                        }
+                    }.font(.subheadline).foregroundStyle(StudyStyle.secondary)
+                }
+            }.font(.subheadline).monospacedDigit().foregroundStyle(StudyStyle.ink)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 11).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(topic.title), \(topic.session), first try \(topic.first.score)% on \(day(topic.first.at))")
+        .accessibilityValue(later.map { "\(counted($0.days, "day")) later, \($0.score)% on \(day($0.at)), " + ($0.alone ? "Solved alone" : "Not marked as solved alone") } ?? "No later check yet")
+        .accessibilityHint(expanded ? "Hide details" : "Show details")
+    }
+
+    private func day(_ ms: Double) -> String {
+        Date(timeIntervalSince1970: ms / 1000).formatted(date: .abbreviated, time: .omitted)
     }
 }
 

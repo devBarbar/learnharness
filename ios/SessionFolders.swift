@@ -8,7 +8,7 @@ extension SessionFolder {
         case "pink": .pink
         case "blue": .blue
         case "purple": .purple
-        default: .teal
+        default: StudyStyle.accent
         }
     }
 }

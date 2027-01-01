@@ -54,6 +54,8 @@ struct ProgressScreen: View {
     @State private var closing: SkyPick?
     /// Runs once the sheet is gone, because it may present the next one.
     @State private var after: (() -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var type
     @State private var held = false
     /// The page has moved up, so the whole disc shows above the sheet.
     @State private var raised = false
@@ -82,7 +84,7 @@ struct ProgressScreen: View {
     var body: some View {
         GeometryReader { space in
             if let report {
-                if space.size.width >= 720 && space.size.width > space.size.height && space.size.height >= 560 { split(report, space.size.width) } else { stack(report, space.size) }
+                if !type.isAccessibilitySize && space.size.width >= 760 && space.size.width > space.size.height && space.size.height >= 560 { split(report, space.size.width) } else { stack(report, space.size) }
             } else if let issue {
                 ContentUnavailableView {
                     Label("Progress unavailable", systemImage: "wifi.exclamationmark")
@@ -95,7 +97,7 @@ struct ProgressScreen: View {
         }
         // The keyboard of a sheet must not turn the page into its wide layout. That would close the sheet.
         .ignoresSafeArea(.keyboard)
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(StudyStyle.paper)
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -119,12 +121,12 @@ struct ProgressScreen: View {
     /// The sky, then its story. A star opens its page below the sky, on phones in a sheet.
     private func stack(_ report: StudyHistory, _ size: CGSize) -> some View {
         // Outside phones held upright, the disc leaves room for the page below it.
-        let phone = size.width < 500, disc = phone ? size.width : min(size.width, max(340, size.height * 0.68)), width = min(size.width, max(620, disc))
-        func top(_ page: ScrollViewProxy) { withAnimation(.easeInOut(duration: 0.45)) { page.scrollTo(raised ? "disc" : "sky", anchor: .top) } }
+        let phone = size.width < 500, disc = phone ? min(size.width, max(300, size.height - 245)) : min(size.width, max(340, size.height * 0.65)), width = min(size.width, max(620, disc))
+        func top(_ page: ScrollViewProxy) { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) { page.scrollTo(raised ? "disc" : "sky", anchor: .top) } }
         return ScrollViewReader { page in
             ScrollView {
-                VStack(spacing: 28) {
-                    VStack(spacing: 14) {
+                VStack(spacing: 16) {
+                    VStack(spacing: 6) {
                         trouble
                         sky(report, disc) { raised = phone }
                     }.id("sky")
@@ -148,11 +150,11 @@ struct ProgressScreen: View {
                 .id(trail.count)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     DetailTitle(report: report, pick: pick, back: trail.count > 1 ? { trail.removeLast() } : nil, close: close)
-                        .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 10).background(Color(uiColor: .systemGroupedBackground))
+                        .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 10).background(StudyStyle.paper)
                 }
                 .presentationDetents([Self.low, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: Self.low))
-                .presentationBackground(Color(uiColor: .systemGroupedBackground))
+                .presentationBackground(StudyStyle.paper)
             }
         }
     }
@@ -168,12 +170,12 @@ struct ProgressScreen: View {
             VStack(spacing: 14) {
                 trouble
                 sky(report)
-            }.padding(.vertical, 16).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.padding(.bottom, 16).frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             ScrollView {
                 Group {
                     if let pick = trail.last { detail(report, pick) } else { story(report, rail - 64) }
-                }.padding(.horizontal, 16).padding(.vertical, 24)
+                }.padding(.horizontal, 16).padding(.bottom, 24)
             }.frame(width: rail).refreshable { await reload() }.id([focus?.id ?? "", String(trail.count)])
         }
     }
@@ -241,7 +243,7 @@ struct ProgressPage: View {
                 }
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(StudyStyle.paper)
         .navigationBarTitleDisplayMode(.inline).refreshable { await reload() }
     }
 }
@@ -292,8 +294,8 @@ struct InkButton: ButtonStyle {
     var filled = true
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.subheadline.weight(.semibold)).multilineTextAlignment(.center).padding(.horizontal, 17).frame(minHeight: 44)
-            .foregroundStyle(filled ? Color(uiColor: .systemBackground) : Color.primary)
-            .background(filled ? Color.primary : Color.primary.opacity(0.1), in: Capsule())
+            .foregroundStyle(filled ? StudyStyle.onAccent : StudyStyle.accent)
+            .background(filled ? StudyStyle.accent : StudyStyle.mint, in: Capsule())
             .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
@@ -303,7 +305,7 @@ struct Panel<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }.padding(.horizontal, 16).padding(.vertical, inset).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            .background(StudyStyle.surface, in: RoundedRectangle(cornerRadius: 20))
     }
 }
 struct Heading: View {
@@ -311,8 +313,8 @@ struct Heading: View {
     var note: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            if let note { Text(note).font(.subheadline).foregroundStyle(.secondary) }
+            Text(title).font(.title3.bold()).foregroundStyle(StudyStyle.ink).accessibilityAddTraits(.isHeader)
+            if let note { Text(note).font(.subheadline).foregroundStyle(StudyStyle.secondary) }
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
     }
 }
@@ -366,23 +368,43 @@ struct SkyLegend: View {
     /// Notes and loose ideas have no topics to explain.
     private var planned: Bool { (shown.isEmpty ? sky.lessons : shown.map { sky.lessons[$0] }).contains { !$0.topics.isEmpty } }
     @ScaledMetric(relativeTo: .footnote) private var column = 98.0
+    @State private var explaining = false
+
     private func entry(_ level: String?, _ name: String, next: Bool = false) -> some View {
-        HStack(spacing: 7) { SkyMark(level: level, next: next); Text(name).lineLimit(1) }
+        HStack(spacing: 6) {
+            SkyMark(level: level, next: next, size: 17)
+            Text(name).fixedSize(horizontal: false, vertical: true)
+        }
     }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if planned {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: column), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
-                    entry(nil, "Not started")
-                    entry("unscored", "Started")
-                    entry("weak", "Needs work")
-                    entry("recheck", "Recheck")
-                    entry("confirmed", "Confirmed")
-                    if lesson?.next != nil { entry("unscored", "Next check", next: true) }
+        if planned {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: column), spacing: 8, alignment: .leading)], spacing: 6) {
+                entry(nil, "Not started")
+                entry("unscored", "Started")
+                entry("weak", "Needs work")
+                entry("recheck", "Recheck")
+                entry("confirmed", "Confirmed")
+                if lesson?.next != nil { entry("unscored", "Next check", next: true) }
+                if lesson == nil {
+                    Button { explaining = true } label: {
+                        Label("Ideas", systemImage: "info.circle").fontWeight(.medium)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("How to read the small lights")
+                    .popover(isPresented: $explaining) {
+                        Text("Small lights are ideas, coloured by the day you learned them. Drag the white handle to see earlier dates.")
+                            .font(.body).foregroundStyle(StudyStyle.ink)
+                            .padding(20).frame(idealWidth: 280).presentationCompactAdaptation(.popover)
+                    }
                 }
-            }
-            Text(lesson == nil ? "Small lights are ideas, coloured by the day you learned them." : planned ? "Tap a star or a light to open it." : "Tap a light to open it.").fixedSize(horizontal: false, vertical: true)
-        }.font(.footnote).foregroundStyle(.secondary).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+            }.font(.footnote.weight(.medium)).foregroundStyle(StudyStyle.secondary)
+                .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if lesson != nil || !planned {
+            Text(planned ? "Tap a star or a light to open it." : "Tap a light to open it. Its colour shows when you learned the idea.")
+                .font(.footnote).foregroundStyle(StudyStyle.secondary)
+        }
     }
 }
 
@@ -392,24 +414,32 @@ private struct NextCheck: View {
     var title: String?
     let open: (String) -> Void
     @Environment(\.dynamicTypeSize) private var type
+
+    private var timing: String {
+        if session.paused == true { return "Paused" }
+        if next.ready { return "Ready" }
+        let date = Date(timeIntervalSince1970: next.due / 1000)
+        if Calendar.current.isDateInToday(date) { return "Today, " + date.formatted(date: .omitted, time: .shortened) }
+        if Calendar.current.isDateInTomorrow(date) { return "Tomorrow, " + date.formatted(date: .omitted, time: .shortened) }
+        return when(next.due)
+    }
+
     var body: some View {
-        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 14))
-        Panel {
-            let paused = session.paused == true
-            let ready = next.ready && !paused
-            layout {
-                HStack(spacing: 14) {
-                    SkyMark(level: "unscored", next: true, size: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(next.label + (ready ? " ready" : "")).font(.headline)
-                        Text(next.title + (next.ready ? "" : ". Opens " + when(next.due))).font(.subheadline).foregroundStyle(.secondary)
-                        if let title { Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-                        if paused { Text("Paused in Continue learning. Open Session progress to resume.").font(.caption).foregroundStyle(.secondary) }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Button(ready ? "Continue" : "Open") { open(session.id) }.buttonStyle(InkButton(filled: ready)).fixedSize()
-            }
-        }
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 12))
+        let paused = session.paused == true
+        let ready = next.ready && !paused
+        layout {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Next check · \(timing)").font(.footnote.bold()).foregroundStyle(StudyStyle.accent)
+                    .accessibilityLabel(next.ready ? "\(next.label), \(timing)" : "\(next.label), opens \(when(next.due))")
+                Text(next.title).font(.headline).foregroundStyle(StudyStyle.ink)
+                if let title { Text(title).font(.subheadline).foregroundStyle(StudyStyle.secondary) }
+                else { Text(next.label).font(.subheadline).foregroundStyle(StudyStyle.secondary) }
+                if paused { Text("Paused in Continue learning. Open Session progress to resume.").font(.caption).foregroundStyle(StudyStyle.secondary) }
+            }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            Button(ready ? "Continue" : "Open") { open(session.id) }.buttonStyle(InkButton()).fixedSize()
+                .accessibilityHint("Opens \(session.title)")
+        }.padding(16).background(StudyStyle.wash, in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
@@ -528,7 +558,7 @@ private struct Overview: View {
     private var featured: StudyHistory.Concept? { report.concepts.first { $0.priority > 1 } }
 
     var body: some View {
-        VStack(spacing: 32) {
+        VStack(spacing: 24) {
             if let session = report.sessions?.check, let next = session.next { NextCheck(session: session, next: next, title: report.label(session.id, session.title), open: links.open) }
             if let proof = report.proof { LearningProof(proof: proof, client: client, reload: reload) }
             SessionList(report: report, visit: visit, enter: enter)
