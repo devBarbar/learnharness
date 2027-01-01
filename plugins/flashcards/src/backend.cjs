@@ -589,10 +589,13 @@ function activate(ctx) {
     return { answer: c.answer, intervals: Object.fromEntries([1, 2, 3, 4].map(r => [r, previews[r].state === 2 ? previews[r].scheduled_days * 86400000 : previews[r].due - now])) };
   });
   register('rate-review', ({ ticketId, rating, requestId }) => rate(ticketId, rating, requestId));
-  function rate(ticketId, rating, requestId, ai) {
+  function rate(ticketId, rating, requestId, { ai, explain = false } = {}) {
     requiredText(requestId, 'Request ID');
     const previous = store.get().reviews.find(r => r.requestId === requestId);
-    if (previous) { if (previous.ticketId !== ticketId || previous.rating !== rating) fail('This request ID was already used for different work.'); return { ok: true }; }
+    if (previous) {
+      if (previous.ticketId !== ticketId || previous.rating !== rating || !!previous.explanation !== explain) fail('This request ID was already used for different work.');
+      return { ok: true };
+    }
     if (![1, 2, 3, 4].includes(rating)) fail('Invalid rating.');
     const now = Date.now(), { t } = validTicket(ticketId, !ai, now);
     if (ai && t.revealed) fail('This answer was already revealed.');
@@ -602,10 +605,34 @@ function activate(ctx) {
       p.schedule = scheduler.rate(before, rating, now, s.settings);
       p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
-      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, ...(ai && { ...ai, version: p.version }), at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
+      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating,
+        ...(ai && { ...ai, version: p.version }), ...(explain && { explanation: { version: p.version } }),
+        at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
     });
     tickets.delete(ticketId); return { ok: true };
   }
+
+  // The ticket is the identity of this attempt, including across transport
+  // retries. Save Again before calling the tutor, even when it is unavailable.
+  const explaining = new Map();
+  register('explain-review', async ({ ticketId }) => {
+    if (typeof ticketId !== 'string' || !ctx.explainCard) fail('Flashcard lessons are unavailable.');
+    if (explaining.has(ticketId)) return explaining.get(ticketId);
+    const requestId = 'explain-' + ticketId;
+    rate(ticketId, 1, requestId, { explain: true });
+    const s = store.get(), review = s.reviews.find(r => r.requestId === requestId);
+    const p = s.propositions[review.propositionId], cue = p?.cues.find(c => c.id === review.cueId);
+    if (!cue || p.version !== review.explanation.version) return { error: 'The card changed. Continue your review.' };
+    const pending = Promise.resolve().then(() => ctx.explainCard({
+      name: p.name, statement: p.statement, question: cue.question, answer: cue.answer,
+      propositionId: isLocal(p) ? undefined : p.id, lessonId: review.explanation.lessonId,
+      remember(lessonId) {
+        change(state => { state.reviews.find(r => r.id === review.id).explanation.lessonId = lessonId; });
+      },
+    })).catch(() => ({ error: 'Couldn’t open the lesson. Try again or continue your review.' }));
+    explaining.set(ticketId, pending);
+    try { return await pending; } finally { explaining.delete(ticketId); }
+  });
 
   // Keep only short-lived feedback for playback and transport retries. Never
   // store the learner's response or generated feedback in the review log.
@@ -625,7 +652,7 @@ function activate(ctx) {
       const { spec } = await resolveModel(store.get().settings);
       const scored = await grade(ctx.inference, spec, c, response);
       alive();
-      rate(ticketId, scored.rating, 'ai-' + ticketId, { sessionId, verdict: scored.verdict });
+      rate(ticketId, scored.rating, 'ai-' + ticketId, { ai: { sessionId, verdict: scored.verdict } });
       return scored;
     })();
     grades.set(ticketId, { key, result });

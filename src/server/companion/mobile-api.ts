@@ -268,6 +268,7 @@ async function review(body: MobileRequest) {
 			return mobileJson(await host.call("flashcards", "speak-review", { ticketId, part: body.part }));
 		}
 		if (body.action === "reveal-review") return mobileJson(await host.call("flashcards", "reveal-review", { ticketId }));
+		if (body.action === "explain-review") return mobileJson(await host.call("flashcards", "explain-review", { ticketId }));
 		if (body.action === "rate-review" && [1, 2, 3, 4].includes(Number(body.rating))) {
 			return mobileJson(await host.call("flashcards", "rate-review", { ticketId, rating: body.rating, requestId: "ios-" + ticketId }));
 		}
@@ -393,7 +394,7 @@ export async function mobilePost(req: Request) {
 	}
 	if (["card-library", "create-deck", "create-card", "edit-card", "card-sources", "preflight-cards",
 		"retry-card-file", "start-generation", "cancel-generation"].includes(body.action)) return cards(body);
-	if (["next-review", "reveal-review", "rate-review", "grade-review", "speak-review"].includes(body.action)) return review(body);
+	if (["next-review", "reveal-review", "rate-review", "explain-review", "grade-review", "speak-review"].includes(body.action)) return review(body);
 	// Complete asynchronous provider discovery before reading the session for
 	// an edit. Check liveness and the previous selection immediately before saving.
 	if (body.action === "set-tutor-model" || (body.action === "create" && body.tutorModel !== undefined))

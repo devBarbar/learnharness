@@ -598,6 +598,60 @@ test('successful generation clears its banner while active progress, cancellatio
   } finally { h.dispose(); }
 });
 
+test('Explain opens a lesson after reveal and restores exactly the selected cues on return', async () => {
+  const h = await setup();
+  try {
+    sharedCards(h); await flush(); openAll(h);
+    select(h, 'deck:d1:p:p1:cue:c1');
+    click(h, 'Review selected'); await flush();
+    assert.doesNotMatch(surfaceRoot(h).textContent, /Explain this concept/);
+    click(h, 'Reveal answer', surfaceRoot(h)); await flush();
+    assert.match(surfaceRoot(h).textContent, /Counts as Again/);
+    const opened = [], launch = deferred();
+    h.ctx.app.openSession = id => opened.push(id);
+    h.overrides['explain-review'] = () => launch.promise;
+    click(h, 'Explain this concept', surfaceRoot(h));
+    key(surfaceRoot(h), '4');
+    assert.equal(surfaceRoot(h).querySelectorAll('.fc-rating button:disabled').length, 4);
+    assert.equal(operationCalls(h, 'rate-review').length, 0);
+    assert.deepEqual(operationCalls(h, 'explain-review'), [['explain-review', { ticketId: 't1' }]]);
+    launch.resolve({ id: 'lesson' }); await flush();
+    assert.deepEqual(opened, ['lesson']);
+    assert.equal(operationCalls(h, 'next-review').length, 1);
+    h.unmount();
+    const resume = h.registrations.find(r => r.name === 'Resume review');
+    assert.ok(h.registrations.some(r => r.actionId === resume.id && r.location === 'top-bar'));
+    resume.run();
+    assert.deepEqual(h.calls.at(-1), ['openView', 'library']);
+    h.mount(); await flush();
+    assert.deepEqual(operationCalls(h, 'next-review').map(call => call[1]), Array(2).fill({ propositionIds: ['p1'], cueIds: ['c1'] }));
+    assert.doesNotMatch(surfaceRoot(h).textContent, /SECRET ANSWER/);
+    h.unmount(); h.mount(); await flush();
+    assert.equal(operationCalls(h, 'next-review').length, 2, 'resume is consumed once');
+  } finally { h.dispose(); }
+});
+
+test('retrying a lesson keeps the same ticket and closing during the request prevents late navigation', async () => {
+  const h = await setup();
+  try {
+    const opened = [], launch = deferred();
+    h.ctx.app.openSession = id => opened.push(id);
+    h.overrides['explain-review'] = () => ({ error: 'Tutor offline' });
+    click(h, 'Review all'); await flush();
+    click(h, 'Reveal answer', surfaceRoot(h)); await flush();
+    click(h, 'Explain this concept', surfaceRoot(h)); await flush();
+    assert.match(surfaceRoot(h).textContent, /Saved as Again.*Tutor offline/);
+    key(surfaceRoot(h), '2');
+    h.overrides['explain-review'] = () => launch.promise;
+    click(h, 'Retry explanation', surfaceRoot(h));
+    closeSurface(h);
+    launch.resolve({ id: 'late' }); await flush();
+    assert.deepEqual(opened, []);
+    assert.equal(operationCalls(h, 'rate-review').length, 0);
+    assert.deepEqual(operationCalls(h, 'explain-review').map(call => call[1].ticketId), ['t1', 't1']);
+  } finally { h.dispose(); }
+});
+
 test('selection cascades to leaves, synchronizes shared cues and produces exact review scope', async () => {
   const h = await setup();
   try {

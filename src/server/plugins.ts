@@ -25,6 +25,7 @@ import type { AgentBuildOptions } from "../agent/teacher-agent.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { compactionInFlight } from "./compaction.ts";
+import type { FlashcardLesson } from "./flashcard-lesson.ts";
 
 export const pluginDirectory = path.join(/* turbopackIgnore: true */ PATHS.data, "plugins");
 // Explicitly staged by build-server, not discovered by Next's filesystem tracer.
@@ -80,6 +81,12 @@ function runtime(): Runtime {
 			});
 			return { learning, inference: inference.inference, agents, workers,
 				readAloud: (text: string) => readAloud(text, signal),
+				// Only the reserved core package can turn a review into a native lesson.
+				...(manifest.id === "flashcards" && { explainCard: async (card: FlashcardLesson) => {
+					const { startFlashcardLesson } = await import("./flashcard-lesson.ts");
+					signal.throwIfAborted();
+					return startFlashcardLesson(card);
+				} }),
 				createBackgroundTool(context, definition) {
 					return createPluginBackgroundTool({
 						pluginId: manifest.id, context, definition, workers, signal, jobStore: stores.jobStore,

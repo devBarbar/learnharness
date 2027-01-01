@@ -56,6 +56,12 @@ Review opens on the host's dimmed, blurred main-pane surface, leaving the sideba
 
 Ready learning/relearning comes first, then due reviews, then new propositions. New allowance defaults to 20 per deck/day; due reviews are uncapped. A first rating counts in every containing deck; only the admitting/studied deck controls admission. Whole-library review finds an eligible deck without creating a separate global allowance.
 
+### Explain this concept
+
+After revealing a scheduled card, choose **Explain this concept** to record **Again** and open a regular Teach session. Your tutor gets the concept, question and reference answer, plus the linked knowledge-map entry or file fact when available. The lesson stays in your session history and uses your usual tutor model, which may incur charges.
+
+Choose **Resume review** on desktop or go back on iPhone or iPad. You’ll get the next card due in the same deck or selection. The forgotten card follows the usual Again schedule. If opening the lesson fails, **Retry explanation** uses the same attempt without recording a second rating.
+
 ### AI review
 
 Open a scheduled review on desktop, iPhone or iPad. Before revealing the answer, choose **AI review**. The app reads the question using the desktop voice and speed. Type or dictate into the answer field and press Enter or **Submit answer**. On desktop, Shift + Enter adds a line. After speaking the feedback the app advances automatically. Use **Next card** to skip playback or continue if audio fails.

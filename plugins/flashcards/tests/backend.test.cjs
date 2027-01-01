@@ -90,6 +90,7 @@ function harness(t, initialGraph = graph('p1')) {
     activate({ dataDirectory: directory, signal: controller.signal,
       workers: workers.service, learning: { graph: () => structuredClone(h.graph) },
       readAloud: text => h.speak(text),
+      explainCard: card => h.explain(card),
       inference: { complete: request => h.completeGrade(request), catalog: async () => { h.catalogReads++; return h.resolveCatalog ? h.resolveCatalog() : structuredClone(h.catalog); } },
       events: { emit() {} }, handle: (name, handler) => handlers.set(name, handler),
       cleanup: fn => { assert.equal(typeof fn, 'function'); cleanups.push(fn); },
@@ -127,6 +128,59 @@ function harness(t, initialGraph = graph('p1')) {
   t.after(() => { h.dispose(); fs.rmSync(directory, { recursive: true, force: true }); });
   return h;
 }
+
+test('explain accepts only a revealed, live ticket and shares one Again receipt and lesson across retries', async t => {
+  const h = harness(t);
+  await h.generate(cards('p1', 'A question'));
+  const { ticket } = await h.call('next-review');
+  const input = { ticketId: ticket.id, rating: 4, name: 'Ignored', question: 'Not the card', answer: 'Not the answer' };
+  await assert.rejects(h.call('explain-review', input), /Reveal/);
+  assert.equal(h.disk().reviews.length, 0);
+  await h.call('reveal-review', input);
+  let starts = 0;
+  h.explain = async card => {
+    assert.equal(card.propositionId, 'p1');
+    assert.deepEqual([card.name, card.question, card.answer], ['Fact p1', 'A question', 'Answer: A question']);
+    const [review] = h.disk().reviews;
+    assert.equal(review.rating, 1);
+    assert.equal(review.after.state, 1);
+    assert.equal(h.disk().propositions.p1.learningCueId, ticket.cueId);
+    assert.equal(review.sessionId, undefined);
+    assert.doesNotMatch(JSON.stringify(review), /A question/);
+    if (!card.lessonId) { starts++; card.remember('lesson1'); }
+    return { id: card.lessonId ?? 'lesson1' };
+  };
+  const open = () => h.call('explain-review', input);
+  assert.deepEqual(await Promise.all([open(), open()]), [{ id: 'lesson1' }, { id: 'lesson1' }]);
+  h.activate();
+  assert.deepEqual(await open(), { id: 'lesson1' });
+  assert.equal(starts, 1);
+  assert.equal(h.disk().reviews.length, 1);
+  assert.equal((await h.call('next-review')).ticket, null);
+  await assert.rejects(h.call('rate-review', { ...input, requestId: 'other' }), /expired/);
+});
+
+test('a failed lesson can be retried after a restart without another grade or sending an edited card', async t => {
+  const h = harness(t);
+  const deckId = (await h.call('create-deck', { name: 'Mine' })).decks[0].id;
+  await h.call('create-card', { name: 'Handwritten', deckId, question: 'Why?', answer: 'Because.', requestId: 'new' });
+  const { ticket } = await h.call('next-review');
+  const input = { ticketId: ticket.id };
+  await h.call('reveal-review', input);
+  h.explain = () => { throw new Error('Private provider error'); };
+  assert.match((await h.call('explain-review', input)).error, /Couldn’t open/);
+  h.activate();
+  h.explain = card => {
+    assert.equal(card.propositionId, undefined);
+    assert.equal(card.question, 'Why?');
+    return { error: 'Offline' };
+  };
+  assert.deepEqual(await h.call('explain-review', input), { error: 'Offline' });
+  const p = h.state().propositions[0];
+  await h.call('save-cue', { propositionId: p.id, cueId: ticket.cueId, version: p.version, question: 'Edited?', answer: 'Yes.' });
+  assert.match((await h.call('explain-review', input)).error, /card changed/);
+  assert.equal(h.disk().reviews.length, 1);
+});
 
 test('content deletion is global and permanent, preserves surviving schedules and history, and cleans only affected empty decks', async t => {
   const h = harness(t, graph('p1', 'p2'));

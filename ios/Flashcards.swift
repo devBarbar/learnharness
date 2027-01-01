@@ -1,6 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct CardLesson: Decodable {
+    let id, error: String?
+}
+
 private struct CardGrade: Decodable {
     let verdict, feedback: String
 
@@ -18,6 +22,7 @@ struct Flashcards: View {
     let client: Client
     var deckId: String? = nil
     var deckName: String? = nil
+    let openLesson: (String) -> Void
     @Environment(\.dynamicTypeSize) private var type
     @State private var review: Review?
     @State private var reveal: Reveal?
@@ -28,6 +33,7 @@ struct Flashcards: View {
     @FocusState private var answering: Bool
     @State private var working = false
     @State private var issue: String?
+    @State private var lessonIssue: String?
 
     var body: some View {
         ScrollView {
@@ -41,8 +47,24 @@ struct Flashcards: View {
                         question(card)
                         if sessionId != nil { aiControls(card) }
                         else if let reveal {
-                            ReviewRatings(intervals: reveal.intervals) { rating in
-                                Task { await run("rate-review", rating) }
+                            if let lessonIssue {
+                                Text(lessonIssue).foregroundStyle(.red)
+                                Button("Retry explanation") { Task { await run("explain-review") } }
+                                    .buttonStyle(StudyButtonStyle())
+                                Button("Continue review") { Task { await run("next-review") } }
+                                    .buttonStyle(StudyButtonStyle(outlined: true))
+                            } else {
+                                ReviewRatings(intervals: reveal.intervals) { rating in
+                                    Task { await run("rate-review", rating) }
+                                }
+                                VStack(spacing: 7) {
+                                    Button { Task { await run("explain-review") } } label: {
+                                        Label("Explain this concept", systemImage: "graduationcap")
+                                    }
+                                    .buttonStyle(StudyButtonStyle(outlined: true))
+                                    .accessibilityHint("Counts as Again and opens a new lesson with your tutor.")
+                                    Text("Counts as Again").font(.subheadline).foregroundStyle(StudyStyle.secondary)
+                                }
                             }
                         } else { reviewActions }
                     } else {
@@ -169,17 +191,34 @@ struct Flashcards: View {
                 grade = try await client.send(CardGrade.self, payload)
             } else if action == "reveal-review" {
                 reveal = try await client.send(Reveal.self, payload)
+            } else if action == "explain-review" {
+                let lesson = try await client.send(CardLesson.self, payload)
+                if let id = lesson.id {
+                    // The view's task reads the same deck again when Back uncovers it.
+                    review = nil
+                    reveal = nil
+                    lessonIssue = nil
+                    openLesson(id)
+                } else {
+                    lessonIssue = "Saved as Again. " + (lesson.error ?? "Couldn’t open the lesson.")
+                }
             } else {
                 if action == "rate-review" { _ = try await client.send(Receipt.self, payload) }
                 var next: [String: Any] = ["action": "next-review"]
                 if let deckId { next["deckId"] = deckId }
                 if let sessionId { next["sessionId"] = sessionId }
                 review = try await client.send(Review.self, next)
+                lessonIssue = nil
                 grade = nil
                 response = ""
                 reveal = nil
             }
-        } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        } catch {
+            guard !Task.isCancelled else { return }
+            if action == "explain-review" {
+                lessonIssue = error.localizedDescription + " Retrying won’t rate this card twice."
+            } else { issue = error.localizedDescription }
+        }
     }
 }
 

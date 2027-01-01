@@ -40,7 +40,7 @@ function lifetime(...parents) {
   return controller;
 }
 
-export function createReviewController({ ctx, signal, button, markdown, onRated }) {
+export function createReviewController({ ctx, signal, button, markdown, onRated, onLesson }) {
   const owner = lifetime(signal, ctx.signal);
   let active = null;
   const dispose = () => { owner.abort(); active?.close(); };
@@ -192,6 +192,37 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
               const ratingButtons = [];
+              const explanation = el("div", "fc-explanation");
+              const hint = el("span", "fc-review-meta", "Counts as Again");
+              footer.insertBefore(explanation, error);
+              const explain = async () => {
+                if (ratingBusy || cs.aborted) return;
+                focusOwned();
+                ratingBusy = true;
+                rateAction = null;
+                ratingButtons.forEach(handle => handle.update({ disabled: true }));
+                retryButton?.update({ disabled: true });
+                error.textContent = "";
+                hint.textContent = "Opening lesson…";
+                try {
+                  const lesson = await ctx.call("explain-review", { ticketId: ticket.id });
+                  refresh();
+                  if (cs.aborted) return;
+                  hint.textContent = "Saved as Again";
+                  if (lesson.id) { onLesson(lesson.id, scope); return; }
+                  error.textContent = lesson.error;
+                } catch (cause) {
+                  if (cs.aborted) return;
+                  hint.textContent = "Retrying won’t rate this card twice.";
+                  error.textContent = message(cause);
+                }
+                // The rating may already have landed. Offer only a safe retry
+                // of this ticket or a fresh read of the queue.
+                ratingBusy = false;
+                explainButton.update({ label: "Retry explanation", disabled: false });
+                retryButton ??= button(footer, "Continue review", nextReview, cs);
+                retryButton.update({ disabled: false });
+              };
               rateAction = async rating => {
                 if (ratingBusy || cs.aborted) return;
                 focusOwned();
@@ -216,6 +247,9 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
+              const explainButton = button(explanation, "Explain this concept", explain, cs, { title: "Start a tutor session and count this card as Again" });
+              explanation.append(hint);
+              ratingButtons.push(explainButton);
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;
@@ -239,7 +273,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         const space = event.code === "Space" || event.key === " ";
         // No Space chord may activate our scheduled rating controls, including
         // modified or repeated events. Editors and IME retain their own keys.
-        if (!practice && revealed && space && target?.closest?.(".fc-rating")) { event.preventDefault(); return; }
+        if (!practice && revealed && space && target?.closest?.(".fc-rating, .fc-explanation")) { event.preventDefault(); return; }
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Unmodified scheduled Space reveals only, never rates.
         if (!practice && revealed && space) { event.preventDefault(); return; }

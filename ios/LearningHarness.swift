@@ -296,8 +296,14 @@ struct Home: View {
             .navigationTitle(section.rawValue).navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
-                if id == "review" { Flashcards(client: client) }
-                else if id.hasPrefix("deck:") { Flashcards(client: client, deckId: String(id.dropFirst(5)), deckName: reviewDeckName) }
+                if id == "review" || id.hasPrefix("deck:") {
+                    let deck = id == "review" ? nil : String(id.dropFirst(5))
+                    Flashcards(client: client, deckId: deck, deckName: deck == nil ? nil : reviewDeckName) { lesson in
+                        guard path.last == id else { return }
+                        path.append(lesson)
+                        Task { await load() }
+                    }
+                }
                 else if let route = ProgressRoute(id) {
                     ProgressPage(route: route, report: report, open: { path.append($0) }, practice: { begin("practice", $0) }, reload: loadStudy)
                 }

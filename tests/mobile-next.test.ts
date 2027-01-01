@@ -16,6 +16,7 @@ const { PATHS } = await import("../config.ts");
 assert.equal(PATHS.data, process.env.LH_DATA_DIR, "isolate fixtures from the real store");
 const { stores } = await import("../src/server/stores.ts");
 const { mobileGet, mobilePost } = await import("../src/server/companion/mobile-api.ts");
+const { startFlashcardLesson } = await import("../src/server/flashcard-lesson.ts");
 const { companionStore } = await import("../src/store/companion.ts");
 const { hashCompanionToken } = await import("../src/server/companion/access.ts");
 const { runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
@@ -412,4 +413,50 @@ test("the installed 1.16 app can read the study view", async () => {
 	// The check itself notices what Swift would.
 	const { concepts: _, ...without } = study;
 	assert.deepEqual(misfits({ ...without, misses: 0.5 }, studyShape), ["study.concepts", "study.misses"]);
+});
+
+test("a forgotten flashcard opens a regular Teach turn with the exact cue, knowledge and one history entry", async () => {
+	const propositionId = "n_wavelength";
+	const source = chatStore.createChat("Waves");
+	graphStore.appendNode({ id: propositionId, name: "Wavelength", statement: "Distance over one spatial period.",
+		createdAt: new Date().toISOString(), aliases: [], provenance: [{ chatId: source.id, messageId: "original" }] });
+	let destination: string | undefined;
+	const card = { name: "Wavelength", question: "How far apart are two successive crests?", answer: "One wavelength.",
+		propositionId, remember(id: string) { assert.equal(destination, undefined); destination = id; } };
+	replies = [{ text: "What do you remember about waves?" }];
+	const first = await startFlashcardLesson(card);
+	assert.ok(destination && first.id === destination);
+	const turn = runningTurn(destination);
+	if (turn) await new Response(turn.subscribe()).text();
+	const chat = chatStore.getChat(destination)!;
+	assert.equal(chat.kind, undefined);
+	assert.deepEqual(chat.settings?.model, vision);
+	assert.equal(chat.settings?.thinkingLevel, "low");
+	assert.equal(chat.messages[0]?.role, "custom");
+	assert.match(JSON.stringify(chat.messages[0]), /Distance over one spatial period/);
+	const users = chat.messages.filter(m => m.role === "user");
+	assert.equal(users.length, 1);
+	for (const text of [card.name, card.question, card.answer, "in my own words"]) assert.ok(JSON.stringify(users).includes(text));
+	assert.ok(requests.some(req => req.includes(card.question) && req.includes(card.answer) && req.includes("probe_done")));
+	assert.match(JSON.stringify((await get("id=" + destination)).items), /What do you remember about waves/);
+	const count = requests.length;
+	assert.deepEqual(await startFlashcardLesson({ ...card, lessonId: destination }), first);
+	assert.equal(requests.length, count);
+	assert.equal(chatStore.listChats().filter(c => c.id === destination).length, 1);
+});
+
+test("retry after refused admission uses the same lesson, even without graph context", async () => {
+	let lessonId: string | undefined;
+	const card = { name: "Written by hand", question: "Why?", answer: "A short answer.",
+		remember(id: string) { assert.equal(lessonId, undefined); lessonId = id; } };
+	const refused = await startFlashcardLesson(card, async () => new Response(null, { status: 503 }));
+	assert.ok(lessonId && refused.error);
+	assert.deepEqual(saved(lessonId), []);
+	replies = [{ text: "Let’s work it out." }];
+	const result = await startFlashcardLesson({ ...card, lessonId });
+	assert.equal(result.id, lessonId);
+	const turn = runningTurn(lessonId);
+	if (turn) await new Response(turn.subscribe()).text();
+	assert.equal(saved(lessonId)[0]?.role, "user");
+	assert.equal(saved(lessonId).filter(m => m.role === "user").length, 1);
 });

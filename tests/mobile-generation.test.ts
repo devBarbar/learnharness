@@ -66,6 +66,21 @@ async function flashcards(t: TestContext) {
 	return tasks;
 }
 
+test("only a paired learner can ask for a lesson and only the review ticket reaches Flashcards", async t => {
+	const host = await getPluginHost();
+	const calls: unknown[] = [];
+	t.mock.method(host, "call", async (...args: unknown[]) => {
+		calls.push(args);
+		return { id: "chat_review" };
+	});
+	const ticketId = crypto.randomUUID();
+	const request = { action: "explain-review", ticketId, rating: 4, lessonId: "other", question: "ignored", answer: "ignored" };
+	assert.equal((await post(request, false)).status, 403);
+	assert.equal((await post({ ...request, ticketId: "" })).status, 400);
+	assert.deepEqual(await (await post(request)).json(), { id: "chat_review" });
+	assert.deepEqual(calls, [["flashcards", "explain-review", { ticketId }]]);
+});
+
 test("paired selection previews before generation, retries once and shows the saved card", async t => {
 	const tasks = await flashcards(t);
 	const node = { id: "n_light", name: "Light", statement: "Light travels in a vacuum." };

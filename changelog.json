@@ -1,6 +1,14 @@
 {
 	"versions": [
 		{
+			"version": "1.24",
+			"date": "2027-01-01",
+			"app": true,
+			"points": [
+				"Choose Explain this concept after revealing a flashcard to mark it Again, learn with your tutor and return to your review."
+			]
+		},
+		{
 			"version": "1.23",
 			"date": "2027-01-01",
 			"app": true,

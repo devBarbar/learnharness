@@ -41,6 +41,19 @@ export function activate(ctx) {
   }
   let snapshot = null, refreshing = null, refreshAgain = false;
   const observers = new Set(), registrations = [];
+  // Keep the scope, never a revealed card or an expiring ticket. On return
+  // the scheduler chooses what is due now in the same deck or selection.
+  const resumeKey = 'lh.flashcards.pausedReview';
+  let paused, removeResume;
+  const pause = scope => {
+    paused = scope;
+    removeResume ??= ctx.placeAction({ id: 'resume-review', actionId: 'resume', location: 'top-bar', sessions: ['teaching'] });
+  };
+  const openLesson = (id, scope) => {
+    pause(scope);
+    try { globalThis.sessionStorage.setItem(resumeKey, JSON.stringify(scope)); } catch { /* The in-memory scope still works. */ }
+    ctx.app.openSession(id);
+  };
   const publish = value => {
     if (!value || ctx.signal.aborted || (snapshot && value.revision < snapshot.revision)) return;
     snapshot = value; for (const observer of observers) observer(value);
@@ -232,7 +245,7 @@ export function activate(ctx) {
     error.setAttribute('role', 'alert');
     const showError = text => { if (!signal.aborted) error.textContent = text; };
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
-    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); } });
+    const review = createReviewController({ ctx, signal, button, markdown, onLesson: openLesson, onRated: () => { void refresh(); } });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';
@@ -351,6 +364,13 @@ export function activate(ctx) {
       hasPracticeCards = state.propositions.some(p => !p.archived && p.cues.some(c => !c.deleted)); updateSelection();
       dashboard.update(state.statistics);
     }, signal);
+    if (paused) queueMicrotask(() => {
+      if (signal.aborted || !paused) return;
+      try { review.open(paused); } catch (cause) { showError(message(cause)); return; }
+      paused = undefined;
+      removeResume?.(); removeResume = undefined;
+      try { globalThis.sessionStorage.removeItem(resumeKey); } catch { /* Storage may be disabled. */ }
+    });
     return () => { view.abort(); review.dispose(); tree.dispose(); dashboard.dispose(); root.remove(); };
   }
 
@@ -421,6 +441,13 @@ export function activate(ctx) {
   registrations.push(ctx.registerView({ id: 'library', name: 'Flashcards', mount: mountLibrary }));
   registrations.push(ctx.registerAction({ id: 'open', name: 'Flashcards', icon: flashcardsIcon, run: () => ctx.app.openView('library') }));
   registrations.push(ctx.placeAction({ id: 'open-sidebar', actionId: 'open', location: 'sidebar' }));
+  registrations.push(ctx.registerAction({ id: 'resume', name: 'Resume review', icon: flashcardsIcon, run: () => ctx.app.openView('library') }));
+  registrations.push(() => removeResume?.());
+  try {
+    const scope = JSON.parse(globalThis.sessionStorage.getItem(resumeKey));
+    if (scope && typeof scope === 'object' && !Array.isArray(scope) && Object.entries(scope).every(([key, ids]) =>
+      ['deckIds', 'cueIds', 'propositionIds'].includes(key) && Array.isArray(ids) && ids.every(id => typeof id === 'string'))) pause(scope);
+  } catch { /* Restoring a review is optional when storage is unavailable. */ }
   registrations.push(ctx.registerSettings(mountSettings));
   registrations.push(ctx.onNotification(event => { if ((!event.pluginId || event.pluginId === ctx.manifest.id) && ['changed', 'batch-changed'].includes(event.topic)) void refresh(); }));
   registrations.push(ctx.onResync(() => { void refresh(); }));

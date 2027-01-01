@@ -438,7 +438,9 @@ test('scheduled revealed Space suppresses root and focused rating-button activat
     h.key(h.stage, ' '); await flush();
     assert.equal(h.card.textContent, 'QUESTION **markdown**SECRET ANSWER');
     const ratingButtons = [...h.footer.querySelectorAll('button')];
-    assert.equal(ratingButtons.length, 4);
+    assert.equal(h.footer.querySelectorAll('.fc-rating button').length, 4);
+    assert.equal(ratingButtons.length, 5);
+    assert.equal(ratingButtons[4].textContent, 'Explain this concept');
     for (const target of [h.root, h.title, ...ratingButtons]) {
       target.focus();
       for (const repeat of [false, true]) {
@@ -460,6 +462,7 @@ test('scheduled revealed Space suppresses root and focused rating-button activat
     }
     await flush();
     assert.equal(h.calls.some(([operation]) => operation === 'rate-review'), false);
+    assert.equal(h.calls.some(([operation]) => operation === 'explain-review'), false);
     const settings = h.document.createElement('input'); h.document.body.append(settings);
     assert.equal(h.key(settings, ' ').defaultPrevented, false);
     for (const modifier of modifiers.slice(1)) for (const repeat of [false, true]) {
