@@ -34,8 +34,8 @@ import { sessionFolders, sourceDirectory, SourceOrganizationInputError } from ".
 import { deleteResearchCourse, researchGet, researchPost, researchPaper } from "../research-courses.ts";
 import { CourseError } from "../../store/research-courses.ts";
 import { deleteIdleSessions } from "../chats.ts";
-import { refreshConnectionCatalog } from "../model-catalog.ts";
-import { parseTutorChoice, tutorCatalog, tutorSelection } from "./mobile-models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../../core/contracts/antigravity.ts";
+import { parseTutorChoice, refreshTutorCatalog, tutorCatalog, tutorSelection } from "./mobile-models.ts";
 import { mobileSpeech } from "./mobile-speech.ts";
 import { deepgramToken, liveDictationUrl } from "../deepgram-token.ts";
 import { chooseSessionLanguage, keepSessionLanguage, sessionLanguage } from "../session-language.ts";
@@ -62,12 +62,18 @@ function lesson(id: unknown) {
 	return typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? stores.chatStore.getChat(id) : null;
 }
 
+function canPickAntigravity(id: unknown) {
+	const chat = lesson(id);
+	return !!chat && !chat.course;
+}
+
 export async function mobileGet(req: Request) {
 	if (!mobileAuthorized(req.headers, companionStore.readConfig())) return mobileError("Pair your device again.", 403);
 	const params = new URL(req.url).searchParams;
 	if (params.get("view") === "models") {
-		await refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
-		const chat = lesson(params.get("id"));
+		const id = params.get("id");
+		await refreshTutorCatalog(id === null || canPickAntigravity(id));
+		const chat = lesson(id);
 		if (params.has("id") && !chat) return mobileError("Lesson not found.", 404);
 		if (isCourseHistory(chat?.course)) return mobileError("Course history is read-only.", 409);
 		return mobileJson(tutorCatalog(chat ?? undefined));
@@ -397,8 +403,10 @@ export async function mobilePost(req: Request) {
 	if (["next-review", "reveal-review", "rate-review", "explain-review", "grade-review", "speak-review"].includes(body.action)) return review(body);
 	// Complete asynchronous provider discovery before reading the session for
 	// an edit. Check liveness and the previous selection immediately before saving.
-	if (body.action === "set-tutor-model" || (body.action === "create" && body.tutorModel !== undefined))
-		await refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
+	if (body.action === "set-tutor-model" || (body.action === "create" && body.tutorModel !== undefined)) {
+		const choice = body.tutorModel as { provider?: unknown } | null;
+		await refreshTutorCatalog(choice?.provider === ANTIGRAVITY_PROVIDER && (body.action === "create" || canPickAntigravity(body.id)));
+	}
 	if (body.action === "create") {
 		if (body.kind !== "teach" && body.kind !== "practice") return mobileError("Choose a session type.");
 		if (typeof body.title !== "string" || !body.title.trim() || body.title.length > 200) return mobileError("Enter a title.");

@@ -134,6 +134,61 @@ async function coldNativeRead(id: string) {
  settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
 }
 
+test("paired iOS pickers discover Antigravity after a restart without a desktop check or model call", async () => {
+ const { mobileGet, mobilePost } = await import("../src/server/companion/mobile-api.ts");
+ const { companionStore } = await import("../src/store/companion.ts");
+ const { hashCompanionToken } = await import("../src/server/companion/access.ts");
+ const token = "n".repeat(43);
+ companionStore.writeConfig({ enabled: true, ownerLogin: "owner", mobileHashes: [hashCompanionToken(token)] });
+ const headers = { "tailscale-user-login": "owner", "x-learnharness-mobile": token };
+ const url = "http://localhost/api/mobile";
+ const picker = async (id?: string) => {
+   const response = await mobileGet(new Request(url + "?view=models" + (id ? "&id=" + id : ""), { headers }));
+   assert.equal(response.status, 200);
+   return response.json();
+ };
+ const post = (body: object) => mobilePost(new Request(url, { method: "POST", headers, body: JSON.stringify(body) }));
+ const choice = { provider: "antigravity", id: "fixture-model", thinkingLevel: "off" };
+ const native = (model: { provider: string }) => model.provider === choice.provider;
+ const ordinary = chatStore.createChat("Regular lesson");
+ const research = chatStore.createChat("Paper lesson", undefined, { courseId: "course" });
+ await coldNativeRead(ordinary.id);
+ const start = readFileSync(log, "utf8").length;
+ const operations = () => readFileSync(log, "utf8").slice(start);
+ assert.equal((await mobileGet(new Request(url + "?view=models"))).status, 403);
+ assert.equal((await picker(research.id)).models.some(native), false);
+ const create = { action: "create", title: "Practice", kind: "practice", tutorModel: choice };
+ assert.equal((await post({ ...create, tutorModel: { ...choice, provider: "unknown" } })).status, 409);
+ assert.equal(operations(), "", "unpaired requests, paper lessons and other selections need no CLI");
+
+ const [draft, existing] = await Promise.all([picker(), picker(ordinary.id)]);
+ for (const result of [draft, existing]) {
+   assert.deepEqual(result.models.filter(native), [{ provider: "antigravity", id: "fixture-model", name: "Fixture model", supportedLevels: ["off"], preferredLevel: "off" }]);
+ }
+ assert.equal(operations().match(/catalog session\/new/g)?.length, 1, "concurrent devices share discovery");
+ assert.equal((await picker(research.id)).models.some(native), false);
+
+ // A server restart between opening and saving the picker must not reject a valid selection.
+ await coldNativeRead(ordinary.id);
+ const edit = { action: "set-tutor-model", id: ordinary.id, modelVersion: existing.modelVersion, tutorModel: choice };
+ assert.equal((await post(edit)).status, 200);
+ assert.deepEqual((await picker(ordinary.id)).tutorModel, choice);
+ assert.equal((await post(edit)).status, 409);
+ await coldNativeRead(ordinary.id);
+ const created = await post(create);
+ assert.equal(created.status, 200);
+ assert.deepEqual((await picker((await created.json()).id)).tutorModel, choice);
+ assert.equal((await picker()).tutorModel, null, "selection stays on the session");
+ const beforeDisable = operations();
+ settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
+ try {
+   assert.equal((await picker()).models.some(native), false);
+   assert.equal((await post(create)).status, 409);
+   assert.equal(operations(), beforeDisable, "revoking opt-in hides cached offers without launching the CLI");
+ } finally { await coldNativeRead(ordinary.id); }
+ assert.doesNotMatch(operations(), /session\/prompt/);
+});
+
 function questionAnswer(toolCallId: string): Parameters<typeof handleChatInput>[1] {
  return { type: "answer", toolCallId, answer: { kind: "ask", questionText: "What next?", dontKnow: false, answers: [], text: continueText, answeredAt: new Date().toISOString() } };
 }

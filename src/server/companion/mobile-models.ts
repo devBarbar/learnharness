@@ -3,7 +3,8 @@ import { ANTIGRAVITY_PROVIDER } from "../../core/contracts/antigravity.ts";
 import type { ChatRecord, ChatSettings } from "../../core/contracts/chat.ts";
 import { DEFAULT_THINKING_ORDER } from "../../core/settings.ts";
 import { resolveConversationSpec } from "../../core/settings-resolution.ts";
-import { clampChatLevel, modelCatalog, validateChatSettings } from "../model-catalog.ts";
+import { antigravityEnabled, refreshAntigravityCatalog } from "../antigravity-config.ts";
+import { clampChatLevel, modelCatalog, refreshConnectionCatalog, validateChatSettings } from "../model-catalog.ts";
 import { effectiveSettings } from "../stores.ts";
 import { mobileError } from "./mobile-pairing.ts";
 
@@ -12,8 +13,23 @@ export function tutorSelection(chat?: ChatRecord) {
 	return { tutorModel: current, modelVersion: JSON.stringify(current) };
 }
 
+// The native picker makes one request. It cannot run the desktop's follow-up
+// discovery request. Share the server's cached check, but let a slow CLI finish
+// in the background so the other tutors stay usable within iOS's 30s timeout.
+export async function refreshTutorCatalog(includeAntigravity: boolean) {
+	const connections = refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
+	if (!includeAntigravity || !antigravityEnabled()) return connections;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 10_000); });
+		await Promise.all([connections, Promise.race([refreshAntigravityCatalog(), limit])]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 // Expose only conversation choices. Provider configuration, account status,
-// background role pins and diagnostics stay on the Mac.
+// background role pins and diagnostics stay on the host.
 export function tutorCatalog(chat?: ChatRecord) {
 	const selection = tutorSelection(chat);
 	const models = modelCatalog().models

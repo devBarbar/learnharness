@@ -56,6 +56,21 @@ ssh learnharness-vps 'claude auth status'
 
 Credentials persist under `/home/lh/.claude` across deployments and reboots.
 
+## Antigravity on the VPS
+
+The [Antigravity integration](antigravity-acp.md) runs Google's unmodified CLI as `lh`. The binary and its sign-in live outside the release directory. No Google credentials belong in Learning Harness, its environment file or the iOS app.
+
+On a new host, install [Google's Linux CLI](https://antigravity.google/docs/getting-started/?tab=cli) as `lh` in `~/.local/bin/agy`. Set `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` in `~/.config/learnharness/server.env` and restart the service once after changing that file. This makes the background service use the same headless sign-in as the SSH terminal even when a D-Bus session is present. Without it, SSH can report a successful login while the server finds no models.
+
+To sign in or renew access, use [Google's SSH sign-in](https://antigravity.google/docs/install/) and enter the one-time code only in the CLI prompt.
+
+```sh
+ssh -t learnharness-vps 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true ~/.local/bin/agy login --no-browser'
+ssh learnharness-vps 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true ~/.local/bin/agy login --status'
+```
+
+Enable **Settings → Providers → External CLI → Antigravity (ACP)**. Use **Check again** to verify the running server reports a model count. This check sends no lesson or prompt. Existing defaults and paired devices stay unchanged. See [choosing a tutor on iOS](ios.md#study).
+
 ## Desktop & iOS clients
 
 - **iPhone & iPad (TestFlight):** Build from the Mac keeping the original `LEARNING_PAIRING_ID` so existing Keychain pairing stays intact:

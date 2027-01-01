@@ -1,6 +1,13 @@
 {
 	"versions": [
 		{
+			"version": "1.25",
+			"date": "2027-01-01",
+			"points": [
+				"Choose an Antigravity tutor on iPhone or iPad even after the server restarts, without opening desktop settings first."
+			]
+		},
+		{
 			"version": "1.24",
 			"date": "2027-01-01",
 			"app": true,
