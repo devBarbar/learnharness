@@ -460,3 +460,55 @@ test("retry after refused admission uses the same lesson, even without graph con
 	assert.equal(saved(lessonId)[0]?.role, "user");
 	assert.equal(saved(lessonId).filter(m => m.role === "user").length, 1);
 });
+
+test("Explain uses the linked German teaching passage even with an English card and English dictation", async () => {
+	const privatePassage = "Bei einer Schwingung ist die Frequenz die Anzahl der Wiederholungen pro Sekunde.";
+	const chatId = lesson([
+		{ ...fauxAssistantMessage([fauxText("This is an earlier section of the course on a different topic.")]), id: "before" } as LhMessage,
+		call("send_to_user", "passage", { message: privatePassage }),
+	]);
+	chatStore.saveSpokenLanguage(chatId, "en");
+	const source = { chatId, messageId: "ask-passage" };
+	const propositionId = "n_frequency";
+	const card = { name: "Frequency", question: "How is frequency measured?", answer: "In hertz.",
+		source, propositionId, remember() {} };
+	graphStore.appendNode({ id: propositionId, name: card.name, statement: "Frequency is measured in hertz.",
+		createdAt: new Date().toISOString(), aliases: [], provenance: [source] });
+	replies = [{ text: "Stell dir eine schwingende Saite vor." }];
+	const { id } = await startFlashcardLesson(card);
+	assert.ok(id);
+	const turn = runningTurn(id);
+	if (turn) await new Response(turn.subscribe()).text();
+	const opener = JSON.stringify(saved(id).find(m => m.role === "user"));
+	assert.match(opener, /auf Deutsch/);
+	assert.doesNotMatch(opener, /I drew a blank|Reference answer/);
+	assert.ok(opener.includes(card.question) && opener.includes(card.answer));
+	assert.equal(requests.length, 1);
+	assert.ok(requests[0]!.includes("auf Deutsch") && requests[0]!.includes("probe_done"));
+	assert.ok(!requests[0]!.includes(privatePassage));
+	assert.match(JSON.stringify((await get("id=" + id)).items), /schwingende Saite/);
+	assert.equal(chatStore.getChat(chatId)?.spokenLanguage, "en");
+});
+
+test("Explain detects the original notes or the card itself without translating the question or answer", async () => {
+	const sample = "Eine Vorlesung über die Grundlagen der Thermodynamik und den Zusammenhang von Wärme und Arbeit.";
+	for (const { question, answer, source, expected } of [
+		{ question: "What is heat?", answer: "Energy in transit.", source: { sample }, expected: /auf Deutsch/ },
+		{ question: "Was ist eine Ableitung?", answer: "The instantaneous rate of change.", expected: /auf Deutsch/ },
+		{ question: "What is a derivative?", answer: "Die momentane Änderungsrate.", expected: /in English/ },
+		{ question: "ATP?", answer: "Es dient der Zelle als kurzfristiger Energiespeicher.", expected: /auf Deutsch/ },
+		{ question: "Overfitting?", answer: "Das Modell passt sich zu stark an die Trainingsdaten an.", expected: /auf Deutsch/ },
+		{ question: "Machine Learning", answer: "Dabei lernt ein Computer anhand von Beispielen.", expected: /auf Deutsch/ },
+		{ question: "¿Qué es la fotosíntesis?", answer: "Un proceso biológico.", expected: /in Spanish/ },
+		{ question: "Was beschreibt die Gleichung $F = m a$?", answer: "Kraft.", source: { chatId: "chat_missing", messageId: "" }, expected: /auf Deutsch/ },
+	]) {
+		let opener = "";
+		await startFlashcardLesson({ name: "Science", question, answer, source, remember() {} }, async (_id, input) => {
+			if (input.type === "text") opener = input.text;
+			return new Response(null);
+		});
+		assert.match(opener, expected);
+		assert.ok(opener.includes(question) && opener.includes(answer));
+		assert.ok(!opener.includes(sample));
+	}
+});

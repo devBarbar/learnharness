@@ -6,8 +6,8 @@ import { math } from "micromark-extension-math";
 import { transformMathDelimiters } from "../../core/math-delims.ts";
 import type { FormulaReference } from "./math.ts";
 
-// Load the language data only for read-aloud. A short or ambiguous fragment
-// should never force a particular language or evict an existing recording.
+// Load language data on demand for read-aloud and flashcard lessons.
+// An ambiguous fragment should never force a language or evict a recording.
 export async function speechLanguage(text: string): Promise<string | undefined> {
 	const { eld } = await import("eld/large");
 	const result = eld.detect(text);

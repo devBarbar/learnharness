@@ -140,6 +140,7 @@ test('explain accepts only a revealed, live ticket and shares one Again receipt 
   let starts = 0;
   h.explain = async card => {
     assert.equal(card.propositionId, 'p1');
+    assert.deepEqual(card.source, h.graph.propositions[0].provenance[0]);
     assert.deepEqual([card.name, card.question, card.answer], ['Fact p1', 'A question', 'Answer: A question']);
     const [review] = h.disk().reviews;
     assert.equal(review.rating, 1);
@@ -158,6 +159,22 @@ test('explain accepts only a revealed, live ticket and shares one Again receipt 
   assert.equal(h.disk().reviews.length, 1);
   assert.equal((await h.call('next-review')).ticket, null);
   await assert.rejects(h.call('rate-review', { ...input, requestId: 'other' }), /expired/);
+});
+
+test('a file lesson can detect the original language locally without retaining source text or depending on the upload', async t => {
+  const h = harness(t, graph()), input = fileInput(), { tasks, batch } = await h.startFile(input);
+  await h.complete(tasks[0], fileResult(fileFact('Power', 'Power is work per unit time.', 'What is power?')));
+  const { ticket } = await h.call('next-review');
+  const args = { ticketId: ticket.id, source: { sample: 'Never use client text' } };
+  await h.call('reveal-review', args);
+  const sources = [];
+  h.explain = card => { sources.push(card.source); return { error: 'Offline' }; };
+  await h.call('explain-review', args);
+  fs.unlinkSync(path.join(h.directory, 'sources', batch.sourceId + '.md'));
+  await h.call('explain-review', args);
+  assert.deepEqual(sources, [{ sample: input.markdown }, undefined]);
+  assert.equal(h.disk().reviews.length, 1);
+  assert.doesNotMatch(JSON.stringify(h.disk().reviews), /UNIQUE SOURCE MARKDOWN/);
 });
 
 test('a failed lesson can be retried after a restart without another grade or sending an edited card', async t => {

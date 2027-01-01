@@ -612,6 +612,14 @@ function activate(ctx) {
     tickets.delete(ticketId); return { ok: true };
   }
 
+  // Only for local language detection. An unavailable source must never
+  // prevent an explanation from the saved question and answer.
+  function lessonSource(p) {
+    if (p.origin !== 'file') return p.snapshot?.provenance?.[0];
+    try { return { sample: store.readSource(p.sourceId).slice(0, 4096) }; }
+    catch { return undefined; }
+  }
+
   // The ticket is the identity of this attempt, including across transport
   // retries. Save Again before calling the tutor, even when it is unavailable.
   const explaining = new Map();
@@ -625,6 +633,7 @@ function activate(ctx) {
     if (!cue || p.version !== review.explanation.version) return { error: 'The card changed. Continue your review.' };
     const pending = Promise.resolve().then(() => ctx.explainCard({
       name: p.name, statement: p.statement, question: cue.question, answer: cue.answer,
+      source: lessonSource(p),
       propositionId: isLocal(p) ? undefined : p.id, lessonId: review.explanation.lessonId,
       remember(lessonId) {
         change(state => { state.reviews.find(r => r.id === review.id).explanation.lessonId = lessonId; });

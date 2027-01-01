@@ -1,5 +1,7 @@
-import { titleFromPrompt } from "../core/contracts/graph.ts";
+import { titleFromPrompt, type ProvenancePoint } from "../core/contracts/graph.ts";
+import { teacherProseBlocks } from "../core/coverage.ts";
 import { handleChatInput } from "./chat-handler.ts";
+import { speechLanguage, speechSource } from "./speech/language.ts";
 import { stores } from "./stores.ts";
 import { studySelection } from "./study.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -9,9 +11,55 @@ export interface FlashcardLesson {
 	statement?: string;
 	question: string;
 	answer: string;
+	source?: ProvenancePoint | { sample: string };
 	propositionId?: string;
 	lessonId?: string;
 	remember(id: string): void;
+}
+
+async function detect(text?: string) {
+	if (!text) return;
+	// Ignore Markdown syntax, code and maths just as read-aloud does.
+	const prose = speechSource(text.slice(0, 4096)).prose.trim();
+	// A lone term like "Overfitting" can score as reliable Norwegian. Wait
+	// for a sentence in the definition instead. Other scripts may not use spaces.
+	const words = prose.match(/\p{L}+/gu) ?? [];
+	if (words.length < 3 && words.every(w => /^\p{Script=Latin}/u.test(w))) return;
+	return speechLanguage(prose);
+}
+
+/** Match the teaching that produced the card, even when generation translated
+ * the cue. Only a language code leaves this function, never the source prose. */
+async function lessonLanguage({ source, question, statement, answer }: FlashcardLesson) {
+	const point = source && "chatId" in source ? source : undefined;
+	const lecture = point && stores.chatStore.getChat(point.chatId);
+	if (lecture) {
+		const passage = lecture.messages.find(m => m.id === point.messageId);
+		const language = (passage && await detect(teacherProseBlocks([passage]).join("\n")))
+			?? await detect(teacherProseBlocks(lecture.messages).join("\n"));
+		if (language) return language;
+	}
+	const notes = source && "sample" in source ? source.sample : undefined;
+	return await detect(notes) ?? await detect(question) ?? await detect(statement) ?? await detect(answer)
+		?? lecture?.spokenLanguage ?? stores.settingsStore.readSettings()?.spokenLanguage;
+}
+
+async function openingMessage(card: FlashcardLesson) {
+	// Detection is a hint. Even a damaged source or an unavailable detector
+	// should still let the tutor see the original card.
+	const language = await lessonLanguage(card).catch(() => undefined);
+	const german = language === "de";
+	const target = language ? "in " + new Intl.DisplayNames(["en"], { type: "language" }).of(language)
+		: "in the language of the flashcard question";
+	const fact = card.statement && !card.propositionId && card.statement.trim() !== card.answer.trim() ? card.statement : undefined;
+	return [
+		german
+			? `Bitte erkläre mir „${card.name}“ auf Deutsch und stelle mir auch deine Rückfragen auf Deutsch. Mir ist die Antwort nicht eingefallen. Fang bei Bedarf mit den Grundlagen an, damit ich das Konzept in eigenen Worten erklären kann.`
+			: `Please teach me ${target}, including all follow-up questions. I drew a blank on “${card.name}”. Start with the basics if needed so I can explain the concept in my own words.`,
+		(german ? "Frage" : "Flashcard question") + "\n" + card.question,
+		(german ? "Antwort auf der Karte" : "Reference answer") + "\n" + card.answer,
+		...(fact ? [(german ? "Aussage aus der Quelle" : "Source fact") + "\n" + fact] : []),
+	].join("\n\n");
 }
 
 /** A regular Teach session. The core plugin supplies the revealed cue and owns
@@ -37,13 +85,7 @@ export async function startFlashcardLesson(card: FlashcardLesson, run = handleCh
 		if (!previous) chatStore.deleteChat(chat.id);
 		throw error;
 	}
-	const text = [
-		`I drew a blank on “${card.name}”. Please help me understand the concept again, starting with the basics if needed, so I can explain it in my own words.`,
-		`Flashcard question\n${card.question}`,
-		`Reference answer\n${card.answer}`,
-		...(card.statement && !card.propositionId && card.statement.trim() !== card.answer.trim()
-			? [`Source fact\n${card.statement}`] : []),
-	].join("\n\n");
+	const text = await openingMessage(card);
 	const response = await run(chat.id, { type: "text", text });
 	await response.body?.cancel().catch(() => {});
 	if (!response.ok && !isTurnRunning(chat.id) && !chatStore.getChat(chat.id)?.messages.some(m => m.role === "user")) {

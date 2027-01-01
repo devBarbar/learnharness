@@ -37,7 +37,7 @@ To delete a session, swipe left or press and hold its row in **Library**. Tap **
 
 **Cards** shows how many cards are due across all decks. Tap a deck to see its cards, or use its **…** menu to review that deck or add a card. Search includes deck names, questions and answers. Choose **Show answer** to rate your own answer and see the next intervals. **AI review** uses the configured speech and grading services and may incur charges. Enable Flashcards under **Core plugins** first.
 
-Forgot the concept? After **Show answer**, tap **Explain this concept**. The card counts as **Again** and opens a new lesson with the question and answer already included. Go back to continue reviewing the same deck. Retrying a failed start keeps the original rating. The lesson stays in your library and uses your usual tutor model.
+Forgot the concept? After **Show answer**, tap **Explain this concept**. The card counts as **Again** and opens a new lesson with the question and answer already included. The tutor follows the language of the original lesson or notes, falling back to the card when needed. Go back to continue reviewing the same deck. Retrying a failed start keeps the original rating. The lesson stays in your library and uses your usual tutor model.
 
 **What’s new** in Study settings lists [what each version added](getting-started.md#whats-new) beside the installed version. The app includes the release notes for that build and checks for newer ones on the server.
 

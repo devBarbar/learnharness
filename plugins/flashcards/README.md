@@ -60,6 +60,8 @@ Ready learning/relearning comes first, then due reviews, then new propositions. 
 
 After revealing a scheduled card, choose **Explain this concept** to record **Again** and open a regular Teach session. Your tutor gets the concept, question and reference answer, plus the linked knowledge-map entry or file fact when available. The lesson stays in your session history and uses your usual tutor model, which may incur charges.
 
+The tutor starts in the language of the original teaching passage or uploaded notes. If that language is unclear, the app checks the card, starting with the question. Language detection runs locally on the server. It takes no extra model call and keeps the question and answer in their original wording.
+
 Choose **Resume review** on desktop or go back on iPhone or iPad. You’ll get the next card due in the same deck or selection. The forgotten card follows the usual Again schedule. If opening the lesson fails, **Retry explanation** uses the same attempt without recording a second rating.
 
 ### AI review

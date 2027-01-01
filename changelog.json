@@ -1,6 +1,13 @@
 {
 	"versions": [
 		{
+			"version": "1.26",
+			"date": "2027-01-01",
+			"points": [
+				"Explain this concept now follows the language of the original lesson or notes, even when the flashcard uses another language."
+			]
+		},
+		{
 			"version": "1.25",
 			"date": "2027-01-01",
 			"points": [
