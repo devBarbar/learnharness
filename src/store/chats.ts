@@ -8,6 +8,7 @@
  */
 
 import { isCourseHistory } from "../core/contracts/research-course.ts";
+import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_VERIFICATION_ERROR, ANTIGRAVITY_VERIFICATION_NOTICE } from "../core/contracts/antigravity.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -154,6 +155,16 @@ function loadCachedEntry(id: string, file: string, statKey: string | null): Cach
 		return entry;
 	}
 	const record = parsed as StoredChatWithSideResume;
+	// Older builds saved the CLI challenge as a completed tutor reply. Repair
+	// only a stranded tail on read so Retry can use the existing learner input.
+	const last = Array.isArray(record.messages) ? record.messages.at(-1) : undefined;
+	if (last?.role === "assistant" && last.provider === ANTIGRAVITY_PROVIDER && last.stopReason === "stop" &&
+		last.usage?.totalTokens === 0 && last.content?.length === 1 && last.content[0]?.type === "text" && last.content[0].text === ANTIGRAVITY_VERIFICATION_NOTICE) {
+		last.content = [];
+		last.stopReason = "error";
+		last.errorMessage = ANTIGRAVITY_VERIFICATION_ERROR;
+		delete record.antigravityResume;
+	}
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
 	for (const thread of record.sideChats ?? []) if (!validAntigravityResume(thread.antigravityResume, thread.messages?.length ?? 0)) delete thread.antigravityResume;
 	const entry: CachedChatEntry = { statKey, record };

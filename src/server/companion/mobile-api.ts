@@ -34,7 +34,7 @@ import { sessionFolders, sourceDirectory, SourceOrganizationInputError } from ".
 import { deleteResearchCourse, researchGet, researchPost, researchPaper } from "../research-courses.ts";
 import { CourseError } from "../../store/research-courses.ts";
 import { deleteIdleSessions } from "../chats.ts";
-import { ANTIGRAVITY_PROVIDER } from "../../core/contracts/antigravity.ts";
+import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_VERIFICATION_ERROR } from "../../core/contracts/antigravity.ts";
 import { parseTutorChoice, refreshTutorCatalog, tutorCatalog, tutorSelection } from "./mobile-models.ts";
 import { mobileSpeech } from "./mobile-speech.ts";
 import { deepgramToken, liveDictationUrl } from "../deepgram-token.ts";
@@ -115,7 +115,9 @@ export async function mobileGet(req: Request) {
 	const owed = busy || chat.course ? undefined : unansweredInput(chat.messages);
 	const failed = Boolean(failure || turnFailure(chat.id) || owed);
 	const failureReason = failure?.provider === CLAUDE_CODE_PROVIDER && failure.errorMessage === ClaudeCodeError.NotSignedIn
-		? "claude-sign-in" : undefined;
+		? "claude-sign-in"
+		: failure?.provider === ANTIGRAVITY_PROVIDER && failure.errorMessage === ANTIGRAVITY_VERIFICATION_ERROR
+			? "antigravity-verification" : undefined;
 	// Title and location changes must refresh chrome without invalidating a
 	// quiz submission, clearing drafts or changing the activity timestamp.
 	let folder;

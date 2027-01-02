@@ -1,5 +1,10 @@
 export const ANTIGRAVITY_PROVIDER = "antigravity";
 
+// agy 1.6.7 can return this entire message as a successful end_turn with no
+// token usage. Match the exact CLI output, including its framing newlines.
+export const ANTIGRAVITY_VERIFICATION_NOTICE = "\n⚠ Verification Required\n";
+export const ANTIGRAVITY_VERIFICATION_ERROR = "Antigravity needs Google account verification. Verify your account in the Antigravity CLI on the server or choose a tutor from another provider, then try again.";
+
 /** Host-generated terminal errors for a particular historical native pose.
  * They are ordinary error snapshots, not learner answers or dismissals. */
 export const ANTIGRAVITY_POSE_UNSYNCHRONIZED = "This Antigravity question or problem is saved, but its native continuation is not synchronized. It cannot be answered in this session.";

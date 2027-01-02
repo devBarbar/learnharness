@@ -23,6 +23,8 @@ On iPhone or iPad with TestFlight 1.11 or later, open the gear, choose **All set
 
 ## Study
 
+If Antigravity asks for Google account verification, your last message stays in the session. Tap **Change tutor**, choose a model under a different provider, tap **Save**, then **Try again**. From the notebook, return to the lesson first. To keep using Antigravity, complete [verification on the server](hetzner-host.md#antigravity-on-the-vps) before trying again.
+
 New sessions get [their name and folder from the tutor](getting-started.md#names-and-folders). What you change yourself stays. To add a folder of your own, tap **New folder** in **Library**. Tap the folder name to expand or collapse it. The number includes sessions in subfolders. Use the folder’s **…** menu to rename it or create a subfolder. Search matches session titles and folder paths, including collapsed folders.
 
 Swipe left on a session or tap its title in the open lesson to **Rename session** or **Move to folder**. Choose **Unfiled** to move it back to the top level. You can also press and hold a recent session on Today or in the iPad sidebar. These changes use the same folders as Windows and leave the lesson’s recent activity date alone.

@@ -10,6 +10,7 @@ import type { Api, AssistantMessage, ImageContent, JsonValue, Model, StopReason,
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { ANTIGRAVITY_VERIFICATION_ERROR, ANTIGRAVITY_VERIFICATION_NOTICE } from "../../core/contracts/antigravity.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
 import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, pluginQuestionCallsOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, pluginQuestionCancellationText, type PluginQuestionAnswer, type PluginQuestionOccurrence, type PluginQuestionSnapshot } from "../../core/plugin-questions.ts";
@@ -476,6 +477,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let live: LiveAcpChatSession | undefined;
 		let current: ReturnType<typeof createAssistantSnapshot> | undefined;
 		let blockIndex: number | undefined;
+		let heldText = "";
+		let verificationRequired = false;
 		let contextWindow: number | undefined;
 		let contextUsed: number | undefined;
 		let toolAssistant: AssistantMessage | undefined;
@@ -540,7 +543,27 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			if (block?.type === "thinking") await emit({ type: "message_update", message: current, assistantMessageEvent: { type: "thinking_end", contentIndex: blockIndex, content: block.thinking, partial: current } });
 			blockIndex = undefined;
 		};
+		const appendChunk = async (type: "text" | "thinking", delta: string) => {
+			const assistant = await ensureAssistant();
+			if (blockIndex !== undefined && assistant.content[blockIndex]?.type !== type) await finishBlock();
+			if (blockIndex === undefined) {
+				blockIndex = assistant.content.length;
+				assistant.content.push(type === "text" ? { type, text: "" } : { type, thinking: "" });
+				await emit({ type: "message_update", message: assistant, assistantMessageEvent: { type: type === "text" ? "text_start" : "thinking_start", contentIndex: blockIndex, partial: assistant } });
+			}
+			const block = assistant.content[blockIndex];
+			if (block?.type === "text") block.text += delta;
+			else if (block?.type === "thinking") block.thinking += delta;
+			await emit({ type: "message_update", message: assistant, assistantMessageEvent: { type: type === "text" ? "text_delta" : "thinking_delta", contentIndex: blockIndex, delta, partial: assistant } });
+		};
+		const releaseHeldText = async () => {
+			if (!heldText) return;
+			const text = heldText;
+			heldText = "";
+			await appendChunk("text", text);
+		};
 		const flushAssistant = async (reason: StopReason, error?: string, usage?: AcpUsage) => {
+			await releaseHeldText();
 			const assistant = await ensureAssistant();
 			await finishBlock();
 			assistant.stopReason = reason;
@@ -601,7 +624,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			if (!latest || !steering.length || steeringTask || inTool || appStopped || terminal || signal.aborted) return;
 			steeringTask = serialize(async () => {
 				if (appStopped || terminal || signal.aborted || inTool) return;
-				if (current) {
+				if (current || heldText) {
 					const decision = await finishTurn(await flushAssistant("stop"));
 					if (decision?.action === "end") { appStopped = true; cancel(); return; }
 				}
@@ -872,18 +895,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (appStopped) { lateWork = true; return; }
 				if (signal.aborted) return;
 				const accept = () => { void serialize(async () => {
-					const assistant = await ensureAssistant();
 					const type = update.sessionUpdate === "agent_message_chunk" ? "text" : "thinking";
-					if (blockIndex !== undefined && assistant.content[blockIndex]?.type !== type) await finishBlock();
-					if (blockIndex === undefined) {
-						blockIndex = assistant.content.length;
-						assistant.content.push(type === "text" ? { type, text: "" } : { type, thinking: "" });
-						await emit({ type: "message_update", message: assistant, assistantMessageEvent: { type: type === "text" ? "text_start" : "thinking_start", contentIndex: blockIndex, partial: assistant } });
+					// agy may split its notice across chunks. Only delay that exact
+					// prefix, before any text is streamed or offered for speech.
+					if (!current && type === "text" && ANTIGRAVITY_VERIFICATION_NOTICE.startsWith(heldText + text)) {
+						heldText += text;
+						return;
 					}
-					const block = assistant.content[blockIndex];
-					if (block?.type === "text") block.text += text;
-					else if (block?.type === "thinking") block.thinking += text;
-					await emit({ type: "message_update", message: assistant, assistantMessageEvent: { type: type === "text" ? "text_delta" : "thinking_delta", contentIndex: blockIndex, delta: text, partial: assistant } });
+					await releaseHeldText();
+					await appendChunk(type, text);
 				}).catch(() => {}); };
 				if (inTool) bufferedUpdates.push(accept);
 				else accept();
@@ -896,6 +916,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					inTool = true;
 					release();
 					return serialize(async () => {
+						await releaseHeldText();
 						const assistant = await ensureAssistant();
 						await finishBlock();
 						assistant.content.push(toolCall);
@@ -986,6 +1007,12 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (request !== latest) continue;
 				await updateTail;
 				if (updateError) throw updateError;
+				if (heldText === ANTIGRAVITY_VERIFICATION_NOTICE && result?.stopReason === "end_turn" && !acpUsage(result.usage ?? {}).totalTokens) {
+					verificationRequired = true;
+					heldText = "";
+					break;
+				}
+				await releaseHeldText();
 				if (!appStopped && !signal.aborted && (steering.length || followUps.length) && acpStopReason(result?.stopReason) === "stop") {
 					const decision = current ? await finishTurn(await flushAssistant("stop", undefined, result?.usage)) : undefined;
 					if (decision?.action === "end") { appStopped = true; break; }
@@ -1039,9 +1066,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// known work outside the synchronized transcript forbids success.
 			if (reason === "stop") requireSynchronizedEnd();
 			const silentReply = reason === "stop" && opts.requireVisibleReply && !toolStarts && ![...state.messages.slice(initialCount), current].some(message => message?.role === "assistant" && message.content.some(block => block.type === "text" && !!block.text.trim()));
-			if (silentReply) reason = "error";
-			if (silentReply || current || !state.messages.slice(initialCount).some(message => message.role === "assistant") || (!appStopped && (reason === "error" || reason === "aborted" || reason === "length")) || (chatId && reason === "aborted")) {
-				await finishTurn(await flushAssistant(reason, silentReply ? "Antigravity ended the turn without a reply or question" : reason === "error" ? "Antigravity did not complete the request" : reason === "aborted" ? "Request was aborted" : undefined, result?.usage));
+			const replyError = reason === "stop" && verificationRequired ? ANTIGRAVITY_VERIFICATION_ERROR
+				: silentReply ? "Antigravity ended the turn without a reply or question" : undefined;
+			if (replyError) reason = "error";
+			if (replyError || current || !state.messages.slice(initialCount).some(message => message.role === "assistant") || (!appStopped && (reason === "error" || reason === "aborted" || reason === "length")) || (chatId && reason === "aborted")) {
+				await finishTurn(await flushAssistant(reason, replyError ?? (reason === "error" ? "Antigravity did not complete the request" : reason === "aborted" ? "Request was aborted" : undefined), result?.usage));
 			} else {
 				const assistant = state.messages.slice(initialCount).findLast((message): message is ReturnType<typeof createAssistantSnapshot> => message.role === "assistant");
 				if (assistant) {

@@ -71,6 +71,14 @@ ssh learnharness-vps 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true ~/.local/bin/agy log
 
 Enable **Settings → Providers → External CLI → Antigravity (ACP)**. Use **Check again** to verify the running server reports a model count. This check sends no lesson or prompt. Existing defaults and paired devices stay unchanged. See [choosing a tutor on iOS](ios.md#study).
 
+Google can ask for account verification even when **Check again** lists models and the CLI reports a signed-in account. Run a small test in a private terminal to get Google's verification link from the official CLI. The test can use model quota. Keep the link private.
+
+```sh
+ssh learnharness-vps 'cd /tmp && AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true AGY_CLI_DISABLE_AUTO_UPDATE=true ~/.local/bin/agy --sandbox --no-server --model gemini-4-neon -p "Reply only OK without using any tools."'
+```
+
+Complete the Google prompt in your browser, then tap **Try again** in the lesson. The app keeps the original answer and waits for you to retry.
+
 ## Desktop & iOS clients
 
 - **iPhone & iPad (TestFlight):** Build from the Mac keeping the original `LEARNING_PAIRING_ID` so existing Keychain pairing stays intact:

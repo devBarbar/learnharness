@@ -42,9 +42,13 @@ rl.on('line', async line => {
      fs.writeFileSync(${JSON.stringify(retryFlag)}, '');
      process.exit(0);
    }
-   if (prompt.includes('Retriable fixture input') || prompt.includes('Continuation fixture input')) {
+   if (prompt.includes('Retriable fixture input') || prompt.includes('Continuation fixture input') || (prompt.includes('Verify fixture') && fs.existsSync(${JSON.stringify(join(scratch, "verified"))}))) {
      send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Continued native output'}}}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+   }
+   if (prompt.includes('Verify fixture')) {
+     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'\\n⚠ Verification Required\\n'}}}});
+     return reply({stopReason:'end_turn'});
    }
    if (prompt.includes('Silent empty') || prompt.includes('Silent thinking') || prompt.includes('Silent whitespace')) {
      // Vendor-native tool activity is not an actual authenticated LH call.
@@ -482,6 +486,36 @@ for (const [text, kind] of [["Silent empty", undefined], ["Silent thinking", und
    const publicChat = await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
    assert.equal(publicChat.messages.at(-1).errorMessage, latest.errorMessage);
    assert.equal(publicChat.messages.at(-1).id, latest.id, "normal persisted error, not an unsynchronized pose marker");
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("a verification warning after an answer is a provider error, never a tutor reply", async () => {
+ const chat = newSession();
+ try {
+   await pose(chat.id);
+   const question = danglingQuestionOf(chatStore.getChat(chat.id)!.messages);
+   assert(question);
+   const wire = await runInput(chat.id, {
+     type: "answer", toolCallId: question.toolCallId,
+     answer: { kind: "ask", questionText: "What next?", dontKnow: false, answers: [], text: "Verify fixture", answeredAt: new Date().toISOString() },
+   });
+   const saved = chatStore.getChat(chat.id)!;
+   const last = saved.messages.at(-1);
+   assert(last?.role === "assistant");
+   assert.equal(last.stopReason, "error");
+   assert.match(last.errorMessage ?? "", /Antigravity.*verif/i);
+   assert.doesNotMatch(JSON.stringify(last.content), /Verification Required/);
+   assert.doesNotMatch(wire, /⚠ Verification Required/);
+   assert.equal(saved.antigravityResume, undefined);
+   assert.equal(danglingQuestionOf(saved.messages), null);
+   assert.equal(saved.messages.filter(m => m.role === "toolResult" && m.toolCallId === question.toolCallId).length, 1);
+   const before = readFileSync(promptLog, "utf8").length;
+   writeFileSync(join(scratch, "verified"), "");
+   const recovered = await continueWithNative(chat.id, { type: "retry" }, "Verify fixture");
+   const retried = readFileSync(promptLog, "utf8").slice(before);
+   assert.doesNotMatch(retried, /Verification Required/);
+   assert.equal(retried.split("Verify fixture").length - 1, 1);
+   assert.equal(recovered.messages.filter(m => m.role === "toolResult" && m.toolCallId === question.toolCallId).length, 1);
  } finally { await closeLiveAcpSession(chat.id); }
 });
 

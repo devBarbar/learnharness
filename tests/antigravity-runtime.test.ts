@@ -402,6 +402,48 @@ test("tool-free setup omits eager MCP metadata; MCP-only setup requests exactly 
 	}
 });
 
+test("Antigravity verification warning split across chunks is never streamed as lesson text", async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		update(text("\n⚠ Verifi"));
+		update(text("cation Required\n"));
+		respond({ stopReason: "end_turn" });
+	});
+	const wrapped = agent({ runAcp: fixture.run });
+	const deltas: string[] = [];
+	wrapped.subscribe(event => {
+		if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") deltas.push(event.assistantMessageEvent.delta);
+	});
+	await wrapped.prompt("hello");
+	const last = wrapped.state.messages.at(-1);
+	assert.ok(last?.role === "assistant");
+	assert.equal(last.stopReason, "error");
+	assert.deepEqual(last.content, []);
+	assert.deepEqual(deltas, []);
+	assert.deepEqual(fixture.settlement, ["close-request", "close-ack", "retire"]);
+});
+
+test("a lesson quoting the verification warning still streams in full", async () => {
+	const heading = "\n⚠ Verification Required\n";
+	const body = "Here is what this warning means.";
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		update(text(heading));
+		update(text(body));
+		respond({ stopReason: "end_turn" });
+	});
+	const wrapped = agent({ runAcp: fixture.run });
+	let streamed = "";
+	wrapped.subscribe(event => {
+		if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") streamed += event.assistantMessageEvent.delta;
+	});
+	await wrapped.prompt("hello");
+	const last = wrapped.state.messages.at(-1);
+	assert.ok(last?.role === "assistant" && last.stopReason === "stop");
+	assert.deepEqual(last.content, [{ type: "text", text: heading + body }]);
+	assert.equal(streamed, heading + body);
+});
+
 test("main visible reply guard rejects empty, thinking-only, whitespace and native-action-only success after retirement", async () => {
 	for (const kind of ["empty", "thought", "whitespace", "native-action", "text"] as const) {
 		const chatId = `visible-reply-${kind}`;

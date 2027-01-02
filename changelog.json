@@ -1,6 +1,14 @@
 {
 	"versions": [
 		{
+			"version": "1.27",
+			"date": "2027-01-02",
+			"app": true,
+			"points": [
+				"If Antigravity asks for Google verification, you can switch tutors and try again with your saved answer."
+			]
+		},
+		{
 			"version": "1.26",
 			"date": "2027-01-01",
 			"points": [

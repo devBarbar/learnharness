@@ -75,6 +75,40 @@ test("mobile cannot mutate file sources or delete folders and never receives pri
 	assert.deepEqual(stores.sourceOrganizationStore.read(), org);
 });
 
+test("a saved Antigravity verification warning offers retry without narration or a read-time rewrite", async () => {
+	const { fauxAssistantMessage } = await import("@earendil-works/pi-ai");
+	const { newUserMessage } = await import("../src/core/native-messages.ts");
+	const { mobileInput } = await import("../src/server/companion/mobile-session.ts");
+	const { id } = stores.chatStore.createChat("Account verification");
+	const prompt = newUserMessage("Please explain");
+	const warning = { ...fauxAssistantMessage("\n⚠ Verification Required\n"), id: "verification", provider: "antigravity", api: "antigravity-acp" };
+	const file = path.join(root, "chats", id + ".json");
+	const record = stores.chatStore.getChat(id)!;
+	const reference = { sessionId: "private", messageCount: 2, fingerprint: "a".repeat(64) };
+	const original = JSON.stringify({ ...record, messages: [prompt, warning], antigravityResume: reference });
+	fs.writeFileSync(file, original);
+	const lesson = await (await get("id=" + id)).json();
+	assert.equal(lesson.failureReason, "antigravity-verification");
+	assert.equal(lesson.failed, true);
+	assert.equal(lesson.canRetry, true);
+	assert.deepEqual(lesson.items, [{ role: "user", text: "Please explain" }]);
+	const chat = stores.chatStore.getChat(id)!;
+	assert.equal(chat.antigravityResume, undefined);
+	assert.deepEqual(mobileInput(chat, { action: "retry", revision: lesson.revision }), { type: "retry" });
+	assert.equal(fs.readFileSync(file, "utf8"), original);
+	const desktop = await (await GET(new Request("http://localhost/"), { params: Promise.resolve({ id }) })).json();
+	assert.equal(desktop.messages.at(-1).stopReason, "error");
+	assert.match(desktop.messages.at(-1).errorMessage, /Antigravity.*verif/i);
+	assert.doesNotMatch(JSON.stringify(desktop), /⚠ Verification Required/);
+
+	for (const real of [{ ...warning, provider: "other" }, { ...warning, usage: { ...warning.usage, totalTokens: 10, output: 5 } }]) {
+		stores.chatStore.saveMessages(id, [prompt, real]);
+		const normal = await (await get("id=" + id)).json();
+		assert.equal(normal.failed, false);
+		assert.ok(normal.items.at(-1).speechKey);
+	}
+});
+
 test("mobile polling reports a saved tutor failure and clears it on retry or recovery", async () => {
 	const { fauxAssistantMessage } = await import("@earendil-works/pi-ai");
 	const { newUserMessage } = await import("../src/core/native-messages.ts");

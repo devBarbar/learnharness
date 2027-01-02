@@ -131,7 +131,12 @@ struct Conversation: View {
                         if !s.items.isEmpty {
                             transcript(s)
                         }
-                        if s.failed { FailedTurn(session: s, sending: sending) { submit("retry") } }
+                        if s.failed {
+                            FailedTurn(session: s, sending: sending || composing || offline != nil, changeTutor: {
+                                typing = false
+                                choosingTutor = true
+                            }) { submit("retry") }
+                        }
                         if s.readOnly == true {
                             Label(german ? "Kursverlauf · Nur lesen" : "Course history · Read only", systemImage: "clock")
                         } else if s.busy { ProgressView("Tutor is working…") }
@@ -513,7 +518,8 @@ struct Conversation: View {
                 composer.draft.text = goal
                 starts = opening != nil
             }
-            if let session, next.items.count != session.items.count { target = next.reply.isEmpty ? "end" : "reply" }
+            if next.failed { target = "end" }
+            else if let session, next.items.count != session.items.count { target = next.reply.isEmpty ? "end" : "reply" }
             let shown = session.map { [String($0.items.count), $0.asked ?? "", String($0.busy), String($0.failed)] }
             if shown != [String(next.items.count), next.asked ?? "", String(next.busy), String(next.failed)] { arrivals += 1 }
             let changed = session != nil && next.metadata != session?.metadata
@@ -731,16 +737,40 @@ struct QuestionForm: View {
 struct FailedTurn: View {
     let session: Session
     let sending: Bool
+    var changeTutor: (() -> Void)? = nil
     let retry: () -> Void
+
+    private var needsVerification: Bool {
+        session.failureReason == "antigravity-verification" && session.tutorModel?.provider == "antigravity"
+    }
+
+    private var explanation: String {
+        if needsVerification {
+            return "Your message is saved. Verify your Google account in Antigravity on the server or choose a tutor from another provider."
+        }
+        if session.failureReason == "claude-sign-in" {
+            return "Claude Code is signed out. Sign in on the computer running Learning Harness, then try again."
+        }
+        return session.canRetry == true ? "Your last message is saved, but the tutor didn’t finish replying."
+            : "The tutor stopped early. Check the desktop for details and try again."
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(session.failureReason == "claude-sign-in"
-                ? "Claude Code is signed out. Sign in on the computer running Learning Harness, then try again."
-                : session.canRetry == true ? "Your last message is saved, but the tutor didn’t finish replying."
-                : "The tutor stopped early. Check the desktop for details and try again.")
-                .foregroundStyle(.orange)
-            if session.canRetry == true { Button("Try again", action: retry).buttonStyle(.borderedProminent).disabled(sending) }
+            Text(explanation).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack { actions }.fixedSize()
+                VStack(alignment: .leading) { actions }
+            }.controlSize(.large).disabled(sending)
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if needsVerification, let changeTutor {
+            Button("Change tutor", action: changeTutor).buttonStyle(.bordered)
+        }
+        if session.canRetry == true {
+            Button("Try again", action: retry).buttonStyle(.borderedProminent).foregroundStyle(StudyStyle.onAccent)
         }
     }
 }
